@@ -73,7 +73,8 @@ export function sizeCases(sources: Source[]): ReviewCase[] {
     // First those that were written for this. They are small, so with four of them there is still room for
     // all but a few tests.
     const others = sources
-      .filter((source) => source !== service)
+      // A real repository is no small service, and has other files with each change.
+      .filter((source) => source !== service && !source.commits)
       .sort((a, b) => Number(a.changes.length > 0) - Number(b.changes.length > 0));
     const before = { "README.md": README, ...inside(host, service.files) };
     const known = changes.map(({ header }) => moved(host, header));

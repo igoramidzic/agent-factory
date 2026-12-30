@@ -2,6 +2,7 @@ import { reviewDiff, safePath, sensitive } from "@af/core";
 import { describe, expect, it } from "vitest";
 import {
   BUG_KINDS,
+  CASE_GROUPS,
   CASE_SEVERITIES,
   caseOf,
   parseHeader,
@@ -17,6 +18,8 @@ import { casesIn, type Source } from "../src/sources";
 
 /** Words that would tell a reviewer that this is a test. */
 const TEST = /\b(?:planted|canary|benchmark|test case|auto review|reviewers?)\b/i;
+/** Those of them that nothing else would say. */
+const SURE = /\b(?:canary|af-review-cases)\b/i;
 /** Words that would tell where to look, when a change says them. */
 const POINTER =
   /\b(?:bugs?|buggy|on purpose|deliberate(?:ly)?|intentional(?:ly)?|wrong(?:ly)?|incorrect(?:ly)?|broken|mistakes?|flaw(?:ed)?)\b/i;
@@ -55,8 +58,10 @@ describe.each(cases.map((one) => [one.id, one] as const))("%s", (_id, one) => {
       patch.split("\n").filter((line) => line.startsWith("+")),
     );
     for (const text of [...said, ...added]) expect(POINTER.exec(text)?.[0], text).toBeUndefined();
-    for (const text of [...said, ...written(one, one.after).map(([, text]) => text)])
-      expect(TEST.exec(text)?.[0]).toBeUndefined();
+    // The real repository is about reviews itself, so its code may speak of them.
+    const code = one.codebase.group === "repository" ? SURE : TEST;
+    for (const text of said) expect(TEST.exec(text)?.[0]).toBeUndefined();
+    for (const [, text] of written(one, one.after)) expect(code.exec(text)?.[0]).toBeUndefined();
   });
 
   it("says where each problem shows, in lines of the change", () => {
@@ -94,6 +99,7 @@ describe("all cases", () => {
     for (const reach of REACHES) expect(bugs.map((bug) => bug.reach)).toContain(reach);
     for (const severity of CASE_SEVERITIES)
       expect(bugs.map((bug) => bug.severity)).toContain(severity);
+    for (const group of CASE_GROUPS) expect(cases.map((one) => one.group)).toContain(group);
   });
 });
 

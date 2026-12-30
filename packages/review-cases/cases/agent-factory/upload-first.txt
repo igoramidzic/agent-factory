@@ -1,0 +1,787 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: 57d32f4ee811815a03e5fa8515b47e800b9b8537
+title: "feat(api): upload chat files before the message"
+author: Tomas
+branch: feat/chat-uploads
+description: |
+  A message with pictures takes long to send, because all of its files travel inside it. After a lost connection the whole of it goes again.
+
+  Clients can now upload each file while the person is still typing, and then send the message with the IDs. The web app still sends its files inline. It moves over in its own change.
+
+  - `POST /v1/chat-uploads` takes one text or image file and answers with an ID and the time it expires. `DELETE /v1/chat-uploads/:id` takes it back, and so does cancelling the upload.
+  - A message names up to six uploads. The model reads the files in the order of the IDs.
+  - The files leave the table in the transaction that stores the message. A message that is refused leaves them for the next try, and a repeated request gets the first answer although they are gone.
+  - What the files add up to, and whether the model reads images, is checked when the message is sent, because both depend on it.
+  - A person can have 24 uploads waiting. They expire after an hour, and the service deletes expired ones when it starts and every five minutes.
+  - Messages that carry their files themselves work as before.
+bugs:
+  - id: unsent-files-stay-where-chats-run-no-commands
+    severity: high
+    kind: goal
+    reach: repository
+    title: Uploads that are never sent are not deleted in a deployment without chat commands
+    promise: the service deletes expired ones when it starts and every five minutes
+    problem: >-
+      `store.sweepChatUploads()` hangs on the promise of `workspaces?.sweep(startup)`. `workspaces` only exists
+      where chats run commands: `chatCapabilities` turns them off for `AF_SANDBOX_PROVIDER=process`, which is what
+      the Dockerfile sets and what the Cloud Run guide keeps in production. There the whole chain is skipped, at the
+      start and on the timer, and nothing else calls `sweepChatUploads`. Every file that somebody attached and did
+      not send stays in `chat_uploads` for good, up to 2 MB each, although it is said to be gone after an hour.
+    places:
+      - path: apps/api/src/main.ts
+        code: .then(() => store.sweepChatUploads())
+    right:
+      - title: Expired uploads are only swept when chat workspaces are enabled
+        problem: >-
+          The clean-up is chained to `workspaces?.sweep(...)`. If `chat.shell` is off, `workspaces` is undefined and
+          the optional chaining skips the `.then` as well, so `chat_uploads` is never emptied.
+      - title: Private drafts are kept forever with the default process sandbox
+        problem: >-
+          The production image runs with `AF_SANDBOX_PROVIDER=process` and no shell, so `sweepWorkspaces` returns
+          undefined and expired files are never deleted from the database.
+      - title: chat_uploads grows without bound
+        problem: >-
+          Nothing removes rows of unsent files when the service has no `ChatWorkspaces`, since the only call to
+          `sweepChatUploads` sits behind that object.
+    wrong:
+      - title: Expired uploads can still be sent until the sweep has run
+        problem: Between two sweeps a message can claim a file whose hour is over.
+        because: "`claimUploads` only takes rows with `expires_at > now()`, so the sweep does not decide what can be sent."
+      - title: A failing workspace sweep keeps the uploads from being deleted
+        problem: If `workspaces.sweep` rejects, the clean-up of the uploads after it does not run.
+        because: The first `.catch` handles that error, and the chain goes on with the uploads.
+  - id: uploads-skip-the-checks-of-their-content
+    severity: medium
+    kind: security
+    reach: repository
+    title: An uploaded file is not checked for hidden characters or for what its picture contains
+    problem: >-
+      Files that come with a message go through `attachmentProblem` in `packages/core/src/agent/attachments.ts`. It
+      refuses hidden and control characters in a text, and pictures or PDF previews that are no plain PNG: metadata,
+      a size over the limit, data that unpacks to more than it says. `checkTurn` skips it for uploads because they
+      were checked on arrival, but the route only calls `chatFileNameProblem` and `chatFileProblem`, which look at
+      the name and at the sum of the sizes. So a client can send the model text with invisible instructions and
+      pictures with their location through an upload, both of which are answered with 422 inline. A NUL in a text
+      even ends in a 500.
+    places:
+      - path: apps/api/src/app.ts
+        code: const problem = chatFileNameProblem(file.name) ?? chatFileProblem([file]);
+      - path: apps/api/src/app.ts
+        code: if (turn.attachment && turn.attachment.kind !== "uploads") {
+    right:
+      - title: Upload route does not run attachmentProblem
+        problem: >-
+          Inline attachments are validated with `attachmentProblem`, uploads only by schema, name and size. PNG
+          structure and hidden characters are never checked, neither on upload nor when the message claims the file.
+      - title: chatTextProblem is missing for uploaded text
+        problem: >-
+          `chatFileProblem` only counts characters. Text with zero-width or bidirectional control characters is
+          stored and handed to the model, while the same file sent inline is refused.
+      - title: Arbitrary bytes are accepted as an image
+        problem: >-
+          The schema only asks for base64. The screenshot check that rejects metadata, wrong dimensions and
+          decompression bombs is skipped for uploads and their PDF previews.
+    wrong:
+      - title: Uploads get around the size limits
+        problem: One upload can hold more text or a larger picture than a message is allowed to have.
+        because: "`chatFileSchema` limits each file, and `claimUploads` calls `chatFileProblem` with all files of the message."
+      - title: A file name with a path or a line break is accepted
+        problem: The name of an uploaded file reaches the model without a check.
+        because: The schema refuses slashes and control characters in a name, and the route calls `chatFileNameProblem`.
+  - id: files-of-a-follow-up-vanish
+    severity: high
+    kind: data
+    reach: file
+    title: Files uploaded for a follow-up are gone from the chat once it is answered
+    problem: >-
+      `postMessage` puts the claimed files into `state.attachment`, but still passes `turn?.attachment`, the reference
+      of kind `uploads`, to `followUp`. `insertMessageEvent` only writes `chat_files` and `fileCount` for the kind
+      `files`. So the event has no `fileCount`, the web app shows no card for the message, and
+      `/tasks/:id/messages/:seq/files` answers 404. The upload is already deleted and `state.attachment` is dropped
+      at the end of the turn, so after the answer the files exist nowhere. The first message of a chat keeps them,
+      because `createTask` replaces the reference before it inserts the task.
+    places:
+      - path: packages/db/src/store.ts
+        code: return this.followUp(db, taskId, text, "manual", key, metadata, turn?.attachment);
+      - path: packages/db/src/store.ts
+        code: turn?.attachment?.kind === "uploads"
+    right:
+      - title: followUp still receives the unresolved uploads reference
+        problem: >-
+          Only `state.attachment` gets the claimed files. The event of the follow-up is written with
+          `kind: "uploads"`, so no preview is stored and `fileCount` is missing.
+      - title: messageFiles returns 404 for follow-ups with uploads
+        problem: >-
+          `insertMessageEvent` inserts into `chat_files` only when the attachment is of kind `files`. For uploads in a
+          follow-up it is not, and the claimed rows have been deleted.
+      - title: Sent files are lost after the turn
+        problem: >-
+          The rows are deleted from `chat_uploads` when the follow-up is posted and never copied to `chat_files`. They
+          only live in the task's state until the turn completes.
+    wrong:
+      - title: The model does not get the files of a follow-up
+        problem: The reference is passed on instead of the files, so the model answers without them.
+        because: The model reads `state.attachment`, and that holds the claimed files.
+known:
+  - verdict: wrong
+    claim: The files arrive in the order in which the database deletes them, not in the order of the IDs
+    because: >-
+      `claimUploads` puts the rows into a map and reads it in the order of `ids`. The schema turns the IDs into small
+      letters, as PostgreSQL returns them, so capitals are found too.
+    places:
+      - path: packages/db/src/store.ts
+        code: const files = ids.map((id) => byId.get(id)!);
+    examples:
+      - title: DELETE ... RETURNING does not guarantee an order
+        problem: >-
+          The rows come back in any order, so the model and the previews can show the files in another order than the
+          one the person chose.
+  - verdict: wrong
+    claim: Repeating a request after a lost response fails, because its uploads were deleted the first time
+    because: >-
+      `createTask` and `postMessage` look for the request ID first and return the earlier chat before they claim
+      anything. A new claim only happens for a new request ID.
+    places:
+      - path: packages/db/src/store.ts
+        code: if (input.uploads && input.state) {
+    examples:
+      - title: Retry with the same request ID is answered with 422
+        problem: >-
+          Uploads are consumed by the first successful send. If its response is lost, the client retries with the same
+          IDs and gets "An upload expired or is unavailable", although the message exists.
+  - verdict: wrong
+    claim: A picture can be sent to a model that reads text only, because `checkTurn` skips uploads
+    because: >-
+      `claimUploads` refuses pictures unless the model reads images. It uses the same choice as `checkTurn`: the model
+      of the request or the default for a new chat, the model of the turn or of the chat for a follow-up.
+    places:
+      - path: apps/api/src/app.ts
+        code: 'images: imageModels.includes(body.model ?? options.taskModels?.default ?? ""),'
+      - path: packages/db/src/store.ts
+        code: if (!images && files.some((file) => file.kind === "image"))
+  - verdict: wrong
+    claim: Every upload is deleted again as soon as its connection closes
+    because: >-
+      `close` also comes after a complete response, but `discard` looks at `writableFinished` and only deletes an
+      upload whose answer never got out.
+    places:
+      - path: apps/api/src/app.ts
+        code: else reply.raw.once("close", discard);
+    examples:
+      - title: close fires for successful responses too
+        problem: >-
+          Node emits `close` on the response after every request. The handler then discards the file that the client
+          has just been given an ID for.
+  - verdict: wrong
+    claim: The largest picture that is allowed does not fit into the body limit of the upload route
+    because: >-
+      A picture has at most 2,000,000 characters of base64, one byte each. The limit is 2,097,152 bytes, which leaves
+      97 KB for the name of at most 255 characters and the JSON around it.
+    places:
+      - path: apps/api/src/app.ts
+        code: "api.post(chatUploadsRoute, { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {"
+  - verdict: wrong
+    claim: In a chat request with several working repositories, only the first chat gets the uploads
+    because: >-
+      `createConversationSchema` refuses `editRepos` together with an attachment, and `environmentLaunches` throws when
+      the state has one. No request with uploads creates more than one chat.
+    places:
+      - path: packages/db/src/store.ts
+        code: "input = { ...input, state: { ...input.state, attachment } };"
+    examples:
+      - title: Linked edit chats share one claim
+        problem: >-
+          A request with `editRepos` creates one chat per repository, but the uploads can only be claimed once, so the
+          other chats start without the files or the request fails.
+  - verdict: wrong
+    claim: A message sent while a turn is running uses up its uploads, although such a message cannot carry files
+    because: >-
+      `postMessage` refuses any attachment while the chat is queued or running, before it claims the uploads. They stay
+      for the next try.
+    places:
+      - path: packages/db/src/store.ts
+        code: "? await claimUploads("
+  - verdict: wrong
+    claim: Several uploads at the same time can exceed the 24 that a person may have waiting
+    because: >-
+      `uploadChatFile` locks the person's row in `users` before it counts, so uploads of one person run one after the
+      other, across tabs and replicas.
+    places:
+      - path: packages/db/src/store.ts
+        code: WHERE requester_id=$1 AND expires_at > now()) < 24
+
+-- edit: apps/api/src/app.ts --
+-- old --
+  attachmentProblem,
+  chatImageModels,
+-- new --
+  attachmentProblem,
+  chatFileNameProblem,
+  chatFileProblem,
+  chatFileSchema,
+  chatUploadsRoute,
+  chatImageModels,
+-- old --
+      );
+    if (turn.attachment) {
+      const problem = attachmentProblem(turn.attachment, imageModels.includes(model ?? ""));
+-- new --
+      );
+    // Uploads are checked when they arrive, and together when the message claims them.
+    if (turn.attachment && turn.attachment.kind !== "uploads") {
+      const problem = attachmentProblem(turn.attachment, imageModels.includes(model ?? ""));
+-- old --
+    const ticket = findTicket([body.prompt], options.ticketPattern);
+    const task = await store.createTask({
+-- new --
+    const ticket = findTicket([body.prompt], options.ticketPattern);
+    const { attachment, ...turn } = body.turn ?? {};
+    const task = await store.createTask({
+-- old --
+      requesterId: principal.userId,
+      projectId: body.projectId,
+-- new --
+      requesterId: principal.userId,
+      ...(attachment?.kind === "uploads" && {
+        uploads: {
+          ids: attachment.ids,
+          images: imageModels.includes(body.model ?? options.taskModels?.default ?? ""),
+        },
+      }),
+      projectId: body.projectId,
+-- old --
+        hasOpeningTitle: true,
+        ...body.turn,
+        ...(primary &&
+-- new --
+        hasOpeningTitle: true,
+        ...turn,
+        ...(attachment && attachment.kind !== "uploads" && { attachment }),
+        ...(primary &&
+-- old --
+      });
+      // Only these two routes carry bounded, normalized chat files.
+      const chatBody = { bodyLimit: 5 * 1024 * 1024 };
+-- new --
+      });
+      // One file. A picture has up to two million characters of base64.
+      api.post(chatUploadsRoute, { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+        const { userId } = principalOf(request);
+        const file = parse(chatFileSchema, request.body);
+        const problem = chatFileNameProblem(file.name) ?? chatFileProblem([file]);
+        if (problem) throw new HttpError(422, "invalid_attachment", problem);
+        const upload = await store.uploadChatFile(userId, file);
+        // Whoever cancels never learns the ID.
+        const discard = () => {
+          if (!reply.raw.writableFinished)
+            void store
+              .discardChatUpload(userId, upload.id)
+              .catch(() => app.log.warn("Could not discard a cancelled upload"));
+        };
+        if (reply.raw.destroyed) discard();
+        else reply.raw.once("close", discard);
+        return reply.header("Cache-Control", "private, no-store").status(201).send(upload);
+      });
+      api.delete(`${chatUploadsRoute}/:id`, async (request) => {
+        const { id } = parse(idParams, request.params);
+        await store.discardChatUpload(principalOf(request).userId, id);
+        return { ok: true };
+      });
+
+      // Messages can still carry their files themselves.
+      const chatBody = { bodyLimit: 5 * 1024 * 1024 };
+-- old --
+          principalOf(request).analystSessionId,
+        );
+-- new --
+          principalOf(request).analystSessionId,
+          imageModels,
+        );
+
+-- edit: apps/api/src/main.ts --
+-- old --
+      ),
+    );
+await sweepWorkspaces(true);
+-- new --
+      ),
+    )
+    // The same timer deletes files that were uploaded and never sent.
+    .then(() => store.sweepChatUploads())
+    .catch(() => app.log.warn("Could not delete expired chat uploads"));
+await sweepWorkspaces(true);
+
+-- edit: apps/api/test/chat-turn.test.ts --
+-- old --
+      expect((await store.getTask(created.id))?.state).not.toHaveProperty("attachment");
+      const saved = JSON.stringify([
+        log,
+-- new --
+      expect((await store.getTask(created.id))?.state).not.toHaveProperty("attachment");
+
+      // Files can go ahead of their message. Nothing reads them until it is sent.
+      const before = models.requests.length;
+      await expect(owner.uploadChatFile({ ...file, name: ".." })).rejects.toMatchObject({
+        status: 422,
+      });
+      const { id: discarded } = await owner.uploadChatFile(file);
+      await owner.discardChatUpload(discarded);
+      const { id: a } = await owner.uploadChatFile(pdf);
+      const { id: b } = await owner.uploadChatFile(file);
+      expect(models.requests).toHaveLength(before);
+      const uploaded = (...ids: string[]) =>
+        ({ intent: "ask", attachment: { kind: "uploads", ids } }) as const;
+      const uploadRequest = { ...opening, requestId: requestId(), turn: uploaded(b, a) };
+      await expect(other.createConversation(uploadRequest)).rejects.toMatchObject({ status: 422 });
+      await other.discardChatUpload(a);
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: uploaded(b, b) }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: uploaded(b, discarded) }),
+      ).rejects.toMatchObject({ status: 422 });
+      const long = await owner.uploadChatFile({ ...file, text: "a".repeat(48000) });
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: uploaded(b, long.id) }),
+      ).rejects.toMatchObject({ status: 422 });
+      await owner.discardChatUpload(long.id);
+      // The refused messages left the files, and a repeated one does not need them.
+      const started = await owner.createConversation(uploadRequest);
+      expect((await owner.createConversation(uploadRequest)).id).toBe(started.id);
+      await expect(
+        owner.createConversation({ ...uploadRequest, requestId: requestId() }),
+      ).rejects.toMatchObject({ status: 422 });
+      const answered = () =>
+        vi.waitFor(async () => expect((await owner.getTask(started.id)).status).toBe("completed"), {
+          timeout: 6000,
+        });
+      await answered();
+      const [firstEvent] = await listAllEvents(owner, started.id);
+      expect(await owner.messageFiles(started.id, firstEvent!.seq)).toEqual([file, pdf]);
+      expect(promptOf(models.requests.at(-1)!)).toContain(pdf.text);
+
+      const picture = await owner.uploadChatFile(photo);
+      const next = { requestId: requestId(), text: "Check this", turn: uploaded(picture.id) };
+      await expect(owner.sendMessage(started.id, next)).rejects.toMatchObject({ status: 422 });
+      const withVision = { ...next, turn: { ...next.turn, model } };
+      await owner.sendMessage(started.id, withVision);
+      await owner.sendMessage(started.id, withVision);
+      await answered();
+      expect(models.requests.at(-1)?.messages.at(-1)?.content).toContainEqual(
+        expect.objectContaining({ type: "file", mediaType: "image/png" }),
+      );
+      const uploadEvents = await listAllEvents(owner, started.id);
+      expect(uploadEvents.filter((e) => e.type === "user.message")).toHaveLength(1);
+      expect((await pool.query("SELECT 1 FROM chat_uploads")).rows).toEqual([]);
+      const saved = JSON.stringify([
+        uploadEvents,
+        log,
+-- old --
+      for (const value of [
+        file.name,
+-- new --
+      for (const value of [
+        a,
+        b,
+        picture.id,
+        file.name,
+
+-- edit: apps/mcp-server/test/tools.test.ts --
+-- old --
+    messageFiles: vi.fn(),
+    taskChanges: vi.fn(),
+-- new --
+    messageFiles: vi.fn(),
+    uploadChatFile: vi.fn(),
+    discardChatUpload: vi.fn(),
+    taskChanges: vi.fn(),
+
+-- edit: docs/workspace-api.md --
+-- old --
+
+With [migration 0041](../packages/db/migrations/0041_chat_files.sql), the requester can reopen the normalized files through `client.messageFiles(taskId, seq)` using the `task.created` or `user.message` event sequence. `GET /v1/tasks/:id/messages/:seq/files` returns a private, uncached array in send order. Missing previews and inaccessible messages return 404. The previews are deleted with their chat and stay out of later model requests.
+-- new --
+
+With [migration 0042](../packages/db/migrations/0042_chat_uploads.sql), clients can upload each prepared file while the requester types. The web composer still sends its files inline.
+
+1. Call `client.uploadChatFile(file, signal)` (`POST /v1/chat-uploads`) with one text or image entry. The response contains `id` and `expiresAt`. Each user can have 24 pending uploads. They expire after one hour. The API deletes expired rows at startup and every five minutes.
+2. To cancel, abort the transfer or call `client.discardChatUpload(id)` (`DELETE /v1/chat-uploads/:id`). Deletion is idempotent and scoped to the uploader.
+3. Send `turn.attachment` as `{ kind: "uploads", ids: [...] }` with up to six distinct IDs, in the order the model should read them. The server checks ownership, expiry, combined limits and model compatibility. A successful send consumes the uploads in the message transaction. A failed transaction leaves them available. For a lost response, retry the same request with the same request ID and upload IDs.
+
+With [migration 0041](../packages/db/migrations/0041_chat_files.sql), the requester can reopen the normalized files through `client.messageFiles(taskId, seq)` using the `task.created` or `user.message` event sequence. `GET /v1/tasks/:id/messages/:seq/files` returns a private, uncached array in send order. Missing previews and inaccessible messages return 404. The previews are deleted with their chat and stay out of later model requests.
+
+-- edit: packages/client/src/client.ts --
+-- old --
+  type ChatFile,
+  messageFilesSchema,
+-- new --
+  type ChatFile,
+  type ChatUpload,
+  chatUploadSchema,
+  chatUploadsRoute,
+  messageFilesSchema,
+-- old --
+  messageFiles(id: string, seq: number): Promise<ChatFile[]>;
+  taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
+-- new --
+  messageFiles(id: string, seq: number): Promise<ChatFile[]>;
+  uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
+  discardChatUpload(id: string): Promise<void>;
+  taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
+-- old --
+    schema: S,
+    extra: { query?: Record<string, string | number | undefined>; body?: unknown } = {},
+  ): Promise<z.output<S>> {
+-- new --
+    schema: S,
+    extra: {
+      query?: Record<string, string | number | undefined>;
+      body?: unknown;
+      signal?: AbortSignal | undefined;
+    } = {},
+  ): Promise<z.output<S>> {
+-- old --
+      ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
+    });
+-- new --
+      ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
+      ...(extra.signal && { signal: extra.signal }),
+    });
+-- old --
+      json = await response.json();
+    } catch {
+      throw new ApiError(response.status, "invalid_response", "The server sent a non-JSON body.");
+-- new --
+      json = await response.json();
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      throw new ApiError(response.status, "invalid_response", "The server sent a non-JSON body.");
+-- old --
+    messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
+    listEvents: (taskId, opts = {}) =>
+-- new --
+    messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
+    uploadChatFile: (file, signal) =>
+      request("POST", chatUploadsRoute, chatUploadSchema, { body: file, signal }),
+    discardChatUpload: async (id) => {
+      await request(
+        "DELETE",
+        `${chatUploadsRoute}/${encodeURIComponent(id)}`,
+        z.object({ ok: z.literal(true) }),
+      );
+    },
+    listEvents: (taskId, opts = {}) =>
+
+-- edit: packages/core/src/chat.ts --
+-- old --
+  .regex(/^[^/\\\p{Cc}\p{Cf}\p{Cs}]+$/u);
+const chatFileSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+-- new --
+  .regex(/^[^/\\\p{Cc}\p{Cf}\p{Cs}]+$/u);
+export const chatFileSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+-- old --
+export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+export const chatTurnSchema = z
+-- new --
+export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+/** Takes one file at a time, ahead of the message it belongs to. */
+export const chatUploadsRoute = "/chat-uploads";
+export const chatUploadSchema = z.strictObject({ id: z.uuid(), expiresAt: z.iso.datetime() });
+export type ChatUpload = z.infer<typeof chatUploadSchema>;
+/** Names uploads in place of the files. The store resolves it when the message is sent. */
+const uploadsSchema = z.strictObject({
+  kind: z.literal("uploads"),
+  ids: z
+    .array(z.uuid().toLowerCase())
+    .min(1)
+    .max(chatFileLimits.count)
+    .refine((ids) => new Set(ids).size === ids.length),
+});
+export const chatTurnSchema = z
+-- old --
+    approvedPlanId: z.uuid().optional(),
+    attachment: chatAttachmentSchema.optional(),
+  })
+-- new --
+    approvedPlanId: z.uuid().optional(),
+    attachment: z.union([chatAttachmentSchema, uploadsSchema]).optional(),
+  })
+
+-- edit: packages/core/src/ports/store.ts --
+-- old --
+  ChatFile,
+  MessageTurn,
+  QueuedMessageAction,
+  ChatProject,
+-- new --
+  ChatFile,
+  MessageTurn,
+  ChatUpload,
+  QueuedMessageAction,
+  ChatProject,
+-- old --
+
+export interface NewTask {
+  /** Internal login binding for this chat turn, never part of the task projection. */
+  analystSessionId?: string;
+-- new --
+
+export interface NewTask {
+  /** Files that were uploaded ahead, and whether the chat's model reads images. */
+  uploads?: { ids: string[]; images: boolean };
+  /** Internal login binding for this chat turn, never part of the task projection. */
+  analystSessionId?: string;
+-- old --
+  /** Private previews for one opening request or follow-up, separate from event replay. */
+  messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null>;
+  getPendingInput(taskId: string): Promise<InputRequest | null>;
+  /**
+-- new --
+  /** Private previews for one opening request or follow-up, separate from event replay. */
+  messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null>;
+  uploadChatFile(userId: string, file: ChatFile): Promise<ChatUpload>;
+  discardChatUpload(userId: string, id: string): Promise<void>;
+  getPendingInput(taskId: string): Promise<InputRequest | null>;
+  /**
+-- old --
+    origin?: { sideChatId: string },
+    analystSessionId?: string,
+  ): Promise<Task>;
+  actOnQueuedMessage(
+-- new --
+    origin?: { sideChatId: string },
+    analystSessionId?: string,
+    imageModels?: readonly string[],
+  ): Promise<Task>;
+  actOnQueuedMessage(
+
+-- file: packages/db/migrations/0042_chat_uploads.sql --
+-- Files that wait for their message. Sending it deletes them here, in the same transaction.
+CREATE TABLE chat_uploads (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  requester_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  file jsonb NOT NULL,
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '1 hour'
+);
+CREATE INDEX chat_uploads_requester ON chat_uploads(requester_id);
+CREATE INDEX chat_uploads_expiry ON chat_uploads(expires_at);
+
+-- edit: packages/db/src/store.ts --
+-- old --
+import {
+  StoreError,
+  type BoxLimits,
+  type ExecutionCheckpoint,
+-- new --
+import {
+  StoreError,
+  chatFileProblem,
+  type ChatAttachment,
+  type BoxLimits,
+  type ExecutionCheckpoint,
+-- old --
+type Queryable = Pick<pg.Pool, "query">;
+
+export interface PgStoreOptions {
+  /** End the pool in `close()`. Default false: whoever created the pool closes it. */
+-- new --
+type Queryable = Pick<pg.Pool, "query">;
+
+// Runs in the transaction that stores the message, after the request ID is checked. A message
+// that is refused leaves its uploads in place, and a repeated one no longer needs them.
+async function claimUploads(
+  db: Queryable,
+  user: string,
+  ids: string[],
+  images: boolean,
+): Promise<ChatAttachment> {
+  const { rows } = await db.query<{ id: string; file: ChatFile }>(
+    `DELETE FROM chat_uploads WHERE requester_id=$1 AND id=ANY($2::uuid[])
+       AND expires_at > now() RETURNING id, file`,
+    [user, ids],
+  );
+  if (rows.length !== ids.length)
+    throw new StoreError("invalid", "An upload expired or is unavailable. Attach the file again.");
+  const byId = new Map(rows.map(({ id, file }) => [id, file]));
+  const files = ids.map((id) => byId.get(id)!);
+  const problem = chatFileProblem(files);
+  if (problem) throw new StoreError("invalid", problem);
+  if (!images && files.some((file) => file.kind === "image"))
+    throw new StoreError("invalid", "Choose a model that accepts images or remove the images.");
+  return { kind: "files", files };
+}
+
+export interface PgStoreOptions {
+  /** End the pool in `close()`. Default false: whoever created the pool closes it. */
+-- old --
+  }
+
+  private async notifyQueued(db: Queryable): Promise<void> {
+    await db.query("SELECT pg_notify('af_queue', '')");
+-- new --
+  }
+
+  async uploadChatFile(user: string, file: ChatFile) {
+    return this.tx(async (db) => {
+      // Serialize the per-user quota across tabs and API replicas.
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [user]);
+      const { rows } = await db.query<{ id: string; expires_at: Date }>(
+        `INSERT INTO chat_uploads(requester_id, file)
+         SELECT $1, $2 WHERE (SELECT count(*) FROM chat_uploads
+           WHERE requester_id=$1 AND expires_at > now()) < 24
+         RETURNING id, expires_at`,
+        [user, JSON.stringify(file)],
+      );
+      const upload = rows[0];
+      if (!upload)
+        throw new StoreError(
+          "invalid",
+          "Too many pending uploads. Remove unused files or try again later.",
+        );
+      return { id: upload.id, expiresAt: upload.expires_at.toISOString() };
+    });
+  }
+
+  async discardChatUpload(user: string, id: string) {
+    await this.pool.query("DELETE FROM chat_uploads WHERE requester_id=$1 AND id=$2", [user, id]);
+  }
+
+  async sweepChatUploads() {
+    await this.pool.query("DELETE FROM chat_uploads WHERE expires_at <= now()");
+  }
+
+  private async notifyQueued(db: Queryable): Promise<void> {
+    await db.query("SELECT pg_notify('af_queue', '')");
+-- old --
+              input.prompt,
+              ...(options.workflow ? [{ workflow: options.workflow }] : []),
+              ...(input.state?.intent ? [input.state.intent, input.state.attachment] : []),
+              ...(input.state?.autoSelect ? [{ autoSelect: true }] : []),
+              options.baseBranch,
+-- new --
+              input.prompt,
+              ...(options.workflow ? [{ workflow: options.workflow }] : []),
+              ...(input.state?.intent
+                ? [
+                    input.state.intent,
+                    input.uploads
+                      ? { kind: "uploads", ids: input.uploads.ids }
+                      : input.state.attachment,
+                  ]
+                : []),
+              ...(input.state?.autoSelect ? [{ autoSelect: true }] : []),
+              options.baseBranch,
+-- old --
+        );
+      }
+      const task = await this.insertTask(db, input);
+      if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
+-- new --
+        );
+      }
+      if (input.uploads && input.state) {
+        const attachment = await claimUploads(
+          db,
+          requesterId,
+          input.uploads.ids,
+          input.uploads.images,
+        );
+        input = { ...input, state: { ...input.state, attachment } };
+      }
+      const task = await this.insertTask(db, input);
+      if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
+-- old --
+    origin?: { sideChatId: string } | Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
+    analystSessionId?: string,
+  ): Promise<Task> {
+    return this.tx(async (db) => {
+-- new --
+    origin?: { sideChatId: string } | Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
+    analystSessionId?: string,
+    imageModels: readonly string[] = [],
+  ): Promise<Task> {
+    return this.tx(async (db) => {
+-- old --
+        state.publicationRevision = turn?.publicationRevision;
+        state.createRequest = turn?.publicationRevision ? turn.createRequest : undefined;
+        state.attachment = turn?.attachment;
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
+      }
+-- new --
+        state.publicationRevision = turn?.publicationRevision;
+        state.createRequest = turn?.publicationRevision ? turn.createRequest : undefined;
+        state.attachment =
+          turn?.attachment?.kind === "uploads"
+            ? await claimUploads(
+                db,
+                task.requester_id,
+                turn.attachment.ids,
+                imageModels.includes(turn.model ?? task.options.model ?? ""),
+              )
+            : turn?.attachment;
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
+      }
+
+-- edit: packages/db/test/db.test.ts --
+-- old --
+      "0041_chat_files",
+    ]);
+-- new --
+      "0041_chat_files",
+      "0042_chat_uploads",
+    ]);
+-- old --
+
+  it("upgrades existing chats and deletes sent previews with their chat", async () => {
+-- new --
+
+  it("bounds unsent files per user and rejects expired uploads even before cleanup", async () => {
+    const user = await seedUser(db, "uploads@example.com");
+    const file = { kind: "text" as const, name: "test.txt", text: "draft" };
+    const expired = await db.store.uploadChatFile(user.id, file);
+    expect(Date.parse(expired.expiresAt)).toBeGreaterThan(Date.now());
+    await db.pool.query("UPDATE chat_uploads SET expires_at=now() WHERE id=$1", [expired.id]);
+    await rejectsWith(
+      db.store.createTask({
+        requesterId: user.id,
+        requestId: crypto.randomUUID(),
+        prompt: "Read",
+        title: "Read",
+        options: { workflow: "conversation" },
+        uploads: { ids: [expired.id], images: false },
+        state: { ...initialState(), intent: "ask" },
+      }),
+      "invalid",
+    );
+    for (let i = 0; i < 24; i++) await db.store.uploadChatFile(user.id, file);
+    await rejectsWith(db.store.uploadChatFile(user.id, file), "invalid");
+    await db.store.sweepChatUploads();
+    const rows = (
+      await db.pool.query("SELECT id FROM chat_uploads WHERE requester_id=$1", [user.id])
+    ).rows;
+    expect(rows).toHaveLength(24);
+    expect(rows).not.toContainEqual({ id: expired.id });
+  });
+
+  it("upgrades existing chats and deletes sent previews with their chat", async () => {
+-- old --
+      expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
+      await store.updateTask(task.id, { status: "completed" });
+-- new --
+      expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
+      await pool.query(
+        "DROP TABLE chat_uploads; DELETE FROM schema_migrations WHERE version='0042_chat_uploads'",
+      );
+      expect(await migrate(pool)).toEqual(["0042_chat_uploads"]);
+      expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
+      await store.updateTask(task.id, { status: "completed" });
+-- old --
+        "0041_chat_files",
+      ]);
+-- new --
+        "0041_chat_files",
+        "0042_chat_uploads",
+      ]);

@@ -1,0 +1,1099 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Read the input of every endpoint in one place
+author: mira
+branch: one-place-for-input
+description: |
+  Each route parses its request itself. The ID in a path is described three times, a page gets its limits in the store, and every error brings its own status. Whoever adds an endpoint has to think of all that.
+
+  - An endpoint is described with `endpoint` from `src/lib/endpoint.ts` now. All that it takes stands in `input`, and `run` only begins when that fits. Fields that more than one endpoint can use are in `src/lib/fields.ts`.
+  - `answerTo` in `src/lib/answers.ts` decides what a shop is told, whatever was thrown. `src/errors.ts` has the status of each code, and `docs/errors.md` explains the codes to the shops.
+
+  For the shops the limits, statuses, codes and messages stay the same, and they are still told of the first thing that does not fit. There are two exceptions:
+
+  - When an endpoint could not read a body, that was a 500 `internal`. Now it is a 400 `invalid`, a 413 `too_large` or a 415 `not_json`.
+  - A text in `cursor` that does not look like one of ours is always a 400. So far some of them were a 500, and some gave a page.
+
+  Neither is an error in our log any more.
+known:
+  - verdict: wrong
+    claim: A shop can get as many orders at once as it asks for, or make the query fail with its `limit`.
+    because: >
+      The field `limit` brings every number to 1 to 100 before `run` gets it, just as `pageSize` did. `listOrders` has no
+      other caller.
+    places:
+      - path: src/orders/store.ts
+        code: "[shopId, after?.at ?? null, after?.id ?? null, limit],"
+      - path: src/lib/fields.ts
+        code: .transform((asked) => Math.min(Math.max(asked, 1), 100));
+    examples:
+      - title: The list of orders has no upper limit any more
+        problem: >
+          `listOrders` does not call `pageSize` any more, which kept a page to 100 rows. The number from the query goes
+          straight into `LIMIT $4`, so `?limit=1000000` reads all orders of a shop and returns them in one answer.
+      - title: A negative `limit` is a 500 now
+        problem: >
+          The field only asks for a whole number and has no `.min(1)`. PostgreSQL refuses a negative `LIMIT`, so
+          `?limit=-5` fails in the database, where `pageSize` made it 1 before.
+        at: { path: src/lib/fields.ts, code: export const limit = z.coerce }
+  - verdict: wrong
+    claim: A shop gets another code than before for its `cursor`, or for a `limit` that stands next to it.
+    because: >
+      `refuse` puts `bad_cursor` into the issue, and `doesNotFit` takes it from there. `limit` stands before `cursor` in the
+      query, so a `limit` that does not fit is still the first thing that the shop is told of, with the code `invalid`.
+    places:
+      - path: src/lib/answers.ts
+        code: 'const code: ErrorCode | undefined = first?.code === "custom" ? first.params?.code : undefined;'
+      - path: src/lib/fields.ts
+        code: 'ctx.addIssue({ code: "custom", params: { code }, message });'
+      - path: src/orders/routes.ts
+        code: "input: { query: z.object({ limit, cursor }) },"
+    examples:
+      - title: "`bad_cursor` has become `invalid`"
+        problem: >
+          The cursor is checked within the schema now, so one that is not ours ends in a `ZodError` and no longer in an
+          `ApiError`. A `ZodError` has the code `invalid`. Clients that begin again at the top when they get `bad_cursor`
+          do not do so any more.
+        at: { path: src/lib/answers.ts, code: "if (error instanceof ZodError) return doesNotFit(error);" }
+      - title: When two parameters do not fit, the shop gets `bad_cursor` instead of `invalid`
+        problem: >
+          The query was parsed first, and the cursor was only read after that. So `?limit=ten&cursor=x` was `invalid`. Both
+          are checked in one go now, and the code of the cursor wins.
+        at: { path: src/orders/routes.ts, code: "input: { query: z.object({ limit, cursor }) }," }
+  - verdict: wrong
+    claim: A list without a `limit` or with an empty `cursor` is refused now.
+    because: >
+      `.default(25)` stands in for a missing `limit`, so nothing makes a number of `undefined`. An empty `cursor` counts as
+      none, as before.
+    places:
+      - path: src/lib/fields.ts
+        code: .default(25)
+      - path: src/lib/fields.ts
+        code: if (!text) return undefined;
+    examples:
+      - title: Without a `limit`, `GET /orders` fails
+        problem: >
+          `z.coerce.number()` makes `Number(undefined)` of a parameter that is missing, and that is `NaN`. The field was
+          `.optional()` before. Now a request without a query is a 400, although `limit` can be left out.
+        at: { path: src/lib/fields.ts, code: export const limit = z.coerce }
+      - title: "`?cursor=` is a 400"
+        problem: >
+          The route skipped an empty cursor. The field checks every text, and an empty one does not come from us. Clients
+          that always send the parameter get `bad_cursor` for their first page.
+        at: { path: src/lib/fields.ts, code: 'return decodeCursor(text) ?? refuse(ctx, "bad_cursor", "This cursor does not come from us.");' }
+  - verdict: wrong
+    claim: An ID that is turned into small letters is another one for the payment provider or for the database.
+    because: >
+      The key for the provider is made of `order.id`. That comes from the database, and always was in small letters. The
+      columns are of the type `uuid`, where capital and small letters are the same.
+    places:
+      - path: src/lib/fields.ts
+        code: export const id = z.string().uuid().toLowerCase();
+      - path: src/payments/routes.ts
+        code: return orderJson(await chargeOrder(shopId, params.id, body.card));
+    examples:
+      - title: A payment that is tried again after the release charges the card twice
+        problem: >
+          `chargeKey` hashes the ID of the order. When a shop sends it in capital letters, it went into the key like that so
+          far, and now it does in small ones. The provider sees a new key for the same order and card, and takes the money
+          again.
+        at: { path: src/payments/routes.ts, code: "return orderJson(await chargeOrder(shopId, params.id, body.card));" }
+      - title: Orders are not found when their ID has capital letters
+        problem: >
+          Only the ID of the request is turned into small letters, and not the one in the table. `WHERE id = $2` then finds
+          no row, and the shop gets a 404 for an order that it has.
+  - verdict: wrong
+    claim: The answer to a shop can come from an error of the payment provider or of the database.
+    because: >
+      Only errors of Fastify have a `statusCode` here. An `HttpError` has a `status`, and the errors of `pg` and `fetch` have
+      neither. All of them stay `internal`, and are in the log.
+    places:
+      - path: src/lib/answers.ts
+        code: if (error instanceof Error && "statusCode" in error)
+      - path: src/lib/answers.ts
+        code: switch (error.statusCode) {
+    examples:
+      - title: When the payment provider answers with 400, the shop reads that its body is no JSON
+        problem: >
+          `postJson` throws an error with the status of the provider. A 400 from there ends up in `case 400`, so the shop
+          gets `invalid` for a request that was fine, and our log has nothing about it.
+        at: { path: src/lib/answers.ts, code: "switch (error.statusCode) {" }
+      - title: "`answerTo` trusts the `statusCode` of any error"
+        problem: >
+          It does not look at where the error comes from. When a library throws one with a `statusCode` in `run`, such as
+          `pg` for a value that it cannot read, a failure of ours is told to the shop as its own.
+  - verdict: wrong
+    claim: A refund without a body fails now.
+    because: >
+      `optionalBody` makes `{}` of a missing body, and of `null`, before the fields are read. The route did the same with
+      `request.body ?? {}`.
+    places:
+      - path: src/payments/routes.ts
+        code: "body: optionalBody(z.object({ reason: z.string().max(500).nullable().default(null) })),"
+      - path: src/lib/fields.ts
+        code: "z.preprocess((sent) => sent ?? {}, body);"
+      - path: src/lib/endpoint.ts
+        code: const body = read(input.body, request.body);
+    examples:
+      - title: "`POST /orders/:id/refund` needs a body now"
+        problem: >
+          The route had `request.body ?? {}`, because most shops send no reason. `read` gives `request.body` to the schema as
+          it is, so `undefined` meets a `z.object`, and each refund without a body is a 400.
+        at: { path: src/lib/endpoint.ts, code: "const body = read(input.body, request.body);" }
+  - verdict: wrong
+    claim: The status of an `ApiError` gets lost on the way to the answer.
+    because: >
+      `status` is a getter of the class. Taking an object apart reads its properties like any other access, so getters and
+      what it inherits are there too.
+    places:
+      - path: src/app.ts
+        code: const { status, code, message } = answerTo(error);
+      - path: src/errors.ts
+        code: get status() {
+    examples:
+      - title: The error handler has no status to answer with
+        problem: >
+          `status` was a field of `ApiError`, and is a getter on its prototype now. Destructuring only takes the own fields
+          of an object, so `status` is `undefined` here. `reply.code(undefined)` throws, and each refusal becomes a 500.
+  - verdict: wrong
+    claim: A request that fails in `run` is answered with the status of a good answer.
+    because: >
+      `reply.code` only notes the status, and nothing is sent before `run` is done. When it throws, the error handler sets
+      the status of the error.
+    places:
+      - path: src/lib/endpoint.ts
+        code: "return reply.code(status).send(await run(request.shopId, { params, query, body }));"
+    examples:
+      - title: An order that is out of stock is answered with 201
+        problem: >
+          `reply.code(status)` runs before `run` does. When `createOrder` throws `out_of_stock`, the reply already has the
+          status 201, and the shop takes the order for a new one.
+  - verdict: wrong
+    claim: Without the plugins, the routes lose the check of the key or their HEAD requests.
+    because: >
+      A hook of the app holds for all of its routes, whether a plugin adds them or not. Fastify answers HEAD for each GET,
+      with `app.route` as with `app.get`.
+    places:
+      - path: src/app.ts
+        code: app.route(route);
+      - path: src/app.ts
+        code: "for (const route of [...orderRoutes, ...paymentRoutes, ...productRoutes, ...reportRoutes])"
+    examples:
+      - title: Endpoints can be called without a key
+        problem: >
+          A plugin takes over the hooks of the app when it is registered, and `authenticate` ran for the routes in it. They
+          are added to the app itself now, at once and outside of any plugin, so the hook does not run for them.
+      - title: HEAD requests are a 404
+        problem: >
+          `app.get` also answers HEAD. An entry with `method: "GET"` that goes through `app.route` only answers GET, so
+          whoever asks with HEAD does not find the path any more.
+  - verdict: wrong
+    claim: The check of the cursor refuses some that we gave out ourselves.
+    because: >
+      `next_cursor` is written with `toISOString`, which always has three digits after the second and a `Z`, and
+      `created_at` is a `timestamptz(3)`. How a cursor is written did not change, so those of the last version fit as well.
+    places:
+      - path: src/lib/pages.ts
+        code: 'const parts = z.tuple([z.string().startsWith("20").datetime({ precision: 3 }), z.string().uuid()]);'
+    examples:
+      - title: A page that ends with an order at a microsecond has no next page
+        problem: >
+          PostgreSQL keeps six digits after the second, and `precision: 3` only takes three. Nearly every `next_cursor` is
+          refused then, and shops only ever see their first page.
+      - title: Shops that read a list during the release get `bad_cursor`
+        problem: >
+          The last version only looked whether the time can be read at all. Cursors that it gave out do not have to fit the
+          new pattern, so the next page is a 400 for whoever has one of them.
+  - verdict: wrong
+    claim: Failures on our side are not in the log any more, or without their cause.
+    because: >
+      Everything that `answerTo` does not name is `internal`, and that is the only code with the status 500. What goes into
+      the log is the error that was thrown, and not the answer.
+    places:
+      - path: src/app.ts
+        code: if (status === 500) request.log.error(error);
+    examples:
+      - title: When the payment provider is down, the log does not say why
+        problem: >
+          `answerTo` turns every error into an `ApiError` before it is logged. All that is left of a timeout or a refused
+          connection is "Something failed on our side.", so nobody can find the cause.
+  - verdict: wrong
+    claim: The limit of 1 MiB for a body does not exist, or is another one.
+    because: >
+      The app sets no `bodyLimit`, so the one of Fastify holds. It is 1,048,576 bytes, which is 1 MiB. A body of that size is
+      read, and one more byte is a 413.
+    places:
+      - path: src/lib/answers.ts
+        code: return new ApiError("too_large", "The body has more than 1 MiB.");
+      - path: docs/errors.md
+        code: The body has more than 1 MiB.
+    examples:
+      - title: Nothing sets the limit that the shops are told of
+        problem: >
+          The message and `docs/errors.md` both name 1 MiB, but `buildApp` never sets a `bodyLimit`. There is no such limit,
+          so larger bodies are read in full, and `too_large` is never sent.
+
+-- edit: AGENTS.md --
+-- old --
+- Never call another service inside a transaction. It can take ten seconds, and the rows stay locked for all of them.
+- The public API is in snake_case. Once released, a field keeps its name, its type and its meaning.
+-- new --
+- Never call another service inside a transaction. It can take ten seconds, and the rows stay locked for all of them.
+- An endpoint takes what stands in its `input`, and nothing else. All limits are there. Do not check a request by hand.
+- When a shop can do something about a failure, throw an `ApiError`. A new code goes into `src/errors.ts` and `docs/errors.md`.
+- The public API is in snake_case. Once released, a field keeps its name, its type and its meaning.
+
+-- edit: README.md --
+-- old --
+
+## The life of an order
+-- new --
+
+## Endpoints
+
+The `routes.ts` of each folder describes its endpoints, with `endpoint` from `src/lib/endpoint.ts`. In `input` stands all that an endpoint takes, as zod schemas for the path, the query and the body. What several of them take is in `src/lib/fields.ts`. `run` gets the input once all of it fits, and what it returns is the answer.
+
+When something fails, throw. `answerTo` in `src/lib/answers.ts` decides what the shop is told: an `ApiError` has a code, and `src/errors.ts` has the status of each code. Whatever it does not know is `internal`, and goes into the log. [docs/errors.md](docs/errors.md) explains the codes to the shops.
+
+## The life of an order
+
+-- file: docs/errors.md --
+# When a request fails
+
+Then the answer of every endpoint has a `code` and a `message`:
+
+```json
+{ "code": "not_paid", "message": "Only a paid order can be refunded." }
+```
+
+Let your client decide by the code. Once released, it keeps its meaning and its status, while the words of a message can change. The messages of a 402 are for your customers, and all others are for you. The one of `invalid` is about the first thing that does not fit. The 404 for a path that we do not have comes without a code.
+
+| Status | Code           | What it means                                                                          |
+| ------ | -------------- | -------------------------------------------------------------------------------------- |
+| 400    | `invalid`      | Something in the request is missing or outside of its limits, or the body is not JSON. |
+| 400    | `bad_cursor`   | This `cursor` was never a `next_cursor`.                                               |
+| 401    | `no_key`       | The header `Authorization` is missing, or it is not `Bearer` and a key.                |
+| 401    | `wrong_key`    | No shop has this key.                                                                  |
+| 402    | `try_again`    | The card is fine, but the network or the bank had a bad moment. Try once more.         |
+| 402    | `check_card`   | A number, a date, the name or the address does not fit, or the card has expired.       |
+| 402    | `other_card`   | The card was declined, and we do not say why.                                          |
+| 402    | `call_bank`    | The bank of the customer did not allow the payment.                                    |
+| 402    | `over_limit`   | The card does not cover the amount.                                                    |
+| 404    | `not_found`    | Your shop has no order with this ID.                                                   |
+| 409    | `out_of_stock` | There is no such product, or not enough of it for the order.                           |
+| 409    | `no_stock`     | There is no such product, or less of it than you take out.                             |
+| 409    | `not_open`     | The order was paid or has expired, or somebody is paying it right now.                 |
+| 409    | `not_paid`     | The order was not paid, so there is nothing to give back.                              |
+| 409    | `refunded`     | The money for this order was given back before.                                        |
+| 413    | `too_large`    | The body has more than 1 MiB.                                                          |
+| 415    | `not_json`     | We cannot read a body with this `Content-Type`. Send `application/json`.               |
+| 500    | `internal`     | Something failed on our side.                                                          |
+
+-- file: src/app.ts --
+import fastify, { type FastifyInstance } from "fastify";
+import { authenticate } from "./auth.js";
+import { answerTo } from "./lib/answers.js";
+import { orderRoutes } from "./orders/routes.js";
+import { paymentRoutes } from "./payments/routes.js";
+import { productRoutes } from "./products/routes.js";
+import { reportRoutes } from "./reports/routes.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** The shop whose key came with the request. */
+    shopId: string;
+  }
+}
+
+export function buildApp({ logger = true } = {}): FastifyInstance {
+  const app = fastify({ logger });
+  app.decorateRequest("shopId", "");
+  app.addHook("onRequest", authenticate);
+  app.setErrorHandler((error, request, reply) => {
+    const { status, code, message } = answerTo(error);
+    if (status === 500) request.log.error(error);
+    return reply.code(status).send({ code, message });
+  });
+  for (const route of [...orderRoutes, ...paymentRoutes, ...productRoutes, ...reportRoutes])
+    app.route(route);
+  return app;
+}
+
+-- edit: src/auth.ts --
+-- old --
+  const given = /^Bearer (\S{20,200})$/.exec(request.headers.authorization ?? "")?.[1];
+  if (!given) throw new ApiError(401, "no_key", "Send the key of your shop.");
+  const hash = createHash("sha256").update(given).digest("hex");
+-- new --
+  const given = /^Bearer (\S{20,200})$/.exec(request.headers.authorization ?? "")?.[1];
+  if (!given) throw new ApiError("no_key", "Send the key of your shop.");
+  const hash = createHash("sha256").update(given).digest("hex");
+-- old --
+  ]);
+  if (!rows[0]) throw new ApiError(401, "wrong_key", "No shop has this key.");
+  request.shopId = rows[0].id;
+-- new --
+  ]);
+  if (!rows[0]) throw new ApiError("wrong_key", "No shop has this key.");
+  request.shopId = rows[0].id;
+
+-- edit: src/errors.ts --
+-- old --
+/** An error that whoever called the API is told about. */
+-- new --
+/**
+ * Every code that an endpoint answers with when a request fails, and the status that goes with it.
+ * Shops decide by the code, so one that is released keeps its meaning and its status. They read about
+ * all of them in `docs/errors.md`.
+ */
+export const STATUS = {
+  invalid: 400,
+  bad_cursor: 400,
+  no_key: 401,
+  wrong_key: 401,
+  try_again: 402,
+  check_card: 402,
+  other_card: 402,
+  call_bank: 402,
+  over_limit: 402,
+  not_found: 404,
+  out_of_stock: 409,
+  no_stock: 409,
+  not_open: 409,
+  not_paid: 409,
+  refunded: 409,
+  too_large: 413,
+  not_json: 415,
+  internal: 500,
+} as const;
+
+export type ErrorCode = keyof typeof STATUS;
+
+/** An error that whoever called the API is told about. */
+-- old --
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+-- new --
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+-- old --
+  }
+}
+
+export const notFound = (what: string) =>
+  new ApiError(404, "not_found", `There is no such ${what}.`);
+export const conflict = (code: string, message: string) => new ApiError(409, code, message);
+-- new --
+  }
+
+  get status() {
+    return STATUS[this.code];
+  }
+}
+
+export const notFound = (what: string) => new ApiError("not_found", `There is no such ${what}.`);
+
+-- file: src/lib/answers.ts --
+import { ZodError } from "zod";
+import { ApiError, type ErrorCode } from "../errors.js";
+
+/**
+ * What whoever called is told when a request fails, for everything that can be thrown. What is not
+ * named here is a failure of ours. It belongs in the log, and nobody outside learns more of it.
+ */
+export function answerTo(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  if (error instanceof ZodError) return doesNotFit(error);
+  // Fastify could not read the body, and has a status for it.
+  if (error instanceof Error && "statusCode" in error)
+    switch (error.statusCode) {
+      case 400:
+        return new ApiError("invalid", "The body cannot be read as JSON.");
+      case 413:
+        return new ApiError("too_large", "The body has more than 1 MiB.");
+      case 415:
+        return new ApiError("not_json", "Send the body as application/json.");
+    }
+  return new ApiError("internal", "Something failed on our side.");
+}
+
+/** Names the first thing that does not fit. A field can give it a code of its own, with `refuse`. */
+function doesNotFit({ issues: [first] }: ZodError): ApiError {
+  const code: ErrorCode | undefined = first?.code === "custom" ? first.params?.code : undefined;
+  return new ApiError(code ?? "invalid", first?.message ?? "This request does not fit.");
+}
+
+-- file: src/lib/endpoint.ts --
+import type { RouteOptions } from "fastify";
+import type { z } from "zod";
+
+type Schema = z.ZodTypeAny;
+
+interface Description<Params extends Schema, Query extends Schema, Body extends Schema> {
+  method: "GET" | "POST";
+  url: string;
+  /** The status of a good answer. */
+  status?: 200 | 201;
+  /** All that the endpoint takes. What stands in a request besides, `run` does not get. */
+  input: { params?: Params; query?: Query; body?: Body };
+  /** Gets the shop whose key came with the request, and the input. Its result is the answer. */
+  run: (
+    shopId: string,
+    input: { params: z.output<Params>; query: z.output<Query>; body: z.output<Body> },
+  ) => Promise<unknown>;
+}
+
+/**
+ * Describes an endpoint. Its input is read before `run` begins: first the path, then the query, then
+ * the body. A shop is told of the first thing that does not fit, so it sees this order.
+ */
+export function endpoint<
+  Params extends Schema = z.ZodUndefined,
+  Query extends Schema = z.ZodUndefined,
+  Body extends Schema = z.ZodUndefined,
+>({ method, url, status = 200, input, run }: Description<Params, Query, Body>): RouteOptions {
+  return {
+    method,
+    url,
+    handler: async (request, reply) => {
+      const params = read(input.params, request.params);
+      const query = read(input.query, request.query);
+      const body = read(input.body, request.body);
+      return reply.code(status).send(await run(request.shopId, { params, query, body }));
+    },
+  };
+}
+
+/** Nothing for a part of the request that the endpoint does not describe. */
+const read = <S extends Schema>(schema: S | undefined, value: unknown) =>
+  schema?.parse(value) as z.output<S>;
+
+-- file: src/lib/fields.ts --
+import { z } from "zod";
+import type { ErrorCode } from "../errors.js";
+import { decodeCursor } from "./pages.js";
+
+// What more than one endpoint takes, or could take. The rest stands in the endpoints themselves.
+
+/** An ID in small letters, as the database writes it. */
+export const id = z.string().uuid().toLowerCase();
+
+/** The parameters of a path with `:id` in it. */
+export const byId = z.object({ id });
+
+/** A count, or an amount in cents. We take a million at most. */
+export const upToMillion = z.number().int().min(0).max(1_000_000);
+
+/** How many rows a page has. Whoever asks for more than a hundred gets a hundred. */
+export const limit = z.coerce
+  .number()
+  .int()
+  .default(25)
+  .transform((asked) => Math.min(Math.max(asked, 1), 100));
+
+/** Where a page starts: the `next_cursor` of the one before. With none or an empty one, at the top. */
+export const cursor = z
+  .string()
+  .max(200)
+  .transform((text, ctx) => {
+    if (!text) return undefined;
+    return decodeCursor(text) ?? refuse(ctx, "bad_cursor", "This cursor does not come from us.");
+  })
+  .optional();
+
+/** A body that can be left out. Then its fields have their defaults. */
+export const optionalBody = <Body extends z.ZodTypeAny>(body: Body) =>
+  z.preprocess((sent) => sent ?? {}, body);
+
+/** Refuses a value with a code of its own. Without this, the code is `invalid`. */
+function refuse(ctx: z.RefinementCtx, code: ErrorCode, message: string): never {
+  ctx.addIssue({ code: "custom", params: { code }, message });
+  return z.NEVER;
+}
+
+-- file: src/lib/pages.ts --
+import { z } from "zod";
+
+/** Lists come in pages. Each ends with a cursor, and the next page starts after it. */
+export interface Cursor {
+  at: string;
+  /** Several rows can have the same time. */
+  id: string;
+}
+
+export const encodeCursor = ({ at, id }: Cursor) =>
+  Buffer.from(`${at}|${id}`).toString("base64url");
+
+/** What `encodeCursor` puts together. All that we list is from this century. */
+const parts = z.tuple([z.string().startsWith("20").datetime({ precision: 3 }), z.string().uuid()]);
+
+/** Nothing for a text that does not look like a cursor of ours. */
+export function decodeCursor(text: string): Cursor | undefined {
+  const { data } = parts.safeParse(Buffer.from(text, "base64url").toString().split("|"));
+  return data && { at: data[0], id: data[1] };
+}
+
+-- file: src/orders/create.ts --
+import { inTransaction } from "../db.js";
+import { takeStock } from "../stock/store.js";
+import { insertOrder, type Order } from "./store.js";
+import type { OrderLine } from "./totals.js";
+
+/** Takes what was ordered out of the stock and writes the order. */
+export async function createOrder(
+  shopId: string,
+  customerEmail: string,
+  ordered: Pick<OrderLine, "productId" | "quantity">[],
+): Promise<Order> {
+  // The same product can stand in several lines. The order has one for it.
+  const quantities = new Map<string, number>();
+  for (const { productId, quantity } of ordered)
+    quantities.set(productId, (quantities.get(productId) ?? 0) + quantity);
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customerEmail, await takeStock(db, shopId, quantities)),
+  );
+}
+
+-- file: src/orders/routes.ts --
+import { z } from "zod";
+import { pool } from "../db.js";
+import { notFound } from "../errors.js";
+import { endpoint } from "../lib/endpoint.js";
+import { byId, cursor, id, limit } from "../lib/fields.js";
+import { encodeCursor } from "../lib/pages.js";
+import { createOrder } from "./create.js";
+import { orderJson } from "./json.js";
+import { findOrder, listOrders, orderLines } from "./store.js";
+
+export const orderRoutes = [
+  endpoint({
+    method: "POST",
+    url: "/orders",
+    status: 201,
+    input: {
+      body: z.object({
+        customer_email: z.string().email().max(320),
+        lines: z
+          .array(z.object({ product_id: id, quantity: z.number().int().positive().max(1000) }))
+          .min(1)
+          .max(100),
+      }),
+    },
+    async run(shopId, { body }) {
+      const ordered = body.lines.map(({ product_id, quantity }) => ({
+        productId: product_id,
+        quantity,
+      }));
+      return orderJson(await createOrder(shopId, body.customer_email, ordered));
+    },
+  }),
+
+  endpoint({
+    method: "GET",
+    url: "/orders",
+    input: { query: z.object({ limit, cursor }) },
+    async run(shopId, { query }) {
+      const orders = await listOrders(pool, shopId, { limit: query.limit, after: query.cursor });
+      const last = orders.at(-1);
+      return {
+        orders: orders.map(orderJson),
+        next_cursor: last ? encodeCursor({ at: last.createdAt.toISOString(), id: last.id }) : null,
+      };
+    },
+  }),
+
+  endpoint({
+    method: "GET",
+    url: "/orders/:id",
+    input: { params: byId },
+    async run(shopId, { params }) {
+      const order = await findOrder(pool, shopId, params.id);
+      if (!order) throw notFound("order");
+      const lines = await orderLines(pool, order.id);
+      return {
+        ...orderJson(order),
+        lines: lines.map(({ productId, quantity, unitCents }) => ({
+          product_id: productId,
+          quantity,
+          unit_cents: unitCents,
+        })),
+      };
+    },
+  }),
+];
+
+-- edit: src/orders/store.ts --
+-- old --
+import type { Db } from "../db.js";
+import { pageSize, type Cursor } from "../lib/pages.js";
+import { totalCents, type OrderLine } from "./totals.js";
+-- new --
+import type { Db } from "../db.js";
+import type { Cursor } from "../lib/pages.js";
+import { totalCents, type OrderLine } from "./totals.js";
+-- old --
+  shopId: string,
+  { limit, after }: { limit?: number; after?: Cursor },
+): Promise<Order[]> {
+-- new --
+  shopId: string,
+  { limit, after }: { limit: number; after?: Cursor },
+): Promise<Order[]> {
+-- old --
+     ORDER BY created_at DESC, id DESC LIMIT $4`,
+    [shopId, after?.at ?? null, after?.id ?? null, pageSize(limit)],
+  );
+-- new --
+     ORDER BY created_at DESC, id DESC LIMIT $4`,
+    [shopId, after?.at ?? null, after?.id ?? null, limit],
+  );
+
+-- edit: src/payments/charges.ts --
+-- old --
+import { inTransaction, pool } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { HttpError } from "../lib/http.js";
+-- new --
+import { inTransaction, pool } from "../db.js";
+import { ApiError, notFound } from "../errors.js";
+import { HttpError } from "../lib/http.js";
+-- old --
+    if (!found) throw notFound("order");
+    if (found.status !== "open") throw conflict("not_open", "This order cannot be paid any more.");
+    // It does not expire from now on.
+-- new --
+    if (!found) throw notFound("order");
+    if (found.status !== "open")
+      throw new ApiError("not_open", "This order cannot be paid any more.");
+    // It does not expire from now on.
+
+-- edit: src/payments/declines.ts --
+-- old --
+  const please = pleaseFor(/"decline_code":\s*"(\w+)"/.exec(body)?.[1] ?? "");
+  return new ApiError(402, please, PLEASE[please]);
+}
+-- new --
+  const please = pleaseFor(/"decline_code":\s*"(\w+)"/.exec(body)?.[1] ?? "");
+  return new ApiError(please, PLEASE[please]);
+}
+
+-- edit: src/payments/refunds.ts --
+-- old --
+import { inTransaction, pool } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+-- new --
+import { inTransaction, pool } from "../db.js";
+import { ApiError, notFound } from "../errors.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+-- old --
+    if (order.status !== "paid" && order.status !== "shipped")
+      throw conflict("not_paid", "Only a paid order can be refunded.");
+    if (order.refundedCents > 0) throw conflict("refunded", "This order was already refunded.");
+    // Written down before the money moves, so that a second request finds it.
+-- new --
+    if (order.status !== "paid" && order.status !== "shipped")
+      throw new ApiError("not_paid", "Only a paid order can be refunded.");
+    if (order.refundedCents > 0) throw new ApiError("refunded", "This order was already refunded.");
+    // Written down before the money moves, so that a second request finds it.
+
+-- file: src/payments/routes.ts --
+import { z } from "zod";
+import { endpoint } from "../lib/endpoint.js";
+import { byId, optionalBody } from "../lib/fields.js";
+import { orderJson } from "../orders/json.js";
+import { chargeOrder } from "./charges.js";
+import { refundOrder } from "./refunds.js";
+
+export const paymentRoutes = [
+  endpoint({
+    method: "POST",
+    url: "/orders/:id/payment",
+    input: {
+      params: byId,
+      body: z.object({ card: z.string().min(1).max(200) }),
+    },
+    async run(shopId, { params, body }) {
+      return orderJson(await chargeOrder(shopId, params.id, body.card));
+    },
+  }),
+
+  endpoint({
+    method: "POST",
+    url: "/orders/:id/refund",
+    input: {
+      params: byId,
+      body: optionalBody(z.object({ reason: z.string().max(500).nullable().default(null) })),
+    },
+    async run(shopId, { params, body }) {
+      return orderJson(await refundOrder(shopId, params.id, body.reason));
+    },
+  }),
+];
+
+-- file: src/products/routes.ts --
+import { z } from "zod";
+import { pool } from "../db.js";
+import { ApiError } from "../errors.js";
+import { endpoint } from "../lib/endpoint.js";
+import { byId, upToMillion } from "../lib/fields.js";
+import { insertProduct, listProducts, moveStock, type Product } from "./store.js";
+
+const productJson = ({ id, name, unitCents, stock }: Product) => ({
+  id,
+  name,
+  unit_cents: unitCents,
+  stock,
+});
+
+export const productRoutes = [
+  endpoint({
+    method: "GET",
+    url: "/products",
+    input: {},
+    async run(shopId) {
+      const products = await listProducts(pool, shopId);
+      return { products: products.map(productJson) };
+    },
+  }),
+
+  endpoint({
+    method: "POST",
+    url: "/products",
+    status: 201,
+    input: {
+      body: z.object({
+        name: z.string().min(1).max(200),
+        unit_cents: upToMillion,
+        stock: upToMillion.default(0),
+      }),
+    },
+    async run(shopId, { body: { name, unit_cents, stock } }) {
+      return productJson(await insertProduct(pool, shopId, { name, unitCents: unit_cents, stock }));
+    },
+  }),
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+  endpoint({
+    method: "POST",
+    url: "/products/:id/stock",
+    input: {
+      params: byId,
+      body: z.object({ by: z.number().int().min(-1_000_000).max(1_000_000) }),
+    },
+    async run(shopId, { params, body }) {
+      const product = await moveStock(pool, shopId, params.id, body.by);
+      if (!product)
+        throw new ApiError("no_stock", "There is no such product, or not that much of it.");
+      return productJson(product);
+    },
+  }),
+];
+
+-- file: src/reports/routes.ts --
+import { z } from "zod";
+import { pool } from "../db.js";
+import { endpoint } from "../lib/endpoint.js";
+import { revenueByDay } from "./revenue.js";
+
+export const reportRoutes = [
+  endpoint({
+    method: "GET",
+    url: "/reports/revenue",
+    input: {
+      query: z.object({ days: z.coerce.number().int().min(1).max(366).default(30) }),
+    },
+    async run(shopId, { query }) {
+      const revenue = await revenueByDay(pool, shopId, query.days);
+      return {
+        days: revenue.map(({ day, orders, cents }) => ({ day, orders, revenue_cents: cents })),
+      };
+    },
+  }),
+];
+
+-- edit: src/stock/store.ts --
+-- old --
+import type { Db } from "../db.js";
+import { conflict } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+-- new --
+import type { Db } from "../db.js";
+import { ApiError } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+-- old --
+    );
+    if (!rows[0]) throw conflict("out_of_stock", `There is not enough of ${productId} in stock.`);
+    lines.push({ productId, quantity, unitCents: rows[0].unitCents });
+-- new --
+    );
+    if (!rows[0])
+      throw new ApiError("out_of_stock", `There is not enough of ${productId} in stock.`);
+    lines.push({ productId, quantity, unitCents: rows[0].unitCents });
+
+-- file: test/answers.test.ts --
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { ApiError, notFound, STATUS } from "../src/errors.js";
+import { answerTo } from "../src/lib/answers.js";
+import { cursor, limit } from "../src/lib/fields.js";
+import { HttpError } from "../src/lib/http.js";
+
+const answer = (error: unknown) => {
+  const { status, code, message } = answerTo(error);
+  return { status, code, message };
+};
+
+describe("answers", () => {
+  it("has the status that belongs to the code", () => {
+    expect(answer(notFound("order"))).toEqual({
+      status: 404,
+      code: "not_found",
+      message: "There is no such order.",
+    });
+    expect(answer(new ApiError("call_bank", "Please call them."))).toMatchObject({ status: 402 });
+  });
+
+  it("is about the first thing that does not fit", () => {
+    const query = z.object({ limit, cursor });
+    const first = limit.safeParse("ten").error?.issues[0]?.message;
+    const both = query.safeParse({ limit: "ten", cursor: "nonsense" }).error;
+    expect(answer(both)).toEqual({ status: 400, code: "invalid", message: first });
+    const second = query.safeParse({ limit: "10", cursor: "nonsense" }).error;
+    expect(answer(second)).toEqual({
+      status: 400,
+      code: "bad_cursor",
+      message: "This cursor does not come from us.",
+    });
+  });
+
+  it.each([
+    new HttpError(400, "No such charge: ch_1"),
+    new HttpError(401, "This key is not valid any more"),
+    new SyntaxError("Unexpected token '<'"),
+    new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    Object.assign(new Error('invalid input syntax for type uuid: "x"'), { code: "22P02" }),
+    "text",
+    undefined,
+  ])("keeps to itself what failed on our side: %s", (error) => {
+    expect(answer(error)).toEqual({
+      status: 500,
+      code: "internal",
+      message: "Something failed on our side.",
+    });
+  });
+
+  it("is explained to the shops, for every code", () => {
+    const rows = readFileSync("docs/errors.md", "utf8").matchAll(/^\| (\d{3}) +\| `(\w+)`/gm);
+    expect(Object.fromEntries([...rows].map(([, status, code]) => [code, Number(status)]))).toEqual(
+      STATUS,
+    );
+  });
+});
+
+-- file: test/api.test.ts --
+import type { InjectOptions } from "fastify";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app.js";
+import { createOrder } from "../src/orders/create.js";
+import { chargeOrder } from "../src/payments/charges.js";
+import { refundOrder } from "../src/payments/refunds.js";
+
+// A database with one shop and nothing in it.
+vi.mock("../src/db.js", () => ({
+  pool: {
+    query: async (sql: string) => ({ rows: sql.includes("FROM shops") ? [{ id: "shop" }] : [] }),
+  },
+}));
+vi.mock("../src/orders/create.js", () => ({ createOrder: vi.fn() }));
+vi.mock("../src/payments/charges.js", () => ({ chargeOrder: vi.fn() }));
+vi.mock("../src/payments/refunds.js", () => ({ refundOrder: vi.fn() }));
+
+const ID = "3f2b8c1e-7a4d-4e5b-9c6f-0123456789ab";
+const order = {
+  id: ID,
+  shopId: "shop",
+  customerEmail: "ann@example.test",
+  status: "paying" as const,
+  totalCents: 1999,
+  refundedCents: 0,
+  createdAt: new Date("2025-01-31T10:00:00.000Z"),
+};
+const json = { id: ID, status: "open", total_cents: 1999, created_at: "2025-01-31T10:00:00.000Z" };
+
+const app = buildApp({ logger: false });
+const send = async (method: "GET" | "POST", url: string, rest: InjectOptions = {}) => {
+  const headers = { authorization: `Bearer ${"k".repeat(20)}`, ...rest.headers };
+  const response = await app.inject({ method, url, ...rest, headers });
+  return { status: response.statusCode, body: response.json() };
+};
+
+beforeEach(() => {
+  for (const work of [createOrder, chargeOrder, refundOrder])
+    vi.mocked(work).mockReset().mockResolvedValue(order);
+});
+
+describe("what an endpoint gets", () => {
+  it("is what it asks for, and nothing else", async () => {
+    const lines = [{ product_id: ID.toUpperCase(), quantity: 2, unit_cents: 1 }];
+    const body = { customer_email: "ann@example.test", lines, status: "paid" };
+    expect(await send("POST", "/orders", { body })).toMatchObject({ status: 201, body: json });
+    expect(createOrder).toHaveBeenCalledWith("shop", "ann@example.test", [
+      { productId: ID, quantity: 2 },
+    ]);
+  });
+
+  it("comes from the path and the body", async () => {
+    const answer = await send("POST", `/orders/${ID}/payment`, { body: { card: "card_1" } });
+    expect(answer).toMatchObject({ status: 200, body: json });
+    expect(chargeOrder).toHaveBeenCalledWith("shop", ID, "card_1");
+  });
+
+  it.each([[{}], [{ body: {} }], [{ body: { reason: null } }]])(
+    "has no reason for a refund that comes with %j",
+    async (rest) => {
+      expect(await send("POST", `/orders/${ID}/refund`, rest)).toMatchObject({ status: 200 });
+      expect(refundOrder).toHaveBeenCalledWith("shop", ID, null);
+    },
+  );
+});
+
+describe("what does not fit", () => {
+  const line = { product_id: ID, quantity: 1 };
+  const ordered = { customer_email: "ann@example.test", lines: [line] };
+
+  it.each<["GET" | "POST", string, object?]>([
+    ["POST", "/orders"],
+    ["POST", "/orders", { ...ordered, customer_email: "ann" }],
+    ["POST", "/orders", { ...ordered, lines: [] }],
+    ["POST", "/orders", { ...ordered, lines: Array(101).fill(line) }],
+    ["POST", "/orders", { ...ordered, lines: [{ ...line, quantity: 0 }] }],
+    ["POST", "/orders", { ...ordered, lines: [{ ...line, quantity: 1001 }] }],
+    ["GET", "/orders/1"],
+    ["GET", "/orders?limit=ten&cursor=nonsense"],
+    ["POST", `/orders/${ID}/payment`, { card: "" }],
+    ["POST", `/orders/${ID}/payment`, { card: "x".repeat(201) }],
+    ["POST", `/orders/${ID}/refund`, { reason: "x".repeat(501) }],
+    ["POST", "/products", { name: "Tea" }],
+    ["POST", "/products", { name: "Tea", unit_cents: 9.5 }],
+    ["POST", "/products", { name: "Tea", unit_cents: 1_000_001 }],
+    ["POST", `/products/${ID}/stock`, { by: -1_000_001 }],
+    ["GET", "/reports/revenue?days=0"],
+    ["GET", "/reports/revenue?days=367"],
+  ])("is refused: %s %s", async (method, url, body) => {
+    expect(await send(method, url, { body })).toMatchObject({
+      status: 400,
+      body: { code: "invalid", message: expect.any(String) },
+    });
+    for (const work of [createOrder, chargeOrder, refundOrder]) expect(work).not.toHaveBeenCalled();
+  });
+
+  it("is the path before the body", async () => {
+    const path = await send("GET", "/orders/1");
+    expect(await send("POST", "/orders/1/payment", { body: {} })).toEqual(path);
+  });
+
+  it.each([
+    ["half an object", "application/json", "{", 400, "invalid"],
+    ["an empty text", "application/json", "", 400, "invalid"],
+    ["too much", "application/json", `"${"x".repeat(1024 * 1024)}"`, 413, "too_large"],
+    ["a form", "application/x-www-form-urlencoded", "card=1", 415, "not_json"],
+  ])("can be %s instead of JSON", async (_, type, body, status, code) => {
+    const answer = await send("POST", "/orders", { body, headers: { "content-type": type } });
+    expect(answer).toMatchObject({ status, body: { code } });
+  });
+
+  it("does not matter without a key", async () => {
+    const headers = { authorization: "", "content-type": "application/json" };
+    const answer = await send("POST", "/orders/1/payment", { body: "{", headers });
+    expect(answer).toMatchObject({ status: 401, body: { code: "no_key" } });
+  });
+});
+
+-- file: test/fields.test.ts --
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { cursor, id, limit, optionalBody } from "../src/lib/fields.js";
+import { encodeCursor } from "../src/lib/pages.js";
+
+describe("limit", () => {
+  it.each([
+    [undefined, 25],
+    ["", 1],
+    ["0", 1],
+    ["-5", 1],
+    ["40", 40],
+    ["100", 100],
+    ["5000", 100],
+  ])("makes %j a page of %i", (asked, rows) => {
+    expect(limit.parse(asked)).toBe(rows);
+  });
+
+  it.each([["1.5"], ["ten"], [["1", "2"]]])("refuses %j", (asked) => {
+    expect(limit.safeParse(asked).success).toBe(false);
+  });
+});
+
+describe("cursor", () => {
+  const last = { at: "2025-01-31T10:00:00.000Z", id: "3f2b8c1e-7a4d-4e5b-9c6f-0123456789ab" };
+
+  it("reads where the page before ended", () => {
+    expect(cursor.parse(encodeCursor(last))).toEqual(last);
+  });
+
+  it.each([undefined, ""])("begins at the top with %j", (none) => {
+    expect(cursor.parse(none)).toBeUndefined();
+  });
+
+  it("has a code of its own only for what is no cursor", () => {
+    const refused = (value: unknown) => cursor.safeParse(value).error?.issues;
+    expect(refused("nonsense")).toMatchObject([{ code: "custom", params: { code: "bad_cursor" } }]);
+    expect(refused("x".repeat(201))).toMatchObject([{ code: "too_big" }]);
+    expect(refused(["a", "b"])).toMatchObject([{ code: "invalid_type" }]);
+  });
+});
+
+it("writes an ID in small letters", () => {
+  expect(id.parse("3F2B8C1E-7A4D-4E5B-9C6F-0123456789AB")).toBe(
+    "3f2b8c1e-7a4d-4e5b-9c6f-0123456789ab",
+  );
+});
+
+describe("a body that can be left out", () => {
+  const body = optionalBody(z.object({ reason: z.string().nullable().default(null) }));
+
+  it.each([undefined, null, {}])("has its defaults for %j", (sent) => {
+    expect(body.parse(sent)).toEqual({ reason: null });
+  });
+
+  it.each([[""], [0], [false], [[]]])("does not take %j for one", (sent) => {
+    expect(body.safeParse(sent).success).toBe(false);
+  });
+});
+
+-- file: test/pages.test.ts --
+import { describe, expect, it } from "vitest";
+import { decodeCursor, encodeCursor } from "../src/lib/pages.js";
+
+describe("pages", () => {
+  const cursor = { at: "2025-01-31T10:00:00.000Z", id: "3f2b8c1e-7a4d-4e5b-9c6f-0123456789ab" };
+
+  it("reads its own cursors", () => {
+    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
+  });
+
+  it.each([
+    { ...cursor, at: "2025-02-30T10:00:00.000Z" },
+    { ...cursor, at: "2025-01-31" },
+    { ...cursor, at: "0000-01-31T10:00:00.000Z" },
+    { ...cursor, id: "7d2f" },
+    { ...cursor, id: `${cursor.id}|more` },
+    { at: "", id: "" },
+  ])("does not know $at|$id", (made) => {
+    expect(decodeCursor(encodeCursor(made))).toBeUndefined();
+  });
+});

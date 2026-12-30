@@ -1,0 +1,219 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: 5d9408e62264dcb1bc958565853b62fb8fa07b69
+title: Keep the repositories of an environment only on Done
+author: nadia
+branch: repositories-on-done
+description: |
+  The list of repositories in the settings of an environment took over every click at once. After one click on **Clear** the whole selection was gone, and Escape did not bring it back.
+
+  - The list now works on a copy. The copy replaces the selection on **Done**.
+  - Escape or a click outside closes the list and changes nothing.
+  - The count below the list is the one of the copy, the count above the field stays that of the selection.
+bugs:
+  - id: default-lost-on-redraw
+    severity: medium
+    kind: callers
+    reach: repository
+    title: A setup chat loses its default repository when it redraws while the list is open
+    problem: >
+      On Done, the default repository is looked up in the copy with `indexOf`, which compares objects.
+      In a setup chat `setupRepositories` (environment-setup.tsx) makes new objects from the chat's
+      repositories each time the panel draws. If the chat gets an update or the catalog is read again
+      while the list is open, the copy still holds the objects of the draw before, so `indexOf` gives
+      -1. The default repository is lost although it is still checked, and "Save for future chats"
+      stays off until someone chooses it again. Before, every click changed the selection of the same
+      draw, so the objects were always the same.
+    places:
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: "setTarget(choices.length ? (selected ? draft.indexOf(selected) : -1) : 0);"
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: if (next) setDraft(choices);
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: const [draft, setDraft] = useState(choices);
+    right:
+      - title: "`indexOf` compares against objects from an older render"
+        problem: >
+          `draft` is filled when the list opens, `selected` comes from the current `choices`. The setup
+          panel builds `choices` with `originals.map(...)` on every render, so after any render in between
+          the two are different objects for the same repository. `draft.indexOf(selected)` is then -1 and
+          Done removes the default.
+      - title: Pressing Done in a setup chat can unset the default repository
+        problem: >
+          `EnvironmentSetupPanel` does not keep its choices in state until something is edited. When an
+          event of the chat arrives while the popover is open, the default repository is no longer found
+          in the draft by identity. The target becomes -1 and the environment cannot be saved until the
+          user picks a default again. Compare by `ref` instead.
+    wrong:
+      - title: The default repository is lost whenever a repository is added
+        problem: >
+          `setDraft` gets a new array with every click, so `draft.indexOf(selected)` never finds the
+          selected repository after the first change and the target is set to -1.
+        because: >
+          The array is new, but the objects in it stay the same. Without a redraw of the panel in between
+          the default repository is found.
+known:
+  - verdict: wrong
+    claim: The editor of saved environments loses the default repository when the page redraws while the list is open.
+    because: >
+      `EnvironmentEditor` in environments.tsx keeps its choices in `useState`. They are the same objects
+      in every draw, so `indexOf` finds the default repository.
+    places:
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: "setTarget(choices.length ? (selected ? draft.indexOf(selected) : -1) : 0);"
+    examples:
+      - title: Editing a saved environment resets its default after a refetch
+        problem: >
+          In the Manage environments dialog, a refetch of the catalog renders the editor again while the
+          popover is open. The draft then holds outdated objects, and Done clears the default repository of
+          the saved environment.
+  - verdict: wrong
+    claim: The list shows an outdated copy, because `useState(choices)` only takes the first value.
+    because: >
+      `show` copies the current selection each time the list opens. The button and the arrow keys both go
+      through it.
+    places:
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: const [draft, setDraft] = useState(choices);
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: show(true);
+    examples:
+      - title: The draft is initialised once and never follows the selection
+        problem: >
+          `useState(choices)` ignores later values of the prop. When the selection changes after the first
+          render, for example with "Use latest suggestions", the popover opens with the old repositories and
+          Done brings them back.
+  - verdict: wrong
+    claim: An environment can be saved without a default repository after the default one was taken out.
+    because: >
+      -1 is meant to ask for a new choice, as the comment says. Both forms only save when
+      `choices[target]` exists.
+    places:
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: "setTarget(choices.length ? (selected ? draft.indexOf(selected) : -1) : 0);"
+  - verdict: wrong
+    claim: Someone who checks repositories and then clicks outside loses them without a warning.
+    because: That is what the change is for. The description names it.
+    places:
+      - path: apps/web/src/components/environment-repositories.tsx
+        code: "<Popover modal open={open} onOpenChange={show}>"
+
+-- edit: apps/web/src/components/environment-repositories.tsx --
+-- old --
+  const [open, setOpen] = useState(false);
+  const summary = useId();
+-- new --
+  const [open, setOpen] = useState(false);
+  // The list works on a copy, so that closing it without Done changes nothing.
+  const [draft, setDraft] = useState(choices);
+  const summary = useId();
+-- old --
+  const selected = choices[target];
+  function update(next: SelectedRepo[]) {
+    // Removing the working repository must never silently promote a read-only source.
+    setTarget(choices.length ? (selected ? next.indexOf(selected) : -1) : 0);
+    change(next);
+  }
+-- new --
+  const selected = choices[target];
+  function show(next: boolean) {
+    if (next) setDraft(choices);
+    setOpen(next);
+  }
+  function save() {
+    // Removing the working repository must never silently promote a read-only source.
+    setTarget(choices.length ? (selected ? draft.indexOf(selected) : -1) : 0);
+    change(draft);
+    setOpen(false);
+  }
+-- old --
+        </div>
+        <Popover modal open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+-- new --
+        </div>
+        <Popover modal open={open} onOpenChange={show}>
+          <PopoverTrigger asChild>
+-- old --
+                  event.preventDefault();
+                  setOpen(true);
+                }
+-- new --
+                  event.preventDefault();
+                  show(true);
+                }
+-- old --
+          >
+            <Checklist catalog={catalog} choices={choices} change={update} />
+            <div className="flex shrink-0 items-center gap-2 border-t px-2 py-1.5">
+              <span className="mr-auto text-muted-foreground" aria-live="polite">
+                {choices.length} of {limit} selected
+              </span>
+-- new --
+          >
+            <Checklist catalog={catalog} choices={draft} change={setDraft} />
+            <div className="flex shrink-0 items-center gap-2 border-t px-2 py-1.5">
+              <span className="mr-auto text-muted-foreground" aria-live="polite">
+                {draft.length} of {limit} selected
+              </span>
+-- old --
+                size="sm"
+                disabled={!choices.length}
+                onClick={() => update([])}
+              >
+-- new --
+                size="sm"
+                disabled={!draft.length}
+                onClick={() => setDraft([])}
+              >
+-- old --
+              </Button>
+              <Button type="button" size="sm" onClick={() => setOpen(false)}>
+                Done
+-- new --
+              </Button>
+              <Button type="button" size="sm" onClick={save}>
+                Done
+
+-- edit: apps/web/test/environments.test.tsx --
+-- old --
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(trigger.textContent).toBe("DEV/api, DEV/ui, DEV/docs");
+  expect(saveEnvironment).not.toHaveBeenCalled();
+-- new --
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(trigger.textContent).toBe("DEV/api, DEV/ui");
+  expect(saveEnvironment).not.toHaveBeenCalled();
+-- old --
+
+it("requires a new default after removing the working repository and supports clearing all", async () => {
+-- new --
+
+it("takes the checked repositories over on Done and drops them when the list closes without it", async () => {
+  const { user } = setup([base]);
+  await user.click(await button("Default environment"));
+  await user.click(await button("Manage environments"));
+  await user.click(await button("Edit Checkout"));
+  await user.click(repositories());
+  await user.click(await button("Clear"));
+  await user.keyboard("{Escape}");
+  expect(repositories().textContent).toBe("DEV/api, DEV/ui");
+  await user.click(repositories());
+  expect((await option("DEV/api")).getAttribute("aria-checked")).toBe("true");
+  await user.click(await option("DEV/docs"));
+  await user.click(await button("Done"));
+  expect(repositories().textContent).toBe("DEV/api, DEV/ui, DEV/docs");
+  expect(target().textContent).toBe("DEV/api");
+});
+
+it("requires a new default after removing the working repository and supports clearing all", async () => {
+
+-- edit: docs/saved-environments.md --
+-- old --
+2. The setup agent reads the pinned repositories and proposes a project type and setup notes. Tell it about a required SDK, a subdirectory or an unusual test command. Check its recommendations against the project documentation. The setup chat cannot run commands, make edits or publish changes.
+3. Use **Edit environment** above the message box to show the environment panel. Choose a name and default working repository. Use **Automatic** for mixed languages or choose an explicit runtime. Your edits take precedence over later suggestions. **Use latest suggestions** replaces the edited profile and notes. Notes guide future chats. Keep secrets out of them.
+4. Choose **Needs attention** above the message box to review dependency access and repository commits. Review is optional. It never grants access to a running job.
+-- new --
+2. The setup agent reads the pinned repositories and proposes a project type and setup notes. Tell it about a required SDK, a subdirectory or an unusual test command. Check its recommendations against the project documentation. The setup chat cannot run commands, make edits or publish changes.
+3. Use **Edit environment** above the message box to show the environment panel. Choose a name and default working repository. In the list of repositories, **Done** keeps what is checked and Escape drops it. Use **Automatic** for mixed languages or choose an explicit runtime. Your edits take precedence over later suggestions. **Use latest suggestions** replaces the edited profile and notes. Notes guide future chats. Keep secrets out of them.
+4. Choose **Needs attention** above the message box to review dependency access and repository commits. Review is optional. It never grants access to a running job.

@@ -1,0 +1,1393 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: ebf2b471cca54c03f6a4c182414d42af3c865eec
+title: "feat: share a read-only copy of a chat with a link"
+author: Ines
+branch: feat/share-chats
+description: |
+  A chat opens for its requester alone. Whoever wanted to show one to a colleague had to copy the text out of it. This adds a link that opens a read-only copy for anyone who is signed in.
+
+  - **Share** at the top of a chat, or `/share`, opens a dialog with a preview and a switch. The switch creates the link. Only the requester can do that.
+  - The copy holds the requester's messages and the answers, through the end of the last turn. The query names each event and field that it reads. Tool calls, commands, files, sub-agents' reports and merge request reviews stay private.
+  - The copy stays as it is while the chat goes on. The dialog says when there is something new, and **Update shared copy** brings the same link up to what the preview shows.
+  - Turning the switch off deletes the row, so the old link never works again. Sharing again makes a new one. Deleting the chat ends the sharing as well, archiving it does not.
+  - Reviews, environment setup chats, sub-agents' own chats and older tasks cannot be shared. The API answers 409 for them, and the web app shows no button.
+  - Whoever opens the link signed out comes back to it after signing in through a provider. Until now only the analyst's sign-in returned to the page it started from.
+  - The token is part of the address, so the request log of the service shows `[token]` in its place.
+  - "Copy chat link" is called "Copy private link" now, because that one still opens for the requester alone.
+
+  Migration 0045 adds the table `chat_shares` and has to run before the new version starts.
+bugs: []
+known:
+  - verdict: wrong
+    claim: Anyone with the link can read the copy without signing in.
+    because: >
+      The route is registered in the same scope as all others below `/v1`. The scope's `onRequest` hook, which
+      this change does not touch, authenticates each request and answers 401 without a valid token.
+    places:
+      - path: apps/api/src/app.ts
+        code: 'api.get("/shared-chats/:token", async (request, reply): Promise<SharedChat> => {'
+    examples:
+      - title: The shared chat route has no check of the caller
+        problem: >
+          `GET /shared-chats/:token` looks the token up and returns the messages. It never asks for a session, so
+          a link that leaves the company shows the chat to anyone on the internet, although the dialog promises
+          "Anyone signed in with the link can view".
+      - title: "\"Everyone here is signed in\" is only a comment"
+        problem: >
+          The handler relies on the comment above it. `principalOf(request).userId` is only used to decide whether
+          `chatId` is returned, and nothing refuses a request without a token.
+  - verdict: wrong
+    claim: The owner's preview and token can be kept by a cache, since the routes of the owner set no `Cache-Control`.
+    because: >
+      The `onRequest` hook in `apps/api/src/app.ts` sets `private, no-store` for each route whose address begins
+      with `/v1/tasks`, so also for the three new ones. Only `/shared-chats/:token` lies outside and sets it itself.
+    places:
+      - path: apps/api/src/app.ts
+        code: 'api.get("/tasks/:id/share", async (request): Promise<ChatShare> => {'
+    examples:
+      - title: "GET /tasks/:id/share is missing the no-store header"
+        problem: >
+          `/shared-chats/:token` answers with `Cache-Control: private, no-store`, but the route that returns the
+          whole preview together with the token does not. A browser or proxy may keep private messages and a link
+          that was turned off long ago.
+  - verdict: wrong
+    claim: What sub-agents or other automatic senders write into the chat can end up in the copy as the requester's words.
+    because: >
+      `messageAgent`, the questions and notes of sub-agents and `deliverAgentReports` in
+      `packages/db/src/store.ts` all write `from` with their `user.message`. The other writers of that event
+      store what the requester sent or chose to send. Follow-ups of automations carry `source`.
+    places:
+      - path: packages/db/src/chat-shares.ts
+        code: "AND (e.payload ? 'from' OR e.payload->>'source' IS NOT DISTINCT FROM 'automatic'))"
+    examples:
+      - title: Reports of sub-agents can slip through the filter
+        problem: >
+          Only `from` and `source` are looked at. A report also is a `user.message` in the parent's chat, with
+          `report` and `quiet` in its payload, and neither of them is excluded. Its text would be shown to others
+          as a message of the owner.
+  - verdict: wrong
+    claim: Answers of private merge request reviews leak when the event has no `turn`.
+    because: >
+      `writeConversation` writes `turn` with each `task.completed`. For a review it also stores only "Conversation
+      available in Reviews." as the summary. The answer itself is in `private_reviews`, which the copy never reads.
+    places:
+      - path: packages/db/src/chat-shares.ts
+        code: "WHERE r.task_id=e.task_id AND r.turn=(e.payload->>'turn')::int))"
+    examples:
+      - title: A missing turn number turns the review filter off
+        problem: >
+          If `payload->>'turn'` is null, the comparison is never true, `EXISTS` finds nothing and the review's
+          answer is included. Readers without access to the merge request then see what the review said about it.
+  - verdict: wrong
+    claim: The cast of `fileCount` can fail and make the whole chat impossible to share or read.
+    because: >
+      Only `insertMessageEvent` in `packages/db/src/store.ts` writes `fileCount`, from `files?.length`. It is a
+      whole number or missing, and a missing one gives null.
+    places:
+      - path: packages/db/src/chat-shares.ts
+        code: "(e.payload->>'fileCount')::int AS files"
+  - verdict: wrong
+    claim: The copy changes or loses messages later, because it only stores the number of an event without a foreign key.
+    because: >
+      Nothing in the repository updates or deletes single rows of `task_events`, and no statement changes the
+      `prompt` of a task. Events only go together with their chat, which also deletes the share.
+    places:
+      - path: packages/db/migrations/0045_chat_shares.sql
+        code: through_seq bigint NOT NULL,
+    examples:
+      - title: through_seq has no reference to task_events
+        problem: >
+          The table keeps a plain number. When the event is removed by a clean-up or changed by an edit, the row
+          points to nothing, and readers see something else than what the owner checked in the preview.
+      - title: The shared copy is not a copy
+        problem: >
+          The messages are read from the live events on every request. If one of them is edited or compacted after
+          sharing, the change is public at once, without "Update shared copy".
+  - verdict: wrong
+    claim: Opening the dialog is slow for long chats, because no index serves the look for the end of the last turn.
+    because: >
+      `task_activity_idx` from migration 0012 covers `(task_id, type, seq DESC)` for exactly these types, and
+      `task_events_task_idx` serves the read of the messages. In a chat of 30,000 events the dialog's query
+      uses the first with an index-only scan, and the whole state takes 44 ms.
+    places:
+      - path: packages/db/src/chat-shares.ts
+        code: "(SELECT max(seq) FROM task_events WHERE task_id=t.id AND type IN ${ENDED}) AS through"
+  - verdict: wrong
+    claim: The dialog stays open when another chat is opened, and then shares that one.
+    because: >
+      `TaskPage` renders `<TaskDetail key={id} id={id} />`. Another chat gets a new component with `sharing`
+      set to false, and the dialog closes.
+    places:
+      - path: apps/web/src/pages/task.tsx
+        code: "{sharing && <ShareChat id={id} onClose={() => setSharing(false)} />}"
+    examples:
+      - title: sharing is not reset when the chat changes
+        problem: >
+          `sharing` is plain component state and `ShareChat` takes the ID from the route. With the browser's back
+          button the page shows another chat while the dialog is still there, and a click on the switch shares the
+          one that the person did not mean.
+  - verdict: wrong
+    claim: The token reaches other sites when a reader follows a link or a picture is loaded.
+    because: >
+      `Markdown` in `apps/web/src/components/markdown.tsx` gives each link `rel="noreferrer"` and shows pictures
+      as links instead of loading them.
+    places:
+      - path: apps/web/src/components/shared-messages.tsx
+        code: '<Markdown text={message.text} className="text-[0.9375rem]/relaxed" />'
+    examples:
+      - title: The address of the shared chat is sent as the referrer
+        problem: >
+          The page sets no referrer policy, and its address contains the token. An answer with an external link
+          or image hands the complete address to that site, which can then be used by anyone with an account.
+  - verdict: wrong
+    claim: An answer with HTML or a script runs in the browser of whoever opens the copy.
+    because: >
+      `Markdown` uses `react-markdown` without a plugin for raw HTML, so tags come out as text. Addresses with
+      `javascript:` are emptied. Messages of the requester are plain text in a paragraph.
+    places:
+      - path: apps/web/src/pages/shared-chat.tsx
+        code: "<SharedMessages messages={messages} sharedBy={sharedBy} />"
+  - verdict: wrong
+    claim: The stored return address can send people to another site after they sign in.
+    because: >
+      `takeCallback` accepts it only if the `state` matches the one of this tab, and if it lies on the same origin
+      below the base path of the app. A path such as `//other.test` has another origin and is ignored.
+    places:
+      - path: apps/web/src/lib/redirect-sign-in.ts
+        code: 'if (valid && pending?.returnTo?.startsWith("/")) {'
+    examples:
+      - title: returnTo allows an open redirect
+        problem: >
+          `returnTo` is now used for each provider and is only checked for a leading slash. With an address that
+          begins with two slashes, the sign-in ends on a foreign host.
+  - verdict: wrong
+    claim: An older tab takes messages out of the copy again, because a smaller `through` is accepted.
+    because: >
+      That is what the contract says: it shares exactly as far as the preview that the person saw. Never more is
+      shared than what was shown. The answer has `outdated: true`, so the dialog offers the update at once.
+    places:
+      - path: packages/db/src/chat-shares.ts
+        code: SET title=excluded.title, through_seq=excluded.through_seq, updated_at=now()
+    examples:
+      - title: through_seq can move backwards
+        problem: >
+          The upsert overwrites `through_seq` without `GREATEST`. If a second tab with an older preview shares the
+          chat, readers lose the latest answers although the owner had updated the copy before.
+  - verdict: real
+    claim: The new routes are not in `ROUTES`, and the overview at the top of `api-contract.ts` does not list them.
+    because: >
+      They stand in `share-contract.ts`, which the client uses, and in the documentation. Someone who looks for
+      all routes in one place misses them. It has no effect on what the service does.
+    places:
+      - path: packages/core/src/share-contract.ts
+        code: "export const chatShareRoute = (id: string) => `/tasks/${encodeURIComponent(id)}/share`;"
+
+-- edit: apps/api/src/app.ts --
+-- old --
+  documentQuerySchema,
+  sideQuestionSchema,
+-- new --
+  documentQuerySchema,
+  shareChatSchema,
+  shareTokenSchema,
+  type ChatShare,
+  type SharedChat,
+  sideQuestionSchema,
+-- old --
+      | "documents"
+      | "memories"
+-- new --
+      | "documents"
+      | "shares"
+      | "memories"
+-- old --
+};
+export const logSettings = (level: string) => ({
+-- new --
+};
+/** The address of a shared chat opens it for anyone signed in, so its token is not logged. */
+const SHARED_CHAT = /(\/(?:s|shared-chats)\/)[^/?]+/;
+export const logSettings = (level: string) => ({
+-- old --
+  },
+});
+-- new --
+  },
+  serializers: {
+    req: ({ method, url, host, ip, socket }: FastifyRequest) => ({
+      method,
+      url: url.replace(SHARED_CHAT, "$1[token]"),
+      host,
+      remoteAddress: ip,
+      remotePort: socket.remotePort,
+    }),
+  },
+});
+-- old --
+
+      // A message to the task. Once it has stopped, the message starts its next turn,
+-- new --
+
+      const shareable = async (request: FastifyRequest): Promise<Task> => {
+        const task = await ownTask(request);
+        const { workflow, reviewOnly, setupEnvironment } = task.options;
+        if (workflow !== "conversation" || reviewOnly || setupEnvironment || task.agent)
+          throw new HttpError(409, "conflict", "This chat cannot be shared.");
+        return task;
+      };
+      api.get("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        return store.shares.state((await shareable(request)).id);
+      });
+      api.put("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        const { id } = await shareable(request);
+        await store.shares.share(id, parse(shareChatSchema, request.body).through);
+        return store.shares.state(id);
+      });
+      api.delete("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        const { id } = await shareable(request);
+        await store.shares.stop(id);
+        return store.shares.state(id);
+      });
+      // The only way to read any part of another person's chat. Everyone here is signed in.
+      api.get("/shared-chats/:token", async (request, reply): Promise<SharedChat> => {
+        reply.header("Cache-Control", "private, no-store");
+        const token = shareTokenSchema.safeParse((request.params as { token?: unknown }).token);
+        const chat = token.success
+          ? await store.shares.read(token.data, principalOf(request).userId)
+          : null;
+        if (!chat) throw new HttpError(404, "not_found", "This chat is not shared.");
+        return chat;
+      });
+
+      // A message to the task. Once it has stopped, the message starts its next turn,
+
+-- file: apps/api/test/chat-shares.test.ts --
+import { randomUUID } from "node:crypto";
+import { createClient } from "@af/client";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { expect, it, onTestFinished } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+
+const gone = { status: 404 };
+const options = { workflow: "conversation" as const };
+
+/** An API over a fresh database, for one test. `person` signs someone in. */
+async function setup() {
+  const db = await createTestDatabase();
+  const { store } = db;
+  const auth = createTokenAuth(store);
+  const app = await buildApp({ store, auth, taskModels: { available: ["m"], default: "m" } });
+  onTestFinished(() => app.close().then(() => db.cleanup()));
+  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+  async function person(displayName: string, isAdmin = false) {
+    const token = generateToken();
+    const email = displayName + "@example.test";
+    const user = await store.upsertUser({ email, displayName, isAdmin, scmLogins: {} });
+    await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name: "test" });
+    return { ...createClient({ baseUrl, token }), requesterId: user.id };
+  }
+  return { ...db, baseUrl, person };
+}
+
+it.skipIf(!hasTestDatabase)("shares a copy that the owner updates, stops and renews", async () => {
+  const { store, baseUrl, person } = await setup();
+  const [ada, eve, root] = [await person("Ada"), await person("Eve"), await person("Root", true)];
+  const chat = { title: "Checkout", prompt: "Why is checkout slow?", options };
+  const { id } = await store.createTask({ requesterId: ada.requesterId, ...chat });
+  expect(await ada.chatShare(id)).toEqual({ share: null, preview: null });
+  for (const [type, payload] of [
+    ["agent.message", { messageId: "answer-1", text: "SECRET-DRAFT" }],
+    ["agent.tool", { tool: "read_file", summary: "SECRET-TOOL", output: "SECRET-OUTPUT" }],
+    ["user.message", { text: "SECRET-REPORT", from: { kind: "agent", name: "Scout" } }],
+    ["user.message", { text: "SECRET-AUTOMATION", source: "automatic" }],
+    ["user.message", { text: "Look at the cart.", fileCount: 2 }],
+    ["task.completed", { turn: 1, summary: "It has no index.", usage: "SECRET-USAGE" }],
+  ] as const)
+    await store.appendEvent(id, type, payload);
+
+  const { through, messages } = (await ada.chatShare(id)).preview!;
+  expect(messages).toMatchObject([
+    { role: "requester", text: chat.prompt },
+    { role: "requester", text: "Look at the cart.", files: 2 },
+    { role: "assistant", text: "It has no index." },
+  ]);
+  const { token } = (await ada.shareChat(id, { through })).share!;
+  const copy = await eve.sharedChat(token);
+  expect(copy).toMatchObject({ title: "Checkout", sharedBy: "Ada", messages });
+  expect(copy).not.toHaveProperty("chatId");
+  expect((await ada.sharedChat(token)).chatId).toBe(id);
+  expect((await fetch(baseUrl + "/v1/shared-chats/" + token)).status).toBe(401);
+  for (const other of [eve, root]) {
+    await expect(other.getTask(id)).rejects.toMatchObject(gone);
+    await expect(other.chatShare(id)).rejects.toMatchObject(gone);
+    await expect(other.shareChat(id, { through })).rejects.toMatchObject(gone);
+    await expect(other.stopSharingChat(id)).rejects.toMatchObject(gone);
+  }
+
+  // Later work stays private until the owner updates the copy.
+  await store.appendEvent(id, "user.message", { text: "Add the index." });
+  await store.appendEvent(id, "task.failed", { error: "SECRET-FAILURE" });
+  await store.renameTask(id, "Checkout index");
+  expect(await eve.sharedChat(token)).toEqual(copy);
+  const later = await ada.chatShare(id);
+  expect(later.share).toMatchObject({ token, outdated: true });
+  const updated = await ada.shareChat(id, { through: later.preview!.through });
+  expect(updated.share).toMatchObject({ token, outdated: false });
+  const next = await eve.sharedChat(token);
+  expect(next.title).toBe("Checkout index");
+  expect(next.messages.slice(3)).toMatchObject([{ text: "Add the index." }, { role: "stopped" }]);
+  expect(JSON.stringify(next)).not.toContain("SECRET");
+
+  expect((await ada.stopSharingChat(id)).share).toBeNull();
+  const again = (await ada.shareChat(id, { through })).share!.token;
+  await expect(eve.sharedChat(token)).rejects.toMatchObject(gone);
+  await eve.sharedChat(again);
+  await ada.deleteTask(id);
+  await expect(eve.sharedChat(again)).rejects.toMatchObject(gone);
+});
+
+it.skipIf(!hasTestDatabase)("shares whole turns of the same chat, and never a review", async () => {
+  const { store, pool, person } = await setup();
+  const ada = await person("Ada");
+  const { requesterId } = ada;
+  const create = (prompt: string, more = {}) =>
+    store.createTask({ requesterId, title: prompt, prompt, options: { ...options, ...more } });
+  const [first, second] = [await create("First"), await create("Second")];
+  for (const { id } of [first, second])
+    await store.appendEvent(id, "task.completed", { turn: 1, summary: "Done" });
+  const other = (await ada.chatShare(second.id)).preview!.through;
+  const created = (await ada.listEvents(first.id)).events[0]!.seq;
+  for (const through of [other, created])
+    await expect(ada.shareChat(first.id, { through })).rejects.toMatchObject({ status: 409 });
+
+  await pool.query(
+    `INSERT INTO private_reviews (task_id,turn,requester_id,request_id,scope,pin,question)
+     VALUES ($1,1,$2,$3,'{}','{}','')`,
+    [first.id, requesterId, randomUUID()],
+  );
+  expect((await ada.chatShare(first.id)).preview?.messages).toMatchObject([{ text: "First" }]);
+  const review = await create("Review !1", { reviewOnly: { project: 1, iid: 1 } });
+  await expect(ada.chatShare(review.id)).rejects.toMatchObject({ status: 409 });
+});
+
+-- edit: apps/api/test/log-settings.test.ts --
+-- old --
+});
+-- new --
+});
+
+it("keeps the token of a shared chat out of the request log", async () => {
+  let log = "";
+  const stream = new Writable({ write: (chunk, _encoding, done) => done(void (log += chunk)) });
+  const app = Fastify({ logger: { ...logSettings("info"), stream } });
+  app.get("/*", () => "ok");
+  for (const url of ["/v1/shared-chats/a-link", "/factory/s/a-link?from=mail", "/v1/tasks"])
+    await app.inject(url);
+  await app.close();
+  expect(log).toContain('"url":"/v1/tasks"');
+  expect(log).not.toContain("a-link");
+});
+
+-- edit: apps/mcp-server/test/tools.test.ts --
+-- old --
+    documents: vi.fn(),
+    document: vi.fn(),
+-- new --
+    documents: vi.fn(),
+    chatShare: vi.fn(),
+    shareChat: vi.fn(),
+    stopSharingChat: vi.fn(),
+    sharedChat: vi.fn(),
+    document: vi.fn(),
+
+-- edit: apps/web/src/App.tsx --
+-- old --
+import { SettingsPage } from "@/pages/settings";
+import { TaskPage } from "@/pages/task";
+-- new --
+import { SettingsPage } from "@/pages/settings";
+import { SharedChatPage } from "@/pages/shared-chat";
+import { TaskPage } from "@/pages/task";
+-- old --
+            <Route path="c/:id" element={<TaskPage />} />
+            <Route path="containers" element={<ContainersPage />} />
+-- new --
+            <Route path="c/:id" element={<TaskPage />} />
+            <Route path="s/:token" element={<SharedChatPage />} />
+            <Route path="containers" element={<ContainersPage />} />
+
+-- file: apps/web/src/changelog/entries/2026-12-25-share-chats.tsx --
+import { Share2Icon } from "lucide-react";
+import { useState } from "react";
+import type { ChangelogNote } from "@/changelog";
+import { SharedMessages } from "@/components/shared-messages";
+import { Switch } from "@/components/ui/switch";
+
+const at = "2026-12-25T09:30:00.000Z";
+
+function Demo() {
+  const [on, setOn] = useState(false);
+  return (
+    <div className="grid grid-cols-1 gap-3 border bg-card p-3 text-sm">
+      <div className="flex items-center justify-between gap-6">
+        <label htmlFor="share-demo" className="font-medium">
+          Anyone signed in with the link can view
+        </label>
+        <Switch id="share-demo" checked={on} onCheckedChange={setOn} />
+      </div>
+      {on ? (
+        <SharedMessages
+          sharedBy="Sam"
+          messages={[
+            { seq: 1, at, role: "requester", text: "Why do some orders ship twice?" },
+            { seq: 2, at, role: "assistant", text: "A retry after a **timeout** orders again." },
+          ]}
+        />
+      ) : (
+        <p className="text-muted-foreground">Only you can see this chat.</p>
+      )}
+    </div>
+  );
+}
+
+export const entry: ChangelogNote = {
+  kind: "new",
+  sequence: 2,
+  icon: Share2Icon,
+  title: "Share a chat with a link",
+  summary: "Give anyone signed in a read-only copy of your chat, and turn it off when you like.",
+  points: [
+    "Select Share at the top of a chat, check the preview, then turn the link on and copy it.",
+    "Only your messages and the answers are shared. Files, changes and commands are left out.",
+    "New messages stay private until you update the copy. Turning the link off stops it for good.",
+  ],
+  Demo,
+};
+
+-- file: apps/web/src/components/share-chat.tsx --
+import type { ChatShare } from "@af/core/api-contract";
+import { CopyIcon } from "lucide-react";
+import { SharedMessages } from "@/components/shared-messages";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { useChatShare, useSetChatShare } from "@/hooks/use-chat-share";
+import { copyText } from "@/lib/clipboard";
+import { errorMessage } from "@/lib/format";
+import { API_BASE_URL, useSession } from "@/lib/session";
+
+/** Turns a read-only link to the chat on and off, and shows what others see through it. */
+export function ShareChat({ id, onClose }: { id: string; onClose: () => void }) {
+  const state = useChatShare(id);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Share chat</DialogTitle>
+          <DialogDescription>
+            A read-only copy of your messages and the answers. Files, changes, commands and other
+            activity are left out.
+          </DialogDescription>
+        </DialogHeader>
+        {state.data ? (
+          <Sharing id={id} state={state.data} />
+        ) : (
+          <p role={state.error ? "alert" : "status"} className="text-muted-foreground">
+            {state.error ? errorMessage(state.error) : "Loading…"}
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Sharing({ id, state: { share, preview } }: { id: string; state: ChatShare }) {
+  const { user } = useSession();
+  const change = useSetChatShare(id);
+  const link = share && window.location.origin + API_BASE_URL + "/s/" + share.token;
+  if (!share && !preview)
+    return <p className="text-muted-foreground">You can share this chat after its first answer.</p>;
+  return (
+    <div className="flex min-h-0 flex-col gap-4">
+      <div className="flex items-center justify-between gap-6">
+        <div className="grid gap-0.5">
+          <label htmlFor="share-chat" className="font-medium">
+            Anyone signed in with the link can view
+          </label>
+          <p id="share-chat-hint" className="text-muted-foreground">
+            They can’t reply. New messages stay private until you update the copy.
+          </p>
+        </div>
+        <Switch
+          id="share-chat"
+          aria-describedby="share-chat-hint"
+          checked={!!share}
+          disabled={change.isPending}
+          onCheckedChange={(on) => change.mutate(on ? preview!.through : null)}
+        />
+      </div>
+      {link && (
+        <div className="flex gap-2">
+          <Input
+            readOnly
+            aria-label="Link to the shared chat"
+            value={link}
+            onFocus={(event) => event.target.select()}
+          />
+          <Button onClick={() => void copyText(link, "Link")}>
+            <CopyIcon data-icon="inline-start" /> Copy link
+          </Button>
+        </div>
+      )}
+      {share?.outdated && preview && (
+        <div className="flex items-center justify-between gap-3 border p-2">
+          <p>The chat has changed since you shared it.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={change.isPending}
+            onClick={() => change.mutate(preview.through)}
+          >
+            Update shared copy
+          </Button>
+        </div>
+      )}
+      {change.error && (
+        <p role="alert" className="text-destructive">
+          {errorMessage(change.error)}
+        </p>
+      )}
+      {preview && (
+        <section aria-label="Preview" className="flex min-h-0 flex-col gap-2">
+          <div>
+            <h3 className="font-medium">
+              {share?.outdated ? "What others will see after an update" : "What others see"}
+            </h3>
+            <p className="text-muted-foreground">
+              Answers can quote code or data that not everyone here may see. Check before sharing.
+            </p>
+          </div>
+          {/* Focusable, so it can be scrolled from the keyboard. */}
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label="Shared messages"
+            className="min-h-32 overflow-y-auto overscroll-contain border bg-background p-3 text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <p className="text-sm font-medium">{preview.title}</p>
+            <SharedMessages messages={preview.messages} sharedBy={user.displayName} />
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+-- file: apps/web/src/components/shared-messages.tsx --
+import type { SharedMessage } from "@af/core/api-contract";
+import { Markdown } from "@/components/markdown";
+import { Request } from "@/components/task-view";
+import { RequesterMessage } from "@/components/timeline";
+import { CopiedMarkdown } from "@/lib/copy-message";
+
+/** A chat as others see it: what was asked and what was answered, and nothing to act on. */
+export function SharedMessages({
+  messages,
+  sharedBy,
+}: {
+  messages: readonly SharedMessage[];
+  sharedBy: string;
+}) {
+  return (
+    <ol aria-label="Messages" className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere">
+      {messages.map((message) => (
+        <li key={message.seq} className="grid min-w-0 grid-cols-1">
+          {message.role === "requester" ? (
+            <RequesterMessage
+              at={message.at}
+              requester={sharedBy}
+              copy={message.text && <CopiedMarkdown text={message.text} />}
+            >
+              {message.text && <Request text={message.text} />}
+              {message.files && (
+                <p className="text-xs text-muted-foreground">
+                  {message.files === 1 ? "1 file" : `${message.files} files`} not shared
+                </p>
+              )}
+            </RequesterMessage>
+          ) : message.role === "assistant" ? (
+            <Markdown text={message.text} className="text-[0.9375rem]/relaxed" />
+          ) : (
+            <p className="text-xs text-muted-foreground">This ended without a finished answer.</p>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+-- edit: apps/web/src/components/task-summary.tsx --
+-- old --
+                <LinkIcon />
+                Copy chat link
+              </DropdownMenuItem>
+-- new --
+                <LinkIcon />
+                Copy private link
+              </DropdownMenuItem>
+
+-- file: apps/web/src/hooks/use-chat-share.ts --
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSession } from "@/lib/session";
+
+const shareKey = (id: string) => ["chat-share", id] as const;
+
+/** Whether the chat is shared, and what sharing it shows. Read each time the dialog opens. */
+export function useChatShare(id: string) {
+  const { client } = useSession();
+  return useQuery({
+    queryKey: shareKey(id),
+    queryFn: () => client.chatShare(id),
+    staleTime: 0,
+    gcTime: 0,
+    // What is previewed is what gets shared, so it never changes while it is being read.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+/** Turns sharing on, moves it on to what was previewed, or turns it off with null. */
+export function useSetChatShare(id: string) {
+  const { client } = useSession();
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (through: number | null) =>
+      through === null ? client.stopSharingChat(id) : client.shareChat(id, { through }),
+    onSuccess: (state) => cache.setQueryData(shareKey(id), state),
+  });
+}
+
+-- edit: apps/web/src/lib/redirect-sign-in.ts --
+-- old --
+    provider,
+    ...(provider === "analyst" && {
+      userId,
+      returnTo: window.location.pathname + window.location.search + window.location.hash,
+    }),
+    ...request,
+-- new --
+    provider,
+    ...(provider === "analyst" && { userId }),
+    // The sign-in page reads #token itself, so only a chat's own page keeps its hash.
+    returnTo:
+      window.location.pathname +
+      window.location.search +
+      (provider === "analyst" ? window.location.hash : ""),
+    ...request,
+-- old --
+  const valid = !!pending?.state && pending.state === params.get("state");
+  // Restore the initiating chat before the router mounts. Never take a
+  // destination from the provider or leave this deployment's base path.
+  let destination = clean;
+  if (valid && pending?.provider === "analyst" && pending.returnTo?.startsWith("/")) {
+    const path = URL.parse(pending.returnTo, clean);
+-- new --
+  const valid = !!pending?.state && pending.state === params.get("state");
+  // Restore the page it started from before the router mounts, such as a shared chat. Never take a
+  // destination from the provider or leave this deployment's base path.
+  let destination = clean;
+  if (valid && pending?.returnTo?.startsWith("/")) {
+    const path = URL.parse(pending.returnTo, clean);
+
+-- file: apps/web/src/pages/shared-chat.tsx --
+import { ApiError } from "@af/client/browser";
+import { useQuery } from "@tanstack/react-query";
+import { LinkIcon } from "lucide-react";
+import { Link, useParams } from "react-router";
+import { SharedMessages } from "@/components/shared-messages";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { useNow } from "@/hooks/use-now";
+import { errorMessage, formatDay } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
+
+/** Someone's chat, read-only, for whoever has the link. */
+export function SharedChatPage() {
+  const { token = "" } = useParams();
+  const { client } = useSession();
+  const now = useNow();
+  const chat = useQuery({
+    queryKey: ["shared-chat", token],
+    queryFn: () => client.sharedChat(token),
+    // It can be turned off at any time, so a copy is never kept.
+    staleTime: 0,
+    gcTime: 0,
+  });
+  if (chat.error instanceof ApiError && chat.error.status === 404)
+    return (
+      <Empty className="h-full">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <LinkIcon />
+          </EmptyMedia>
+          <EmptyTitle>This chat isn’t shared</EmptyTitle>
+          <EmptyDescription>
+            Sharing was turned off, or the link is incomplete. Ask whoever sent it for a new one.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  if (!chat.data)
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-6 text-xs md:px-6">
+        {chat.error ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              {errorMessage(chat.error)}
+              <Button variant="outline" size="sm" onClick={() => void chat.refetch()}>
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="text-muted-foreground">
+            Loading chat…
+          </p>
+        )}
+      </div>
+    );
+  const { title, sharedBy, sharedAt, chatId, messages } = chat.data;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header
+        className={cn(
+          "flex min-h-12 shrink-0 items-center gap-3 border-b border-input px-4 py-1.5 md:px-5",
+          // Clear of the button that brings a closed sidebar back.
+          "lg:group-data-[sidebar=collapsed]/workspace:pl-12",
+        )}
+      >
+        <div className="min-w-0 flex-1">
+          <h1 title={title} className="truncate text-sm font-medium tracking-tight">
+            {title}
+          </h1>
+          <p className="truncate text-xs text-muted-foreground">
+            Shared by {chatId ? "you" : sharedBy} · {formatDay(sharedAt, now)} · Read-only
+          </p>
+        </div>
+        {chatId && (
+          <Button asChild variant="outline" size="sm">
+            <Link to={"/c/" + chatId}>Open your chat</Link>
+          </Button>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto w-full max-w-3xl px-4 pt-4 pb-8 md:px-6">
+          <SharedMessages messages={messages} sharedBy={sharedBy} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+-- edit: apps/web/src/pages/task.tsx --
+-- old --
+  FileTextIcon,
+  LinkIcon,
+  MessageCircleIcon,
+  SquareIcon,
+} from "lucide-react";
+import {
+-- new --
+  FileTextIcon,
+  LinkIcon,
+  MessageCircleIcon,
+  Share2Icon,
+  SquareIcon,
+} from "lucide-react";
+import {
+-- old --
+import { useArchive } from "@/hooks/use-archive";
+import { useSideBySide } from "@/hooks/use-changes";
+import { SLIDE_MS, TaskSplit } from "@/components/task-split";
+import { copyChatLink } from "@/components/task-summary";
+import { TaskLoading, TaskView, useFollowLatest } from "@/components/task-view";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+-- new --
+import { useArchive } from "@/hooks/use-archive";
+import { useSideBySide } from "@/hooks/use-changes";
+import { SLIDE_MS, TaskSplit } from "@/components/task-split";
+import { ShareChat } from "@/components/share-chat";
+import { copyChatLink } from "@/components/task-summary";
+import { TaskLoading, TaskView, useFollowLatest } from "@/components/task-view";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+-- old --
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [id, transition, queryClient, client]);
+  const retry = useRef<{ key: string; requestId: string } | null>(null);
+  const step = useTaskStep(task.data, feed.activity.step);
+  const pendingInput = task.data?.pendingInput;
+-- new --
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [id, transition, queryClient, client]);
+  const [sharing, setSharing] = useState(false);
+  const retry = useRef<{ key: string; requestId: string } | null>(null);
+  const step = useTaskStep(task.data, feed.activity.step);
+  const pendingInput = task.data?.pendingInput;
+-- old --
+  const staleConflict =
+    send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
+
+  const archiveAction = {
+    name: "/archive",
+    label: "Archive",
+-- new --
+  const staleConflict =
+    send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
+
+  // The service decides the same way.
+  const canShare =
+    mine && conversation && !data.agent && !data.reviewOnly && !data.setupEnvironment;
+  const archiveAction = {
+    name: "/archive",
+    label: "Archive",
+-- old --
+    { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
+    {
+      name: "/copy-link",
+      label: "Copy chat link",
+      keywords: ["link", "url", "share"],
+      icon: LinkIcon,
+      run: copyChatLink,
+    },
+-- new --
+    { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
+    {
+      name: "/copy-link",
+      label: "Copy private link",
+      keywords: ["link", "url"],
+      icon: LinkIcon,
+      run: copyChatLink,
+    },
+-- old --
+      icon: SquareIcon,
+      run: () => cancel.mutate(),
+    });
+  commands.push(...navigationCommands((to) => void navigate(to)));
+
+  return (
+-- new --
+      icon: SquareIcon,
+      run: () => cancel.mutate(),
+    });
+  if (canShare)
+    commands.push({
+      name: "/share",
+      label: "Share chat",
+      keywords: ["link", "read-only", "colleague"],
+      icon: Share2Icon,
+      run: () => setSharing(true),
+    });
+  commands.push(...navigationCommands((to) => void navigate(to)));
+
+  return (
+-- old --
+            {data.environmentThreads && (
+              <ThreadSwitcher threads={data.environmentThreads} id={data.id} />
+            )}
+          </>
+        }
+        details={
+-- new --
+            {data.environmentThreads && (
+              <ThreadSwitcher threads={data.environmentThreads} id={data.id} />
+            )}
+            {canShare && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Share chat"
+                className="text-muted-foreground"
+                onClick={() => setSharing(true)}
+              >
+                <Share2Icon data-icon="inline-start" />
+                <span className="@max-[33rem]/header:sr-only">Share</span>
+              </Button>
+            )}
+            {sharing && <ShareChat id={id} onClose={() => setSharing(false)} />}
+          </>
+        }
+        details={
+
+-- edit: apps/web/test/redirect-sign-in.test.ts --
+-- old --
+  const { page, assign, replaceState } = tab();
+  const { startRedirectSignIn } = await import("../src/lib/redirect-sign-in");
+-- new --
+  const { page, assign, replaceState } = tab();
+  page.pathname = "/factory/s/a-link";
+  const { startRedirectSignIn } = await import("../src/lib/redirect-sign-in");
+-- old --
+
+  page.search = new URLSearchParams({
+-- new --
+
+  page.pathname = "/factory/";
+  page.search = new URLSearchParams({
+-- old --
+    "",
+    "https://example.test/factory/?keep=1#token",
+  );
+-- new --
+    "",
+    "https://example.test/factory/s/a-link?keep=1",
+  );
+
+-- file: apps/web/test/share-chat.test.tsx --
+// @vitest-environment jsdom
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
+import type { SharedMessage } from "@af/core/api-contract";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { ShareChat } from "../src/components/share-chat";
+import { SharedChatPage } from "../src/pages/shared-chat";
+import { renderPage } from "./render";
+
+const at = "2026-12-25T12:00:00.000Z";
+const messages: SharedMessage[] = [
+  { seq: 1, at, role: "requester", text: "Why is checkout slow?", files: 2 },
+  { seq: 5, at, role: "assistant", text: "The cart query has **no index**." },
+];
+const preview = { through: 5, title: "Slow checkout", messages };
+const share = { sharedAt: at, outdated: false, token: "a".repeat(32) };
+const link = location.origin + "/s/" + share.token;
+
+function openDialog(client: Partial<AgentFactoryClient>) {
+  renderPage(<ShareChat id="chat" onClose={vi.fn()} />, { client });
+  return userEvent.setup();
+}
+
+it("turns a link on for exactly what was previewed, copies it and turns it off", async () => {
+  const shareChat = vi.fn(async () => ({ share, preview }));
+  const stopSharingChat = vi.fn(async () => ({ share: null, preview }));
+  const chatShare = async () => ({ share: null, preview });
+  const user = openDialog({ chatShare, shareChat, stopSharingChat });
+  const toggle = await screen.findByRole("switch", { name: /^Anyone signed in with the link/ });
+  screen.getByText("Why is checkout slow?");
+  screen.getByText("2 files not shared");
+  await user.click(toggle);
+  expect(shareChat).toHaveBeenCalledExactlyOnceWith("chat", { through: 5 });
+  await user.click(await screen.findByRole("button", { name: "Copy link" }));
+  expect(await navigator.clipboard.readText()).toBe(link);
+  await user.click(toggle);
+  expect(stopSharingChat).toHaveBeenCalledExactlyOnceWith("chat");
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+});
+
+it("offers to update an older copy, and says why when that fails", async () => {
+  const shareChat = vi
+    .fn<AgentFactoryClient["shareChat"]>()
+    .mockRejectedValueOnce(new ApiError(409, "conflict", "The chat changed."))
+    .mockResolvedValueOnce({ share, preview });
+  const chatShare = async () => ({ share: { ...share, outdated: true }, preview });
+  const user = openDialog({ chatShare, shareChat });
+  const update = await screen.findByRole("button", { name: "Update shared copy" });
+  await user.click(update);
+  expect((await screen.findByRole("alert")).textContent).toContain("The chat changed.");
+  await user.click(update);
+  await waitFor(() => expect(update.isConnected).toBe(false));
+});
+
+it("shows a shared chat read-only, and says so once it is not shared any more", async () => {
+  const sharedChat = vi
+    .fn<AgentFactoryClient["sharedChat"]>()
+    .mockResolvedValueOnce({ title: "Slow checkout", sharedBy: "Ada", sharedAt: at, messages })
+    .mockRejectedValueOnce(new ApiError(404, "not_found", "This chat is not shared."));
+  const visit = { path: "/s/:token", route: "/s/a-link", client: { sharedChat } };
+  const page = renderPage(<SharedChatPage />, visit);
+  await screen.findByRole("heading", { name: "Slow checkout" });
+  expect(sharedChat).toHaveBeenCalledWith("a-link");
+  screen.getByText(/^Shared by Ada · .+ · Read-only$/);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  page.unmount();
+  renderPage(<SharedChatPage />, visit);
+  await screen.findByText("This chat isn’t shared");
+});
+
+-- edit: apps/web/test/task-interactions.test.tsx --
+-- old --
+
+it("finds commands by alternate names and skips unavailable side chats", async () => {
+-- new --
+
+it("opens sharing from the header and by a command", async () => {
+  const user = userEvent.setup();
+  openTask(answered, { chatShare: async () => ({ share: null, preview: null }) });
+  await user.click(await screen.findByRole("button", { name: "Share" }));
+  await screen.findByText("You can share this chat after its first answer.");
+  await user.keyboard("{Escape}");
+  await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "/share{Enter}");
+  await screen.findByRole("dialog", { name: "Share chat" });
+});
+
+it("finds commands by alternate names and skips unavailable side chats", async () => {
+
+-- edit: docs/workspace-api.md --
+-- old --
+
+### Documents
+-- new --
+
+### Shared chats
+
+Apply migration [0045](../packages/db/migrations/0045_chat_shares.sql) before upgrading the API. The first three routes are for the chat's requester, and answer 404 to anyone else. They answer 409 for a chat that cannot be shared: a review, an environment setup, a sub-agent's chat or an older task.
+
+- `client.chatShare(taskId)` reads `GET /v1/tasks/:id/share`: `{ share: { token, sharedAt, outdated } | null, preview: { through, title, messages } | null }`. `preview` is null before the first turn ends.
+- `client.shareChat(taskId, { through })` sends `PUT /v1/tasks/:id/share`. Pass `through` from the preview the person saw. It creates the link, or moves the existing one on.
+- `client.stopSharingChat(taskId)` sends `DELETE /v1/tasks/:id/share`. The token never works again.
+- `client.sharedChat(token)` reads `GET /v1/shared-chats/:token` for any signed-in person: `{ title, sharedBy, sharedAt, chatId?, messages }`. `chatId` is present only for the owner. An unknown or stopped token returns 404. The request log shows `[token]` in place of the token.
+
+A message is `{ seq, at, role }` with `text` for `requester` and `assistant`, and no text for `stopped`. The [query](../packages/db/src/chat-shares.ts) names each field that is shared, so new event types stay private.
+
+### Documents
+
+-- edit: docs/workspace-chat.md --
+-- old --
+
+Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
+
+## Side chats
+-- new --
+
+Use `/changes` to view edits, `/copy-link` to copy a link that only you can open, `/share` to [share the chat](#share-a-chat), or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
+
+## Share a chat
+
+Select **Share** at the top of a chat, check the preview, then turn on **Anyone signed in with the link can view**. Send the link to anyone who can sign in to this deployment. A shared chat never appears in their lists or search.
+
+- **Read-only.** Others can read it. They cannot reply, and they get no access to the chat itself.
+- **A copy.** It covers the chat through its last finished turn. Later messages stay private until you select **Update shared copy**, which keeps the link.
+- **Messages and answers only.** Attached files, documents, changes, commands, tool activity, memory, Jira requests, side chats, sub-agents’ reports and merge request reviews are left out. A turn that failed or was stopped shows only that it ended.
+- **Off for good.** Turning sharing off, or deleting the chat, stops the link at once. Sharing again creates a new link. Archiving a chat leaves its link on.
+
+An answer can quote code or data from a repository that the reader cannot open. The service does not check a reader’s repository access, so read the preview first. You can share a chat after its first answer. Environment setup chats, reviews and sub-agents’ own chats cannot be shared.
+
+## Side chats
+
+-- edit: packages/client/src/client.ts --
+-- old --
+  documentsSchema,
+  documentContentSchema,
+-- new --
+  documentsSchema,
+  chatShareRoute,
+  chatShareSchema,
+  sharedChatRoute,
+  sharedChatSchema,
+  documentContentSchema,
+-- old --
+  type DocumentDto,
+  sideChatHistorySchema,
+-- new --
+  type DocumentDto,
+  type ChatShare,
+  type ShareChatRequest,
+  type SharedChat,
+  sideChatHistorySchema,
+-- old --
+  document(id: string, documentId: string, version?: number): Promise<DocumentContent>;
+  uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
+-- new --
+  document(id: string, documentId: string, version?: number): Promise<DocumentContent>;
+  /** Whether your chat is shared, and what others see or would see. */
+  chatShare(id: string): Promise<ChatShare>;
+  /** Shares your chat through the preview you were shown, or updates what is shared. */
+  shareChat(id: string, request: ShareChatRequest): Promise<ChatShare>;
+  /** Turns sharing off. The link never works again. */
+  stopSharingChat(id: string): Promise<ChatShare>;
+  /** A chat someone shared, by the token in its link. */
+  sharedChat(token: string): Promise<SharedChat>;
+  uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
+-- old --
+      }),
+    uploadChatFile: (file, signal) =>
+-- new --
+      }),
+    chatShare: (id) => request("GET", chatShareRoute(id), chatShareSchema),
+    shareChat: (id, body) => request("PUT", chatShareRoute(id), chatShareSchema, { body }),
+    stopSharingChat: (id) => request("DELETE", chatShareRoute(id), chatShareSchema),
+    sharedChat: (token) => request("GET", sharedChatRoute(token), sharedChatSchema),
+    uploadChatFile: (file, signal) =>
+
+-- edit: packages/core/src/chat.ts --
+-- old --
+
+export const chatIntentSchema = z.enum(["ask", "plan", "edit"]);
+-- new --
+
+export * from "./share-contract";
+
+export const chatIntentSchema = z.enum(["ask", "plan", "edit"]);
+
+-- file: packages/core/src/share-contract.ts --
+/** Read-only copies of a chat, for other signed-in people who have the link. */
+import { z } from "zod";
+
+export const chatShareRoute = (id: string) => `/tasks/${encodeURIComponent(id)}/share`;
+export const sharedChatRoute = (token: string) => `/shared-chats/${encodeURIComponent(token)}`;
+
+/** Unguessable, since the link is what lets someone signed in open the chat. */
+export const shareTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{32}$/);
+
+const messageFields = { seq: z.number(), at: z.string() };
+/**
+ * What a shared chat shows, and all it shows. Tool calls, command output, changes, documents,
+ * attached files, reviews and what sub-agents said are never part of it.
+ */
+export const sharedMessageSchema = z.discriminatedUnion("role", [
+  z.object({
+    ...messageFields,
+    role: z.literal("requester"),
+    text: z.string(),
+    /** How many files came with it. They are not shared. */
+    files: z.int().positive().optional(),
+  }),
+  z.object({ ...messageFields, role: z.literal("assistant"), text: z.string() }),
+  /** The turn ended without a finished answer. Why is not shared. */
+  z.object({ ...messageFields, role: z.literal("stopped") }),
+]);
+export type SharedMessage = z.infer<typeof sharedMessageSchema>;
+
+export const sharedChatSchema = z.object({
+  title: z.string(),
+  sharedBy: z.string(),
+  /** When it was shared, or last updated. */
+  sharedAt: z.string(),
+  /** The chat itself, only for the person whose chat it is. */
+  chatId: z.uuid().optional(),
+  messages: z.array(sharedMessageSchema),
+});
+export type SharedChat = z.infer<typeof sharedChatSchema>;
+
+/** What the owner of a chat sees about sharing it. */
+export const chatShareSchema = z.object({
+  /** Null while it is not shared. `outdated`: the chat has more to share since. */
+  share: z
+    .object({ sharedAt: z.string(), outdated: z.boolean(), token: shareTokenSchema })
+    .nullable(),
+  /** What sharing it now would show, through its last finished turn. Null before there is one. */
+  preview: z
+    .object({ through: z.number(), title: z.string(), messages: z.array(sharedMessageSchema) })
+    .nullable(),
+});
+export type ChatShare = z.infer<typeof chatShareSchema>;
+
+/** Shares the chat, or updates what is shared, exactly as far as the preview the person saw. */
+export const shareChatSchema = z.strictObject({ through: z.int().positive() });
+export type ShareChatRequest = z.infer<typeof shareChatSchema>;
+
+-- file: packages/db/migrations/0045_chat_shares.sql --
+-- A read-only copy of a chat for signed-in people with the link. Events are only ever added,
+-- so the copy is the last event it covers. The title can change and is kept as it was.
+-- Turning sharing off deletes the row, so an old link never works again.
+CREATE TABLE chat_shares (
+  token text PRIMARY KEY,
+  task_id uuid NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+  title text NOT NULL,
+  through_seq bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- file: packages/db/src/chat-shares.ts --
+import { randomBytes } from "node:crypto";
+import { StoreError, type ChatShare, type SharedChat, type SharedMessage } from "@af/core";
+import type pg from "pg";
+
+const ENDED = "('task.completed','task.failed','task.cancelled')";
+
+/** Read-only copies of chats. Callers check that a chat is the person's own before sharing it. */
+export class ChatShares {
+  constructor(private readonly pool: pg.Pool) {}
+
+  async state(taskId: string): Promise<ChatShare> {
+    const { rows } = await this.pool.query<{
+      title: string;
+      through: string | null;
+      token: string | null;
+      shared_title: string;
+      shared_through: string;
+      updated_at: Date;
+    }>(
+      `SELECT t.title, s.token, s.title AS shared_title, s.through_seq AS shared_through, s.updated_at,
+         (SELECT max(seq) FROM task_events WHERE task_id=t.id AND type IN ${ENDED}) AS through
+       FROM tasks t LEFT JOIN chat_shares s ON s.task_id=t.id WHERE t.id=$1`,
+      [taskId],
+    );
+    const row = rows[0];
+    if (!row) throw new StoreError("not_found", `task ${taskId} not found`);
+    const through = Number(row.through);
+    const messages = through ? await this.messages(taskId, through) : [];
+    return {
+      share: row.token
+        ? {
+            token: row.token,
+            sharedAt: row.updated_at.toISOString(),
+            // A turn that adds nothing to show is no reason to update.
+            outdated:
+              row.title !== row.shared_title ||
+              (messages.at(-1)?.seq ?? 0) > Number(row.shared_through),
+          }
+        : null,
+      preview: messages.length ? { through, title: row.title, messages } : null,
+    };
+  }
+
+  /** Shares through the end of a turn. Sharing again keeps the link and moves it on. */
+  async share(taskId: string, through: number): Promise<void> {
+    const { rowCount } = await this.pool.query(
+      `INSERT INTO chat_shares (token, task_id, title, through_seq)
+       SELECT $3, t.id, t.title, e.seq FROM tasks t
+       JOIN task_events e ON e.task_id=t.id AND e.seq=$2 AND e.type IN ${ENDED}
+       WHERE t.id=$1
+       ON CONFLICT (task_id) DO UPDATE
+         SET title=excluded.title, through_seq=excluded.through_seq, updated_at=now()`,
+      [taskId, through, randomBytes(24).toString("base64url")],
+    );
+    if (!rowCount)
+      throw new StoreError("conflict", "The chat changed. Check the preview and share it again.");
+  }
+
+  async stop(taskId: string): Promise<void> {
+    await this.pool.query("DELETE FROM chat_shares WHERE task_id=$1", [taskId]);
+  }
+
+  async read(token: string, viewerId: string): Promise<SharedChat | null> {
+    const { rows } = await this.pool.query<{
+      task_id: string;
+      title: string;
+      through_seq: string;
+      updated_at: Date;
+      requester_id: string;
+      display_name: string;
+    }>(
+      `SELECT s.*, t.requester_id, u.display_name FROM chat_shares s
+       JOIN tasks t ON t.id=s.task_id JOIN users u ON u.id=t.requester_id WHERE s.token=$1`,
+      [token],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      title: row.title,
+      sharedBy: row.display_name,
+      sharedAt: row.updated_at.toISOString(),
+      ...(row.requester_id === viewerId && { chatId: row.task_id }),
+      messages: await this.messages(row.task_id, Number(row.through_seq)),
+    };
+  }
+
+  /**
+   * What was asked and what was answered. This names every field that leaves the chat:
+   * a new kind of event, or a new field on one, stays private until it is added here.
+   */
+  private async messages(taskId: string, through: number): Promise<SharedMessage[]> {
+    const { rows } = await this.pool.query<{
+      seq: string;
+      created_at: Date;
+      type: string;
+      text: string | null;
+      files: number | null;
+    }>(
+      `SELECT e.seq, e.created_at, e.type,
+         CASE e.type WHEN 'task.created' THEN t.prompt
+                     WHEN 'user.message' THEN e.payload->>'text'
+                     WHEN 'task.completed' THEN e.payload->>'summary' END AS text,
+         (e.payload->>'fileCount')::int AS files
+       FROM task_events e JOIN tasks t ON t.id=e.task_id
+       WHERE e.task_id=$1 AND e.seq<=$2
+         AND e.type IN ('task.created','user.message','task.completed','task.failed','task.cancelled')
+         -- Sub-agents and automations write messages too. Those are not the person's words.
+         AND NOT (e.type='user.message'
+           AND (e.payload ? 'from' OR e.payload->>'source' IS NOT DISTINCT FROM 'automatic'))
+         AND NOT (e.type='task.created' AND t.options->>'startSource' IS NOT DISTINCT FROM 'automatic')
+         -- Reviews are read with the reader's own access to the merge request.
+         AND NOT (e.type='task.completed' AND EXISTS (
+           SELECT 1 FROM private_reviews r
+           WHERE r.task_id=e.task_id AND r.turn=(e.payload->>'turn')::int))
+       ORDER BY e.seq`,
+      [taskId, through],
+    );
+    const messages: SharedMessage[] = [];
+    for (const row of rows) {
+      const base = { seq: Number(row.seq), at: row.created_at.toISOString() };
+      const text = row.text?.trim();
+      if (row.type === "task.failed" || row.type === "task.cancelled") {
+        // Only a question left without an answer needs explaining.
+        if (messages.at(-1)?.role === "requester") messages.push({ ...base, role: "stopped" });
+      } else if (row.type === "task.completed") {
+        if (text) messages.push({ ...base, role: "assistant", text });
+      } else if (text || row.files)
+        messages.push({
+          ...base,
+          role: "requester",
+          text: text ?? "",
+          ...(row.files && { files: row.files }),
+        });
+    }
+    return messages;
+  }
+}
+
+-- edit: packages/db/src/store.ts --
+-- old --
+import { ChatDocuments } from "./documents";
+import { UserMemories } from "./memories";
+-- new --
+import { ChatDocuments } from "./documents";
+import { ChatShares } from "./chat-shares";
+import { UserMemories } from "./memories";
+-- old --
+
+  /** Only the turn that holds the chat writes its documents. */
+-- new --
+
+  get shares() {
+    return new ChatShares(this.pool);
+  }
+
+  /** Only the turn that holds the chat writes its documents. */
+
+-- edit: packages/db/test/db.test.ts --
+-- old --
+      "0044_memories",
+    ]);
+-- new --
+      "0044_memories",
+      "0045_chat_shares",
+    ]);
+-- old --
+        "0044_memories",
+      ]);
+-- new --
+        "0044_memories",
+        "0045_chat_shares",
+      ]);

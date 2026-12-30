@@ -1,0 +1,422 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: bdd485ea2ede9e31331c194b78cacddf92a2e652
+title: "feat(chat): attach long pasted text instead of filling the message box"
+author: Leona
+branch: feat/attach-long-pastes
+description: |
+  Paste a log or a stack trace, and your own question disappears in it. A paste of 2,000 or more characters is attached as `Pasted text.txt` now, next to the message.
+
+  - Shorter pastes stay in the message. So does a plain paste, with Cmd+Shift+V or Ctrl+Shift+V.
+  - **Edit in message** on the card moves the text to the end of the message, if the message stays within its 20,000 characters.
+  - Files cannot be sent while a reply is running or with several edit targets. A long paste stays in the message then, so that you can still steer and queue with it. It is only attached if it would not fit.
+  - Characters that files must not contain, such as zero-width spaces, are removed from an attached paste.
+  - An attached paste is a file like any other. The draft does not keep it, the model gets it for that turn only, no repository is chosen automatically for a message with it, and it needs a message to go with.
+bugs: []
+known:
+  - verdict: wrong
+    claim: A paste with hidden characters is refused, although it would have gone through as part of the message.
+    because: >
+      `chatTextProblem` in `packages/core/src/chat.ts` refuses the classes `Cc`, `Cf` and `Cs` except for line
+      breaks and tabs. `longPasteText` removes the same ones, and turns `\r\n` into `\n`.
+    places:
+      - path: apps/web/src/lib/chat-files.ts
+        code: 'const text = pasted.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, "");'
+    examples:
+      - title: Control characters in a paste make the attachment fail
+        problem: >
+          Files go through `prepareFile`, which refuses text with binary data or hidden characters. Text that is
+          copied from a terminal or a PDF often has some, so the card shows an error and the text is not in the
+          message either.
+  - verdict: wrong
+    claim: With a plugin chip in the message, the text is attached and inserted as well.
+    because: >
+      The field is a `contenteditable` then, whose own `onPaste` inserts the text. But the form takes the event
+      in the capture phase and calls `stopPropagation`, so React does not pass it on to the field.
+    places:
+      - path: apps/web/src/components/composer-dock.tsx
+        code: attachments.addText(text);
+    examples:
+      - title: The rich text box handles the same paste a second time
+        problem: >
+          `ComposerInput` has an `onPaste` for messages with chips, which reads the clipboard itself and calls
+          `replace`. `preventDefault` in the form does not stop that handler, so the long text ends up both in
+          the message and in a file.
+  - verdict: wrong
+    claim: With six files attached, a long paste is lost without a word.
+    because: >
+      `add` refuses the seventh file and sets `overflow`, for which `FileTray` shows "Attach up to 6 files. This
+      selection wasn't added." The text is still in the clipboard.
+    places:
+      - path: apps/web/src/hooks/use-chat-files.ts
+        code: 'add([new File([text], name, { type: "text/plain" })], true);'
+    examples:
+      - title: The paste is canceled even if nothing was attached
+        problem: >
+          `addText` returns nothing, and the form calls `preventDefault` in any case. When `add` gives up because
+          there are six files already, the text is neither attached nor in the message, and nobody is told.
+  - verdict: wrong
+    claim: A paste over the limit for files is cut, or the message goes out without it.
+    because: >
+      `prepareFile` refuses more than 48,000 characters. The card and the line below it say so, and
+      `blocked` keeps the message from being sent until the card is removed.
+    places:
+      - path: apps/web/src/lib/chat-files.ts
+        code: "return text.length >= longPaste ? text : undefined;"
+    examples:
+      - title: longPasteText has no upper limit
+        problem: >
+          Files may have 48,000 characters together, but a paste of any length is accepted here. The server then
+          refuses the whole message, after the person has written it.
+  - verdict: wrong
+    claim: Moving a paste into the message can make it longer than the server accepts.
+    because: >
+      `promptLimit` is 20,000, and `createTaskRequestSchema` and `sendMessageRequestSchema` accept up to
+      20,000 characters. The two line breaks in between are counted.
+    places:
+      - path: apps/web/src/components/composer-dock.tsx
+        code: if (next.length > promptLimit) return;
+  - verdict: wrong
+    claim: During a reply, a long paste takes away the way to steer or to queue.
+    because: >
+      `task.tsx` gives `useChatFiles` a restriction while the chat is live, so `restricted` is true and the
+      paste stays in the message as long as it fits. The description says what happens otherwise.
+    places:
+      - path: apps/web/src/components/composer-dock.tsx
+        code: "if (!text || (attachments.restricted && text.length <= room)) return;"
+    examples:
+      - title: Pasting a log while the agent works blocks sending
+        problem: >
+          With a file attached, `queue` is undefined and `canSend` is false while a reply runs. Every paste of
+          2,000 characters now becomes a file, so a person who pastes an error to steer the agent has to wait
+          for the end of the reply.
+  - verdict: wrong
+    claim: Long text that is pasted while editing a queued message ends up as a file of the next message.
+    because: >
+      A queued message is edited in a `Composer` of its own without `attachments`, for which the handler returns
+      at once. For other text boxes in the card above the message, it checks that the event comes from the message
+      box.
+    places:
+      - path: apps/web/src/components/composer-dock.tsx
+        code: "if (plain || !input?.contains(event.target as Node)) return;"
+      - path: apps/web/src/components/composer-dock.tsx
+        code: "if (!attachments || disabled || readOnly) return;"
+  - verdict: wrong
+    claim: A new chat without a repository no longer finds one by itself when the question has a long paste.
+    because: >
+      That holds for every file. `docs/workspace-chat.md` says that files cannot choose a repository, and the
+      description says that it applies to an attached paste. A plain paste keeps the old behavior.
+    places:
+      - path: apps/web/src/hooks/use-chat-files.ts
+        code: 'add([new File([text], name, { type: "text/plain" })], true);'
+
+-- edit: apps/web/src/components/chat-files.tsx --
+-- old --
+  PaperclipIcon,
+  XIcon,
+-- new --
+  PaperclipIcon,
+  TextCursorInputIcon,
+  XIcon,
+-- old --
+        aria-label="Attach files"
+        title="Attach files or paste an image"
+        onClick={() => input.current?.click()}
+-- new --
+        aria-label="Attach files"
+        title="Attach files, or paste an image or long text"
+        onClick={() => input.current?.click()}
+-- old --
+  files,
+  disabled = false,
+}: {
+  files: Pick<ChatFiles, "entries" | "problem" | "dismiss" | "remove">;
+-- new --
+  files,
+  moveToMessage,
+  disabled = false,
+}: {
+  /** Returns the move for a pasted entry, or nothing when its text won't fit. */
+  moveToMessage?: (id: string, text: string) => (() => void) | undefined;
+  files: Pick<ChatFiles, "entries" | "problem" | "dismiss" | "remove">;
+-- old --
+          {files.entries.map((entry) => {
+            const action = (entry.error || entry.content ? "Remove " : "Cancel ") + entry.file.name;
+-- new --
+          {files.entries.map((entry) => {
+            const pasted = entry.pasted && entry.content?.kind === "text" && entry.content.text;
+            const move = pasted ? moveToMessage?.(entry.id, pasted) : undefined;
+            const action = (entry.error || entry.content ? "Remove " : "Cancel ") + entry.file.name;
+-- old --
+                <Preview entry={entry} />
+                <Button
+-- new --
+                <Preview entry={entry} />
+                {pasted && moveToMessage && (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="outline"
+                    className="absolute top-1 right-8 rounded-full bg-card shadow-sm group-focus-within/file:opacity-100 group-hover/file:opacity-100 dark:bg-card pointer-fine:opacity-0"
+                    aria-label={"Move " + entry.file.name + " into the message"}
+                    title={move ? "Edit in message" : "Too long to fit in the message"}
+                    disabled={disabled || !move}
+                    onClick={move}
+                  >
+                    <TextCursorInputIcon className="size-3.5" />
+                  </Button>
+                )}
+                <Button
+
+-- edit: apps/web/src/components/composer-dock.tsx --
+-- old --
+import type { FileScope } from "@/hooks/use-file-suggestions";
+import { ComposerInput, focusAt, type ComposerField } from "@/components/composer-input";
+import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
+import type { ChatFiles } from "@/hooks/use-chat-files";
+import type { SlashCommand } from "@/lib/commands";
+-- new --
+import type { FileScope } from "@/hooks/use-file-suggestions";
+import {
+  ComposerInput,
+  focusAt,
+  promptLimit,
+  selection,
+  type ComposerField,
+} from "@/components/composer-input";
+import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
+import type { ChatFiles } from "@/hooks/use-chat-files";
+import { longPasteText } from "@/lib/chat-files";
+import type { SlashCommand } from "@/lib/commands";
+-- old --
+  const own = useRef<ComposerField | null>(null);
+  const fileCount = attachments?.entries.length ?? 0;
+-- new --
+  const own = useRef<ComposerField | null>(null);
+  const plainPaste = useRef(false);
+  const fileCount = attachments?.entries.length ?? 0;
+-- old --
+  );
+  const hint =
+-- new --
+  );
+  const moved = useRef(false);
+  useEffect(() => {
+    const input = own.current;
+    if (!moved.current || !input) return;
+    moved.current = false;
+    focusAt(input);
+    input.scrollTop = input.scrollHeight;
+  }, [value]);
+  function moveToMessage(id: string, text: string) {
+    const next = value.trim() ? value.trimEnd() + "\n\n" + text : text;
+    if (next.length > promptLimit) return;
+    return () => {
+      moved.current = true;
+      attachments?.remove(id);
+      onChange(next);
+    };
+  }
+  const hint =
+-- old --
+      className="grid min-w-0 grid-cols-1"
+      onPasteCapture={(event) => {
+        if (!attachments || disabled || readOnly || !event.clipboardData.files?.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attachments.add(event.clipboardData.files);
+      }}
+-- new --
+      className="grid min-w-0 grid-cols-1"
+      onKeyDownCapture={(event) => {
+        // Paste events don't include modifier keys, so remember the shortcut. Safari's has
+        // Option as well, which turns the key into another character.
+        plainPaste.current =
+          event.shiftKey &&
+          (event.metaKey || event.ctrlKey) &&
+          (event.key.toLowerCase() === "v" || event.code === "KeyV");
+      }}
+      onPasteCapture={(event) => {
+        const plain = plainPaste.current;
+        plainPaste.current = false;
+        if (!attachments || disabled || readOnly) return;
+        const { files } = event.clipboardData;
+        if (files?.length) attachments.add(files);
+        else {
+          const input = own.current;
+          // The setup card has text boxes of its own.
+          if (plain || !input?.contains(event.target as Node)) return;
+          const text = longPasteText(event.clipboardData.getData("text/plain"));
+          const [start, end] = selection(input) ?? [0, 0];
+          const room = promptLimit - value.length + (end - start);
+          // Keep steering and queueing usable while files can't be sent, unless
+          // the message box would cut the text short.
+          if (!text || (attachments.restricted && text.length <= room)) return;
+          attachments.addText(text);
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+-- old --
+      <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
+        {attachments && <FileTray files={attachments} disabled={readOnly || disabled} />}
+        <ComposerInput
+-- new --
+      <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
+        {attachments && (
+          <FileTray
+            files={attachments}
+            moveToMessage={moveToMessage}
+            disabled={readOnly || disabled}
+          />
+        )}
+        <ComposerInput
+
+-- edit: apps/web/src/components/composer-input.tsx --
+-- old --
+// Translate browser positions to offsets in the actual prompt, including the full paths.
+function selection(input: ComposerField) {
+  if (input instanceof HTMLTextAreaElement)
+-- new --
+// Translate browser positions to offsets in the actual prompt, including the full paths.
+export function selection(input: ComposerField) {
+  if (input instanceof HTMLTextAreaElement)
+
+-- edit: apps/web/src/hooks/use-chat-files.ts --
+-- old --
+  id: string;
+  content?: ChatFile;
+-- new --
+  id: string;
+  /** Came from a long paste, so its text can move into the message. */
+  pasted?: boolean;
+  content?: ChatFile;
+-- old --
+  const add = useCallback(
+    (files: FileList) => {
+      if (entries.length + files.length > chatFileLimits.count) {
+-- new --
+  const add = useCallback(
+    (files: ArrayLike<File>, pasted = false) => {
+      if (entries.length + files.length > chatFileLimits.count) {
+-- old --
+      }
+      const next = Array.from(files, (file) => ({ id: crypto.randomUUID(), file }));
+      setOverflow(false);
+-- new --
+      }
+      const next = Array.from(files, (file) => ({ id: crypto.randomUUID(), file, pasted }));
+      setOverflow(false);
+-- old --
+    add,
+    remove(id: string) {
+-- new --
+    add,
+    addText(text: string) {
+      const names = new Set(entries.map(({ file }) => file.name));
+      let name = "Pasted text.txt";
+      for (let n = 2; names.has(name); n++) name = `Pasted text ${n}.txt`;
+      add([new File([text], name, { type: "text/plain" })], true);
+    },
+    restricted: !!restriction,
+    remove(id: string) {
+
+-- edit: apps/web/src/lib/chat-files.ts --
+-- old --
+
+async function wordText(bytes: Uint8Array) {
+-- new --
+
+/** Pastes from this many characters are attached. Shorter ones stay in the message. */
+const longPaste = 2000;
+
+/** Return a long paste as plain text to attach, or nothing when it belongs in the message. */
+export function longPasteText(pasted: string) {
+  // Web pages and PDFs often carry invisible characters, which attachments reject.
+  const text = pasted.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, "");
+  return text.length >= longPaste ? text : undefined;
+}
+
+async function wordText(bytes: Uint8Array) {
+
+-- file: apps/web/test/pasted-text.test.tsx --
+// @vitest-environment jsdom
+import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+import { ComposerForm } from "../src/components/composer-dock";
+import { useChatFiles } from "../src/hooks/use-chat-files";
+import { renderPage } from "./render";
+
+const send = vi.fn();
+function Box({ start, restriction }: { start: string; restriction?: string | undefined }) {
+  const [value, onChange] = useState(start);
+  const attachments = useChatFiles(true, restriction);
+  const onSend = () => void send(value, attachments.attachment?.files);
+  const setup = <input aria-label="Search" />;
+  const box = { name: "Send", label: "Message", placeholder: "", footer: null, setup };
+  return <ComposerForm {...box} {...{ value, onChange, onSend, attachments }} />;
+}
+function open(start = "", restriction?: string) {
+  renderPage(<Box start={start} restriction={restriction} />);
+  return { user: userEvent.setup(), input: screen.getByLabelText<HTMLTextAreaElement>("Message") };
+}
+/** False when the box took the text: the event is canceled, so the browser doesn't insert it. */
+const paste = (input: HTMLElement, value: string) =>
+  fireEvent.paste(input, { clipboardData: { files: [], getData: () => value } });
+const card = (name: string) => screen.findByRole("button", { name: "Remove " + name });
+
+it("attaches long pasted text without invisible characters, beside the message", async () => {
+  const { user, input } = open();
+  expect(paste(input, "a".repeat(1999))).toBe(true);
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  expect(paste(input, "a".repeat(2000))).toBe(false);
+  await card("Pasted text.txt");
+  const log = "error line\n".repeat(500);
+  expect(paste(input, "\ufeff" + log.replaceAll("\n", "\r\n") + "\u200b")).toBe(false);
+  await card("Pasted text 2.txt");
+  await user.click(await card("Pasted text.txt"));
+  await user.type(input, "Explain{Enter}");
+  const file = { kind: "text", name: "Pasted text 2.txt", text: log };
+  expect(send).toHaveBeenCalledExactlyOnceWith("Explain", [file]);
+});
+
+it.each(["V", "◊"])("keeps long text in the message for a plain paste with %s", (key) => {
+  const { input } = open();
+  fireEvent.keyDown(input, { key, code: "KeyV", metaKey: true, shiftKey: true });
+  expect(paste(input, "a".repeat(5000))).toBe(true);
+  expect(paste(input, "a".repeat(5000))).toBe(false);
+});
+
+it("moves pasted text to the end of the message, but only when it fits", async () => {
+  const { user, input } = open("Explain ");
+  paste(input, "line\n".repeat(500));
+  await user.click(await screen.findByTitle("Edit in message"));
+  expect(input.value).toBe("Explain\n\n" + "line\n".repeat(500));
+  expect(input.selectionStart).toBe(input.value.length);
+  expect(document.activeElement).toBe(input);
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  paste(input, "a".repeat(19_000));
+  expect(await screen.findByTitle(/^Too long/)).toHaveProperty("disabled", true);
+});
+
+it("leaves long text in the message while files can't be sent, unless it doesn't fit", () => {
+  const { input } = open("Steer", "Wait for the reply.");
+  expect(paste(input, "a".repeat(19_995))).toBe(true);
+  expect(paste(screen.getByLabelText("Search"), "a".repeat(20_000))).toBe(true);
+  input.select();
+  expect(paste(input, "a".repeat(20_000))).toBe(true);
+  input.setSelectionRange(5, 5);
+  expect(paste(input, "a".repeat(19_996))).toBe(false);
+});
+
+-- edit: docs/workspace-chat.md --
+-- old --
+
+Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares files without scanning for credentials or redacting values.
+-- new --
+
+Pasting 2,000 or more characters attaches it as `Pasted text.txt` instead of filling the message box. Shorter text stays in the message. To edit an attached paste, choose **Edit in message** on its card, which moves the text to the end of your message if it fits. To paste long text into the message directly, press Cmd+Shift+V (Option+Cmd+Shift+V in Safari, Ctrl+Shift+V on Windows and Linux). Pasted text also stays in the message while a reply is running or several edit targets are selected, unless the message would exceed its limit of 20,000 characters. Invisible characters are removed from attached pastes.
+
+Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares files without scanning for credentials or redacting values.

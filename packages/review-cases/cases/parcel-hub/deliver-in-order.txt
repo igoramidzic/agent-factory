@@ -1,0 +1,1293 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Try for a day to reach a subscriber, and keep what waits when the hub stops
+author: aylin
+branch: deliver-in-order
+description: |
+  When a subscriber does not answer, we try two more times, and then it misses the change. In November the shop was down for 20 minutes during a release of its own, and 60 customers never heard that their parcel had arrived. A release of the hub does the same to them: it drops what still waits after 20 seconds.
+
+  As before, each subscription has a queue of its own, and the next change goes out once the one before has arrived. This is new:
+
+  - While we get no answer, or a 408, 429, 502, 503 or 504, we try the first change again and again, with pauses that grow from a second to ten minutes. The others wait behind it, so the order stays. Those that are older than a day when a try fails are dropped.
+  - Any other answer that is not a 2xx, such as a 400 or a 500, is about the change itself. It gets three tries, as before, and then the next one goes out.
+  - A stop does not wait for the end of a pause any more. What is left goes to `waiting.json`, next to the journal, and the next start goes on with it.
+  - The store is closed before the notifier now, so that no change can come in too late for that file.
+  - When a subscription moves, what waits goes to its new address, and the pause ends. So far it went to the old one.
+  - `GET /subscriptions/{id}` says how many changes wait, and since when.
+
+  A change can still arrive twice, and a process that gets killed still loses what waits. `docs/subscribers.md` has all that subscribers can rely on.
+bugs: []
+known:
+  - verdict: wrong
+    claim: A change that comes in during the stop is lost.
+    because: >
+      `run` closes the store before the notifier. `Store.Close` takes the lock, so a change that is under way is in its
+      queue by then. Each later one gets an error before the listener hears of it, and the carrier sends its webhook
+      again.
+    places:
+      - path: cmd/parcel-hub/main.go
+        code: return errors.Join(err, notifier.Close(limit))
+      - path: cmd/parcel-hub/main.go
+        code: err = errors.Join(err, parcels.Close())
+      - path: internal/notify/notifier.go
+        code: "// holds it up for one request at most. Nobody may call Changed or Moved any more."
+    examples:
+      - title: A webhook that outlives `server.Shutdown` is stored, but nobody is told
+        problem: >
+          `Shutdown` gives up after 20 seconds, and its handlers go on. Such a handler can call `Changed` after `keep`
+          has written the file. The event is in the journal then, and the change is neither sent nor kept.
+      - title: "`busy.Go` can run at the same time as `busy.Wait`"
+        problem: >
+          A request that is still running can start a new queue while `Close` waits for the others. Go does not allow
+          that for a `WaitGroup` whose counter is zero, and nobody waits for the new goroutine.
+  - verdict: wrong
+    claim: The store is closed too early, while the notifier still needs it.
+    because: >
+      The notifier never calls the store. It has its own copy of the addresses and the changes. The store calls the
+      notifier, so it has to stop first, as `AGENTS.md` asks for.
+    places:
+      - path: cmd/parcel-hub/main.go
+        code: err = errors.Join(err, parcels.Close())
+      - path: cmd/parcel-hub/main.go
+        code: "// First what brings in events, then the store, so that nothing can change any more, and what passes the"
+    examples:
+      - title: The new order of the stop is against `AGENTS.md`
+        problem: >
+          The guide says that things stop before what they depend on. The notifier gets all of its changes from the
+          store, and the journal is closed now while messages are still being sent.
+  - verdict: wrong
+    claim: Two goroutines can send for one subscription at the same time.
+    because: >
+      A queue is only removed by its own goroutine, under the lock, and when nothing is left in it. After that, this
+      goroutine sends nothing more.
+    places:
+      - path: internal/notify/notifier.go
+        code: delete(n.queues, id)
+      - path: internal/notify/notifier.go
+        code: "n.busy.Go(func() { n.run(id, q) })"
+    examples:
+      - title: A new queue can overtake the old one of the same subscription
+        problem: >
+          `first` removes an empty queue while its goroutine is still running. A change at that moment begins a second
+          queue with a goroutine of its own. Both send to the same address, so changes can arrive out of order.
+  - verdict: wrong
+    claim: The goroutine of a new queue can find nothing in it and end, before the change is there.
+    because: >
+      `Changed` holds the lock from before `start` until the change is in the queue. `first` takes the same lock, so it
+      has to wait for that.
+    places:
+      - path: internal/notify/notifier.go
+        code: n.start(sub.ID, q)
+      - path: internal/notify/notifier.go
+        code: "q.Changes = append(q.Changes, change{Made: time.Now().UTC(), Body: body})"
+    examples:
+      - title: The first change of a queue can get stuck
+        problem: >
+          `Changed` calls `start` before it appends the change. When the goroutine is faster, `first` sees an empty
+          queue, takes it out of the map and ends. The change then lies in a queue that nobody works on.
+  - verdict: wrong
+    claim: A move is missed when it comes at an unlucky moment.
+    because: >
+      `moved` has room for one entry, so a move during a request ends the pause after it. `first` reads the address for
+      each try under the same lock, so the entry that it takes out is about an address that this try uses already.
+    places:
+      - path: internal/notify/queue.go
+        code: "case q.moved <- struct{}{}:"
+      - path: internal/notify/notifier.go
+        code: "case <-q.moved: // This try goes to the new address already."
+    examples:
+      - title: A move during a request does not end the pause that follows
+        problem: >
+          The send to `moved` has a `default`. When the goroutine is not in its `select` at that moment, nobody receives
+          the signal, and the new address is only tried after up to ten minutes.
+      - title: "`first` throws the signal of a move away"
+        problem: >
+          It empties `moved` before each try. A move that has just come in is forgotten by that, and the subscription
+          stays with its old address until the next pause is over.
+  - verdict: wrong
+    claim: The change whose request the stop cuts short is lost.
+    because: >
+      Only `tried` takes a change out of its queue, and `run` returns before that. So it is the first one in the file,
+      and is sent again after the start. That it can arrive twice is in the description.
+    places:
+      - path: internal/notify/notifier.go
+        code: return // The stop cut the request short. The change is still the first in its queue.
+      - path: internal/notify/notifier.go
+        code: "defer context.AfterFunc(ctx, n.giveUp)()"
+    examples:
+      - title: What is under way after 20 seconds is neither sent nor kept
+        problem: >
+          `giveUp` cancels all requests, and `run` returns without storing the result. The goroutine had the change in
+          `body`, so `keep` cannot know about it.
+      - title: "`run` leaves queues behind that nobody works on"
+        problem: >
+          Only `first` removes a queue from the map. When `run` returns because of the stop, the entry stays, and
+          `Changed` appends to a queue without a goroutine.
+  - verdict: wrong
+    claim: A subscriber that is down can hold up the stop until the process is killed.
+    because: >
+      `stopping` ends every pause at once, and a request takes 5 seconds at most. In a pause, the stop took a
+      millisecond, and during a request that hangs, 4 seconds.
+    places:
+      - path: internal/notify/notifier.go
+        code: "case <-n.stopping:"
+      - path: internal/notify/notifier.go
+        code: n.busy.Wait()
+    examples:
+      - title: "`Close` waits for a pause of ten minutes"
+        problem: >
+          `busy.Wait` returns when all goroutines have ended, and one of them can be in a long pause. The context only
+          cancels requests. So the service is killed after 30 seconds, and the file is never written.
+  - verdict: wrong
+    claim: The file is removed too early, before its changes have arrived.
+    because: >
+      That only matters when the process is killed, and then it loses what waits, as the description and
+      `docs/subscribers.md` say. If the file was still there, the next start would send old changes after newer ones. A
+      normal stop writes it again.
+    places:
+      - path: internal/notify/file.go
+        code: err = os.Remove(n.file)
+      - path: internal/notify/file.go
+        code: "// Resume goes on with what waited at the last stop."
+    examples:
+      - title: A crash after the start loses all that waited
+        problem: >
+          `Resume` removes the file before a single request has gone out. When the process dies soon after, the changes
+          of a whole day are gone. It should only go away once the queues are empty.
+  - verdict: wrong
+    claim: A start that fails after `Resume` loses what waited.
+    because: >
+      After `Resume`, `run` has no way out before the stop. When the port is in use, `failed` gets the error, all
+      goes through `notifier.Close`, and the file is there again with the same content.
+    places:
+      - path: cmd/parcel-hub/main.go
+        code: "if err := notifier.Resume(); err != nil {"
+      - path: cmd/parcel-hub/main.go
+        code: "// From here on, all ways out lead through the stop below. It keeps what waits for subscribers."
+    examples:
+      - title: A port that is in use costs all waiting changes
+        problem: >
+          `Resume` has read the file and removed it by the time `ListenAndServe` fails. The service ends with that
+          error, and the next start finds nothing.
+  - verdict: wrong
+    claim: The queue of a subscriber that never comes back grows without a limit.
+    because: >
+      After each try that does not reach it, all changes older than a day are dropped, and not only the first. With one
+      change in each minute, never more than 1450 of them waited.
+    places:
+      - path: internal/notify/queue.go
+        code: "old := slices.IndexFunc(q.Changes, func(c change) bool { return time.Since(c.Made) < patience })"
+      - path: internal/notify/queue.go
+        code: patience = 24 * time.Hour
+    examples:
+      - title: A subscription without a service behind it fills the memory
+        problem: >
+          `Changes` has no upper limit. One change goes away with each try, which is one in ten minutes, but there are
+          many more new ones in that time. After some weeks, the hub runs out of memory.
+  - verdict: wrong
+    claim: A change that a subscriber cannot handle holds up all others for a day.
+    because: >
+      An answer such as a 400 or a 500 is a `refusal`. The change gets three tries within six seconds, as before, and
+      then the next one goes out. `TestRefused` has both answers.
+    places:
+      - path: internal/notify/queue.go
+        code: "if q.refused < refusals {"
+      - path: internal/notify/notifier.go
+        code: return refusal(res.Status)
+    examples:
+      - title: One parcel that the shop fails on blocks its queue
+        problem: >
+          The shop answers each try for this parcel with a 500. As only the first change of a queue is sent, all later
+          ones wait until this one is a day old.
+  - verdict: wrong
+    claim: A 500 has to be tried for a day like a 503, because changes are lost otherwise.
+    because: >
+      Three tries are what a 500 got before, and the description and `docs/subscribers.md` say that this stays. With
+      more, one change that a subscriber fails on would hold up all others.
+    places:
+      - path: internal/notify/notifier.go
+        code: "http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:"
+      - path: internal/notify/queue.go
+        code: "// refusals is how often a subscriber can refuse a change, before we go on with the next one."
+    examples:
+      - title: A subscriber with a short failure still misses changes
+        problem: >
+          When its database is away for a minute, a subscriber answers with a 500. `send` takes that for a refusal, so
+          each change is dropped after six seconds, although the request promises to try for a day.
+
+-- edit: AGENTS.md --
+-- old --
+- A change is in the journal before anyone can see it. When it cannot be written, nothing has changed.
+- A subscriber hears of changes in the order in which they were made.
+- Whoever starts a goroutine also waits for it. `run` in `main.go` stops things before what they depend on.
+-- new --
+- A change is in the journal before anyone can see it. When it cannot be written, nothing has changed.
+- A subscriber hears of changes in the order in which they were made. What else it can rely on is in [docs/subscribers.md](docs/subscribers.md).
+- Whoever starts a goroutine also waits for it. `run` in `main.go` stops things before what they depend on.
+
+-- edit: README.md --
+-- old --
+| `GET /parcels/{carrier}/{number}` | Says where a parcel is, and what happened to it             |
+| `POST /subscriptions`             | Sends changes to a `url`, of all `statuses` or only of some |
+| `PATCH /subscriptions/{id}`       | Moves a subscription to another `url`                       |
+| `POST /webhooks/{carrier}`        | Takes events from a carrier, signed in `X-Signature`        |
+
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+-- new --
+| `GET /parcels/{carrier}/{number}` | Says where a parcel is, and what happened to it             |
+| `POST /subscriptions`             | Sends changes to a `url`, of all `statuses` or only of some |
+| `GET /subscriptions/{id}`         | Says how many changes wait for a subscriber                 |
+| `PATCH /subscriptions/{id}`       | Moves a subscription to another `url`                       |
+| `POST /webhooks/{carrier}`        | Takes events from a carrier, signed in `X-Signature`        |
+
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. We try for up to a day to reach one that is down, and [docs/subscribers.md](docs/subscribers.md) has the details.
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+
+-- edit: cmd/parcel-hub/main.go --
+-- old --
+	"os/signal"
+	"sync"
+-- new --
+	"os/signal"
+	"path/filepath"
+	"sync"
+-- old --
+	}
+	notifier := notify.New()
+	parcels, err := store.Open(cfg.Journal, notifier.Changed)
+	if err != nil {
+-- new --
+	}
+	notifier := notify.New(filepath.Join(filepath.Dir(cfg.Journal), "waiting.json"))
+	parcels, err := store.Open(cfg.Journal, notifier)
+	if err != nil {
+-- old --
+	}
+	var pollers sync.WaitGroup
+-- new --
+	}
+	// From here on, all ways out lead through the stop below. It keeps what waits for subscribers.
+	if err := notifier.Resume(); err != nil {
+		return err
+	}
+	var pollers sync.WaitGroup
+-- old --
+		Addr:              ":8080",
+		Handler:           api.New(parcels, cfg.Carriers),
+		ReadHeaderTimeout: 5 * time.Second,
+-- new --
+		Addr:              ":8080",
+		Handler:           api.New(parcels, notifier, cfg.Carriers),
+		ReadHeaderTimeout: 5 * time.Second,
+-- old --
+
+	// First what brings in events, then what passes them on, and the store last. All of that has to end
+	// in the 30 seconds that we get (deploy/service.yaml).
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+-- new --
+
+	// First what brings in events, then the store, so that nothing can change any more, and what passes the
+	// changes on last. All of that has to end in the 30 seconds that we get (deploy/service.yaml).
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+-- old --
+	pollers.Wait()
+	notifier.Close(limit)
+	return errors.Join(err, parcels.Close())
+}
+-- new --
+	pollers.Wait()
+	err = errors.Join(err, parcels.Close())
+	return errors.Join(err, notifier.Close(limit))
+}
+
+-- edit: deploy/service.yaml --
+-- old --
+port: 8080
+# The journal belongs to one process at a time.
+instances: 1
+-- new --
+port: 8080
+# The files in /data belong to one process at a time.
+instances: 1
+
+-- file: docs/subscribers.md --
+# Subscribers
+
+This is for the teams whose services want to hear of parcels. `POST /subscriptions` takes the `url` that we call, and the `statuses` that you want to hear of. Leave those out to hear of all. You get a `POST` for each parcel with a new status:
+
+```json
+{
+  "carrier": "alder",
+  "number": "AL0042",
+  "status": "delivered",
+  "since": "2026-03-02T14:05:00Z"
+}
+```
+
+Answer with a 2xx within 5 seconds. If your work takes longer than that, store the change, answer, and do the work after it.
+
+## What you can rely on
+
+- Changes come in the order in which we made them. The next one comes once you have taken the one before.
+- That is so for each subscription on its own. When you have two, one can be ahead of the other.
+- A change can come twice, because we send it again when we did not get your answer in time. If you only get to the first one later, newer changes can be there already. So leave out a change whose `since` is before the one that you have for the parcel.
+
+## When you do not take a change
+
+| What we get from you                                             | What we do                                                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| No answer in time, no connection, or a 408, 429, 502, 503 or 504 | You are down or too busy. We try again after 1, 5 and 30 seconds, 2 minutes, and then every 10 minutes |
+| Any other answer that is not a 2xx, such as a 400 or a 500       | You do not want this change. We try again after 1 and 5 seconds, and then go on with the next          |
+
+Meanwhile, all changes wait in their order. Those that are older than a day are left out when a try fails. `GET /parcels/{carrier}/{number}` always has the present status.
+
+`GET /subscriptions/{id}` says how many changes are `waiting`, and `since` when. A pause can be 10 minutes long after you are back. To end it, send the `url` with `PATCH /subscriptions/{id}`, even if it is the same as before. All that waits goes to the new address.
+
+## When the hub stops
+
+For up to 20 seconds, the hub sends what waits for subscribers that take it. It writes the rest to `waiting.json`, next to the journal. The next start reads this file, removes it, and goes on.
+
+- When the process is killed, there is no such file, and subscribers miss what was waiting.
+- The version before this file does not know it. Remove the file after going back to that version, so that no later one sends what is in there after newer changes.
+
+-- edit: internal/api/api.go --
+-- old --
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+-- new --
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/notify"
+	"parcel-hub/internal/parcel"
+-- old --
+type server struct {
+	store *store.Store
+	// secrets has the webhook secret of each carrier, by its name.
+-- new --
+type server struct {
+	store    *store.Store
+	notifier *notify.Notifier
+	// secrets has the webhook secret of each carrier, by its name.
+-- old --
+
+func New(parcels *store.Store, carriers []config.Carrier) http.Handler {
+	s := &server{store: parcels, secrets: map[string]string{}}
+	for _, c := range carriers {
+-- new --
+
+func New(parcels *store.Store, notifier *notify.Notifier, carriers []config.Carrier) http.Handler {
+	s := &server{store: parcels, notifier: notifier, secrets: map[string]string{}}
+	for _, c := range carriers {
+-- old --
+	mux.HandleFunc("POST /subscriptions", answer(s.subscribe))
+	mux.HandleFunc("PATCH /subscriptions/{id}", answer(s.move))
+-- new --
+	mux.HandleFunc("POST /subscriptions", answer(s.subscribe))
+	mux.HandleFunc("GET /subscriptions/{id}", answer(s.subscription))
+	mux.HandleFunc("PATCH /subscriptions/{id}", answer(s.move))
+
+-- edit: internal/api/subscriptions.go --
+-- old --
+
+	"parcel-hub/internal/parcel"
+)
+-- new --
+
+	"parcel-hub/internal/notify"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+-- old --
+
+func (s *server) move(r *http.Request) (any, error) {
+-- new --
+
+// subscription also says how far the subscriber is behind.
+func (s *server) subscription(r *http.Request) (any, error) {
+	sub, err := s.store.Subscription(r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		store.Subscription
+		notify.Backlog
+	}{sub, s.notifier.Backlog(sub.ID)}, nil
+}
+
+func (s *server) move(r *http.Request) (any, error) {
+
+-- file: internal/api/subscriptions_test.go --
+package api
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/notify"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestSubscription(t *testing.T) {
+	folder := t.TempDir()
+	notifier := notify.New(filepath.Join(folder, "waiting.json"))
+	parcels, err := store.Open(filepath.Join(folder, "journal.jsonl"), notifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer notifier.Close(t.Context())
+	defer parcels.Close()
+	hub := New(parcels, notifier, nil)
+	type answer struct {
+		ID, URL string
+		Waiting int
+		Since   time.Time
+	}
+	call := func(method, path, body string, status int) (got answer) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		hub.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != status {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		return got
+	}
+	sub := call("POST", "/subscriptions", `{"url":"http://127.0.0.1:1"}`, 200) // Nobody listens there.
+	if got := call("GET", "/subscriptions/"+sub.ID, "", 200); got != sub {
+		t.Errorf("got %+v and not %+v before any change", got, sub)
+	}
+	parcels.Follow("alder", "A1")
+	for _, status := range []parcel.Status{parcel.InTransit, parcel.Delivered} {
+		parcels.AddEvent("alder", "A1", parcel.Event{Ref: string(status), Status: status, At: time.Now()})
+	}
+	if got := call("GET", "/subscriptions/"+sub.ID, "", 200); got.Waiting != 2 || time.Since(got.Since) > time.Minute {
+		t.Errorf("got %+v after two changes", got)
+	}
+	call("GET", "/subscriptions/UNKNOWN", "", 404)
+}
+
+-- edit: internal/config/config.go --
+-- old --
+type Config struct {
+	Journal  string // The path of the file that everything is kept in.
+	Carriers []Carrier
+-- new --
+type Config struct {
+	Journal  string // The path of the file that everything is kept in. What waits at a stop goes next to it.
+	Carriers []Carrier
+
+-- file: internal/notify/file.go --
+package notify
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+)
+
+// keep writes to the file what still waits. Without anything, there is no file.
+func (n *Notifier) keep() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	left := map[string]*queue{}
+	for id, q := range n.queues {
+		if len(q.Changes) > 0 {
+			left[id] = q
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	if err := write(n.file, left); err != nil {
+		return fmt.Errorf("%d subscriptions miss what waited for them: %w", len(left), err)
+	}
+	return nil
+}
+
+// write replaces a file in one step, so that a start never finds half of one.
+func write(path string, data any) error {
+	file, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name()) // It is not there any more when all went well.
+	if err := errors.Join(json.NewEncoder(file).Encode(data), file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+// Resume goes on with what waited at the last stop. The file is removed before the first request. Otherwise a
+// process that gets killed would leave it there, and subscribers would hear of old changes after newer ones.
+func (n *Notifier) Resume() error {
+	data, err := os.ReadFile(n.file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var left map[string]*queue
+	if err == nil {
+		err = json.Unmarshal(data, &left)
+	}
+	if err == nil {
+		err = os.Remove(n.file)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot go on with what waits for subscribers: %w", err)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for id, q := range left {
+		n.start(id, q)
+	}
+	return nil
+}
+
+-- edit: internal/notify/notifier.go --
+-- old --
+
+// pauses come before each try.
+var pauses = []time.Duration{0, time.Second, 5 * time.Second}
+
+// Notifier sends each change to the subscriptions that want it. A subscription gets one message after
+// the other, so that they arrive in their order. A slow one only holds up itself.
+type Notifier struct {
+	client http.Client
+	gaveUp chan struct{}
+	busy   sync.WaitGroup
+
+	mu      sync.Mutex
+	waiting map[string][]message // By subscription, for as long as a goroutine works on them.
+}
+
+type message struct {
+	url  string
+	body []byte
+}
+
+func New() *Notifier {
+	client := http.Client{Timeout: 5 * time.Second}
+	return &Notifier{client: client, gaveUp: make(chan struct{}), waiting: map[string][]message{}}
+}
+
+// Changed lines up a message for each of these subscriptions, and does not wait for any of them.
+func (n *Notifier) Changed(p parcel.Parcel, to []store.Subscription) {
+-- new --
+
+// Notifier sends each change to the subscriptions that want it. Each of these has a queue, and gets the
+// next change once the one before has arrived or is given up. So all arrive in their order, and a
+// subscriber that is down only holds up itself.
+type Notifier struct {
+	client http.Client
+	file   string         // Has what waits while the service does not run.
+	busy   sync.WaitGroup // Counts the queues that are worked on.
+
+	// A stop ends all pauses at once, and all requests when it has no time left.
+	stopping chan struct{}
+	requests context.Context
+	giveUp   context.CancelFunc
+
+	mu     sync.Mutex        // Nobody holds it during a request or a pause.
+	queues map[string]*queue // By subscription, for as long as something waits in them.
+}
+
+// New returns a Notifier that keeps in this file what still waits when it is closed.
+func New(file string) *Notifier {
+	n := &Notifier{file: file, stopping: make(chan struct{}), queues: map[string]*queue{}}
+	n.client.Timeout = 5 * time.Second
+	n.requests, n.giveUp = context.WithCancel(context.Background())
+	return n
+}
+
+// Changed lines up a change for each of these subscriptions, and does not wait for any of them.
+func (n *Notifier) Changed(p parcel.Parcel, to []store.Subscription) {
+-- old --
+	for _, sub := range to {
+		queue, running := n.waiting[sub.ID]
+		n.waiting[sub.ID] = append(queue, message{sub.URL, body})
+		if !running {
+			n.busy.Go(func() { n.run(sub.ID) })
+		}
+	}
+-- new --
+	for _, sub := range to {
+		q, known := n.queues[sub.ID]
+		if !known {
+			q = &queue{URL: sub.URL}
+			n.start(sub.ID, q)
+		}
+		q.Changes = append(q.Changes, change{Made: time.Now().UTC(), Body: body})
+	}
+-- old --
+
+// run sends what waits for a subscription, until nothing is left.
+func (n *Notifier) run(id string) {
+	for {
+		n.mu.Lock()
+		queue := n.waiting[id]
+		if len(queue) == 0 {
+			delete(n.waiting, id)
+			n.mu.Unlock()
+			return
+		}
+		n.waiting[id] = queue[1:]
+		n.mu.Unlock()
+		n.deliver(queue[0])
+	}
+}
+
+func (n *Notifier) deliver(m message) {
+	for _, pause := range pauses {
+		select {
+		case <-time.After(pause):
+		case <-n.gaveUp:
+			return
+		}
+		res, err := n.client.Post(m.url, "application/json", bytes.NewReader(m.body))
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode/100 == 2 {
+				return
+			}
+			err = errors.New(res.Status)
+		}
+		slog.Warn("Could not tell a subscriber", "url", m.url, "error", err)
+	}
+-- new --
+
+// Moved sends all that waits for a subscription to its new address, and ends its pause.
+func (n *Notifier) Moved(sub store.Subscription) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if q, known := n.queues[sub.ID]; known {
+		q.move(sub.URL)
+	}
+}
+
+// Backlog is what a subscription has not heard of yet.
+type Backlog struct {
+	Waiting int `json:"waiting"`
+	// Since is when the first of these changes was made.
+	Since time.Time `json:"since,omitzero"`
+}
+
+func (n *Notifier) Backlog(id string) Backlog {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	q, known := n.queues[id]
+	if !known || len(q.Changes) == 0 {
+		return Backlog{}
+	}
+	return Backlog{Waiting: len(q.Changes), Since: q.Changes[0].Made}
+}
+
+// start begins to work on a queue. The caller holds the lock.
+func (n *Notifier) start(id string, q *queue) {
+	q.moved = make(chan struct{}, 1)
+	n.queues[id] = q
+	n.busy.Go(func() { n.run(id, q) })
+}
+
+// run sends what waits in a queue until nothing is left. During a stop, it ends with the first try that fails.
+func (n *Notifier) run(id string, q *queue) {
+	for {
+		url, body, some := n.first(id, q)
+		if !some {
+			return
+		}
+		err := n.send(url, body)
+		if err != nil && n.requests.Err() != nil {
+			return // The stop cut the request short. The change is still the first in its queue.
+		}
+		n.mu.Lock()
+		pause, missed := q.tried(url, err)
+		n.mu.Unlock()
+		if err != nil {
+			slog.Warn("Could not tell a subscriber", "subscription", id, "url", url, "error", err)
+		}
+		if missed > 0 {
+			slog.Error("A subscriber misses changes", "subscription", id, "changes", missed)
+		}
+		if pause == 0 {
+			continue // Also during a stop.
+		}
+		select {
+		case <-time.After(pause):
+		case <-q.moved:
+		case <-n.stopping:
+			return
+		}
+	}
+-- old --
+
+// Close waits until all messages are sent. Once the context ends, those that still wait are dropped.
+// Nobody may call Changed any more.
+func (n *Notifier) Close(ctx context.Context) {
+	defer context.AfterFunc(ctx, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		close(n.gaveUp)
+		clear(n.waiting)
+	})()
+	n.busy.Wait()
+}
+-- new --
+
+// first returns the change whose turn it is, and the address of its subscription. A queue without any is
+// removed, and the next change begins a new one.
+func (n *Notifier) first(id string, q *queue) (url string, body []byte, some bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(q.Changes) == 0 {
+		delete(n.queues, id)
+		return "", nil, false
+	}
+	select {
+	case <-q.moved: // This try goes to the new address already.
+	default:
+	}
+	return q.URL, q.Changes[0].Body, true
+}
+
+// send returns nil once a change has arrived.
+func (n *Notifier) send(url string, body []byte) error {
+	req, err := http.NewRequestWithContext(n.requests, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := n.client.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode/100 == 2 {
+		return nil
+	}
+	switch res.StatusCode {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return errors.New(res.Status) // A gateway answers like that for a subscriber that is down.
+	}
+	return refusal(res.Status)
+}
+
+// Close sends what it can until the context ends, and writes the rest to the file. A subscriber that is down
+// holds it up for one request at most. Nobody may call Changed or Moved any more.
+func (n *Notifier) Close(ctx context.Context) error {
+	close(n.stopping)
+	defer context.AfterFunc(ctx, n.giveUp)()
+	n.busy.Wait()
+	return n.keep()
+}
+
+-- file: internal/notify/notifier_test.go --
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+// subscribers stand in for the network. Without one, the clock of synctest can jump over the pauses.
+type subscribers struct {
+	file string // What a Notifier keeps for them.
+	// answer returns the status for a parcel, or 0 when there is no answer at all.
+	answer func(host, number string) int
+
+	mu      sync.Mutex
+	tries   map[string][]time.Time // By host.
+	arrived map[string][]string    // The numbers of the parcels, by host.
+}
+
+func answering(t *testing.T, answer func(host, number string) int) *subscribers {
+	file := filepath.Join(t.TempDir(), "waiting.json")
+	return &subscribers{file: file, answer: answer, tries: map[string][]time.Time{}, arrived: map[string][]string{}}
+}
+
+func (s *subscribers) RoundTrip(r *http.Request) (*http.Response, error) {
+	var in struct{ Number string }
+	json.NewDecoder(r.Body).Decode(&in)
+	host, status := r.URL.Host, s.answer(r.URL.Host, in.Number)
+	s.mu.Lock()
+	s.tries[host] = append(s.tries[host], time.Now())
+	if status == http.StatusOK {
+		s.arrived[host] = append(s.arrived[host], in.Number)
+	}
+	s.mu.Unlock()
+	if status == 0 {
+		<-r.Context().Done()
+	}
+	select {
+	case <-time.After(100 * time.Millisecond):
+		return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: http.NoBody}, nil
+	case <-r.Context().Done(): // The change can have arrived all the same.
+		return nil, r.Context().Err()
+	}
+}
+
+func (s *subscribers) tried(host string) []time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.tries[host])
+}
+
+// check expects the numbers from one up to another, in their order. Each can come twice in a row.
+func (s *subscribers) check(t *testing.T, host string, from, to int) {
+	t.Helper()
+	var want []string
+	for number := from; number <= to; number++ {
+		want = append(want, fmt.Sprint(number))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := slices.Compact(slices.Clone(s.arrived[host])); !slices.Equal(got, want) {
+		t.Errorf("%s got %v, and not %d to %d", host, got, from, to)
+	}
+}
+
+func start(t *testing.T, s *subscribers) *Notifier {
+	t.Helper()
+	n := New(s.file)
+	n.client.Transport = s
+	if err := n.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func stop(t *testing.T, n *Notifier, limit time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	begin := time.Now()
+	if err := n.Close(ctx); err != nil || time.Since(begin) > limit {
+		t.Errorf("the stop took %s: %v", time.Since(begin), err)
+	}
+}
+
+func tell(n *Notifier, number int, hosts ...string) {
+	var to []store.Subscription
+	for _, host := range hosts {
+		to = append(to, store.Subscription{ID: host, URL: "http://" + host})
+	}
+	n.Changed(parcel.Parcel{Carrier: "alder", Number: fmt.Sprint(number), Status: parcel.Delivered}, to)
+}
+
+// There are ten changes in each hour, and the shop is down for the first 30.
+func TestDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		back := time.Now().Add(30 * time.Hour)
+		s := answering(t, func(host, _ string) int {
+			if host == "shop.test" && time.Now().Before(back) {
+				return 0
+			}
+			return http.StatusOK
+		})
+		n := start(t, s)
+		for hour := range 31 {
+			for i := range 10 {
+				tell(n, 10*hour+i, "shop.test", "app.test")
+			}
+			time.Sleep(time.Second)
+			s.check(t, "app.test", 0, 10*hour+9) // This one does not notice.
+			time.Sleep(time.Hour - time.Second)
+		}
+		s.check(t, "shop.test", 60, 309) // Those before were older than a day.
+		tries := s.tried("shop.test")
+		for i, want := range append(slices.Clone(pauses), 10*time.Minute) {
+			if pause := tries[i+1].Sub(tries[i]) - n.client.Timeout; pause != want {
+				t.Errorf("pause %d took %s, and not %s", i+1, pause, want)
+			}
+		}
+		stop(t, n, 0)
+	})
+}
+
+func TestRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := answering(t, func(_, number string) int {
+			return map[string]int{"1": http.StatusBadRequest, "2": http.StatusInternalServerError, "3": http.StatusOK}[number]
+		})
+		n := start(t, s)
+		tell(n, 1, "shop.test")
+		tell(n, 2, "shop.test")
+		tell(n, 3, "shop.test")
+		time.Sleep(15 * time.Second)
+		s.check(t, "shop.test", 3, 3)
+		if tries := len(s.tried("shop.test")); tries != 3+3+1 {
+			t.Errorf("there were %d tries", tries)
+		}
+		stop(t, n, 0)
+	})
+}
+
+func TestMoved(t *testing.T) {
+	// After three hours there is a pause. After three seconds, we wait for an answer.
+	for _, moment := range []time.Duration{3 * time.Hour, 3 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			s := answering(t, func(host, _ string) int { return map[string]int{"new.test": http.StatusOK}[host] })
+			n := start(t, s)
+			tell(n, 1, "old.test")
+			tell(n, 2, "old.test")
+			time.Sleep(moment)
+			before := len(s.tried("old.test"))
+			n.Moved(store.Subscription{ID: "old.test", URL: "http://new.test"})
+			time.Sleep(3 * time.Second)
+			s.check(t, "new.test", 1, 2)
+			if tries := len(s.tried("old.test")); tries != before {
+				t.Errorf("the address before was tried %d more times", tries-before)
+			}
+			stop(t, n, 0)
+		})
+	}
+}
+
+// Whatever goes on at the moment of a stop, the next start has all that is left.
+func TestStop(t *testing.T) {
+	answers := []int{0, http.StatusServiceUnavailable, http.StatusOK, http.StatusOK, http.StatusOK, http.StatusOK}
+	for moment := range 200 {
+		synctest.Test(t, func(t *testing.T) {
+			s := answering(t, func(string, string) int { return answers[rand.N(len(answers))] })
+			n := start(t, s)
+			for number := range 20 {
+				tell(n, number, "shop.test", "app.test")
+			}
+			time.Sleep(time.Duration(moment) * 70 * time.Millisecond)
+			stop(t, n, time.Second)
+			n = start(t, s)
+			if _, err := os.Stat(s.file); !os.IsNotExist(err) {
+				t.Errorf("the file is still there: %v", err)
+			}
+			tell(n, 20, "shop.test", "app.test")
+			time.Sleep(12 * time.Hour)
+			stop(t, n, 0)
+			s.check(t, "shop.test", 0, 20)
+			s.check(t, "app.test", 0, 20)
+		})
+	}
+}
+
+func TestStopInPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := start(t, answering(t, func(string, string) int { return http.StatusBadGateway }))
+		tell(n, 1, "shop.test")
+		time.Sleep(time.Hour)
+		begin := time.Now()
+		stop(t, n, 20*time.Second)
+		if took := time.Since(begin); took > 0 {
+			t.Errorf("the stop waited %s for a subscriber that is down", took)
+		}
+	})
+}
+
+-- file: internal/notify/queue.go --
+package notify
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+)
+
+// pauses come after tries that failed, one after the other. The last one repeats.
+var pauses = []time.Duration{
+	time.Second, 5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute,
+}
+
+const (
+	// patience is how old a change can get while we cannot reach its subscriber.
+	patience = 24 * time.Hour
+	// refusals is how often a subscriber can refuse a change, before we go on with the next one.
+	refusals = 3
+)
+
+// queue has the changes that a subscription has not heard of yet, the first one first. The lock of the
+// Notifier guards it. Only the goroutine that works on it takes changes out.
+type queue struct {
+	URL     string   `json:"url"`
+	Changes []change `json:"changes"`
+
+	moved       chan struct{} // Has room for one entry, which ends the pause.
+	unreachable int           // Tries in a row that did not reach the subscriber.
+	refused     int           // Tries of the first change that the subscriber refused.
+}
+
+type change struct {
+	Made time.Time       `json:"made"`
+	Body json.RawMessage `json:"body"`
+}
+
+func (q *queue) move(url string) {
+	q.URL, q.unreachable, q.refused = url, 0, 0
+	select {
+	case q.moved <- struct{}{}:
+	default: // There is an entry already.
+	}
+}
+
+// drop takes the first changes out. The one that comes first now has not been refused yet.
+func (q *queue) drop(count int) {
+	q.Changes = q.Changes[count:]
+	q.refused = 0
+}
+
+// tried takes in how a try of the first change went. It returns how long to wait before the next try, and
+// how many changes the subscriber misses.
+func (q *queue) tried(url string, err error) (pause time.Duration, missed int) {
+	var answer refusal
+	switch {
+	case err == nil:
+		q.unreachable = 0
+		q.drop(1)
+		return 0, 0
+	case url != q.URL:
+		return 0, 0 // The subscription has moved meanwhile. This says nothing about the new address.
+	case errors.As(err, &answer):
+		q.unreachable = 0
+		q.refused++
+		if q.refused < refusals {
+			return pauses[q.refused-1], 0
+		}
+		q.drop(1)
+		return 0, 1
+	}
+	// All that are too old go together. With one for each try, a queue could grow faster than it shrinks.
+	old := slices.IndexFunc(q.Changes, func(c change) bool { return time.Since(c.Made) < patience })
+	if old == -1 {
+		old = len(q.Changes)
+	}
+	if old > 0 {
+		q.drop(old)
+	}
+	q.unreachable++
+	return pauses[min(q.unreachable, len(pauses))-1], old
+}
+
+// refusal is an answer that is about the change, and not about the state of the subscriber.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+-- edit: internal/store/store.go --
+-- old --
+}
+
+// Listener hears of a parcel with a new status, and of the subscriptions that want to know. The store
+// is locked meanwhile, so that all changes arrive in their order. So a listener has to return at once,
+// and cannot call the store.
+type Listener func(p parcel.Parcel, to []Subscription)
+
+type Store struct {
+	changed Listener
+
+	mu            sync.RWMutex
+-- new --
+}
+
+// Listener hears of all that matters to subscribers. The store is locked meanwhile, so that everything
+// arrives in its order. So a listener has to return at once, and cannot call the store.
+type Listener interface {
+	// Changed is for a parcel with a new status, and the subscriptions that want to know.
+	Changed(p parcel.Parcel, to []Subscription)
+	// Moved is for a subscription with another address.
+	Moved(sub Subscription)
+}
+
+type Store struct {
+	listener Listener
+
+	mu            sync.RWMutex
+-- old --
+
+// Open reads the journal at this path, or starts a new one. Only new changes go to the listener.
+func Open(path string, changed Listener) (*Store, error) {
+	journal, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{changed: changed, journal: journal}
+	s.parcels, s.subscriptions = map[string]parcel.Parcel{}, map[string]Subscription{}
+	return s, s.replay()
+}
+
+func (s *Store) Close() error { return s.journal.Close() }
+
+// Follow starts to follow a parcel. One that we follow already is returned as it is.
+-- new --
+
+// Open reads the journal at this path, or starts a new one. Only new changes go to the listener.
+func Open(path string, listener Listener) (*Store, error) {
+	journal, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{listener: listener, journal: journal}
+	s.parcels, s.subscriptions = map[string]parcel.Parcel{}, map[string]Subscription{}
+	return s, s.replay()
+}
+
+// Close waits for a change that is under way. Each one after that gets an error, and the listener hears of
+// nothing more. What is in memory can still be read.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.journal.Close()
+}
+
+// Follow starts to follow a parcel. One that we follow already is returned as it is.
+-- old --
+			}
+		}
+		s.changed(after, to)
+	}
+	return nil
+}
+
+func (s *Store) Subscribe(url string, statuses []parcel.Status) (Subscription, error) {
+	s.mu.Lock()
+-- new --
+			}
+		}
+		s.listener.Changed(after, to)
+	}
+	return nil
+}
+
+func (s *Store) Subscription(id string) (Subscription, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if sub, ok := s.subscriptions[id]; ok {
+		return sub, nil
+	}
+	return Subscription{}, ErrNotFound
+}
+
+func (s *Store) Subscribe(url string, statuses []parcel.Status) (Subscription, error) {
+	s.mu.Lock()
+-- old --
+}
+
+// Move gives a subscription another address.
+func (s *Store) Move(id, url string) (Subscription, error) {
+	s.mu.Lock()
+-- new --
+}
+
+// Move gives a subscription another address. It can be the same one, when somebody only wants us to try it now.
+func (s *Store) Move(id, url string) (Subscription, error) {
+	s.mu.Lock()
+-- old --
+	sub.URL = url
+	s.subscriptions[id] = sub
+	return sub, nil
+}
+-- new --
+	sub.URL = url
+	s.subscriptions[id] = sub
+	s.listener.Moved(sub)
+	return sub, nil
+}
+
+-- edit: internal/store/store_test.go --
+-- old --
+import (
+	"os"
+	"path/filepath"
+	"testing"
+-- new --
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+-- old --
+
+func open(t *testing.T, path string, changed Listener) *Store {
+	t.Helper()
+	s, err := Open(path, changed)
+	if err != nil {
+-- new --
+
+// recorder notes what a listener hears of.
+type recorder struct{ heard []string }
+
+func (r *recorder) Changed(p parcel.Parcel, to []Subscription) {
+	r.heard = append(r.heard, fmt.Sprintf("%s for %d", p.Status, len(to)))
+}
+
+func (r *recorder) Moved(sub Subscription) { r.heard = append(r.heard, sub.URL) }
+
+func open(t *testing.T, path string, listener Listener) *Store {
+	t.Helper()
+	s, err := Open(path, listener)
+	if err != nil {
+-- old --
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	told := 0
+	count := func(_ parcel.Parcel, to []Subscription) { told += len(to) }
+	s := open(t, path, count)
+	s.Follow("alder", "A1")
+-- new --
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	var told recorder
+	s := open(t, path, &told)
+	s.Follow("alder", "A1")
+-- old --
+	file.Close()
+	again := open(t, path, count)
+	if p, _ := again.Parcel("alder", "A1"); p.Status != parcel.Delivered || len(p.Events) != 2 {
+-- new --
+	file.Close()
+	again := open(t, path, &told)
+	if p, _ := again.Parcel("alder", "A1"); p.Status != parcel.Delivered || len(p.Events) != 2 {
+-- old --
+	}
+	if told != 1 {
+		t.Errorf("the subscription was told %d times, not once", told)
+	}
+}
+-- new --
+	}
+	if want := []string{"http://new.example", "in_transit for 0", "delivered for 1"}; !slices.Equal(told.heard, want) {
+		t.Errorf("the listener heard of %v, and not of %v once", told.heard, want)
+	}
+}
+
+func TestClose(t *testing.T) {
+	var told recorder
+	s := open(t, filepath.Join(t.TempDir(), "journal.jsonl"), &told)
+	s.Follow("alder", "A1")
+	sub, _ := s.Subscribe("http://shop.test", nil)
+	s.Close()
+	added := s.AddEvent("alder", "A1", parcel.Event{Ref: "1", Status: parcel.InTransit, At: time.Now()})
+	_, moved := s.Move(sub.ID, "http://new.test")
+	if added == nil || moved == nil || len(told.heard) > 0 {
+		t.Errorf("after the end, an event got %v, a move got %v, and the listener heard of %v", added, moved, told.heard)
+	}
+	if p, err := s.Parcel("alder", "A1"); err != nil || p.Status != parcel.Announced {
+		t.Errorf("the parcel is %+v: %v", p, err)
+	}
+}

@@ -19,6 +19,9 @@ const folder = fileURLToPath(new URL(`../cases/${codebase}`, import.meta.url));
 const git = (args: string[], input?: string) =>
   execFileSync("git", ["-C", repository, ...args], { input, maxBuffer: 2 ** 30 });
 
+/** What this repository once said about how a company runs it. It has no place in a test. */
+const COMPANY = { files: "docs/hydrogen/", section: /^## [^\n]*\bHydrogen\n.*?(?=^## )/gms };
+
 /** The text files of a commit. Pictures and links are left out. */
 function filesOf(commit: string): Files {
   const files = git(["ls-tree", "-r", "--full-tree", "-z", commit])
@@ -26,7 +29,9 @@ function filesOf(commit: string): Files {
     .split("\0")
     .flatMap((entry) => {
       const [, mode, id, path] = /^(\d+) blob (\w+)\t(.+)$/s.exec(entry) ?? [];
-      return id && path && mode !== "120000" ? [{ id, path }] : [];
+      return id && path && mode !== "120000" && !path.startsWith(COMPANY.files)
+        ? [{ id, path }]
+        : [];
     });
   const output = git(["cat-file", "--batch"], files.map(({ id }) => `${id}\n`).join(""));
   let at = 0;
@@ -36,7 +41,16 @@ function filesOf(commit: string): Files {
       const size = Number(output.toString("utf8", at, start).split(" ")[2]);
       const bytes = output.subarray(start, start + size);
       at = start + size + 1;
-      return bytes.includes(0) || !isUtf8(bytes) ? [] : [[path, bytes.toString()]];
+      return bytes.includes(0) || !isUtf8(bytes)
+        ? []
+        : [
+            [
+              path,
+              path === "AGENTS.md"
+                ? bytes.toString().replace(COMPANY.section, "")
+                : bytes.toString(),
+            ],
+          ];
     }),
   );
 }

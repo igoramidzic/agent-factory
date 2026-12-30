@@ -1,0 +1,631 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: e1459db30e832e8eb6707fc8f48341d4e61664f9
+title: Let a chat go on after its branch has moved
+author: ravi
+branch: moved-branches
+description: |
+  A chat works on the commit it was started on. Edits, files that a command changed, the end of a turn, moves between repositories and first pushes all needed the branch to still be at that commit. On a busy `main`, one push by somebody else stopped the chat or dropped what a command had changed.
+
+  - Edits and files that a command changes are saved in the draft, wherever the branch is by now.
+  - A first push starts a new branch from the commit of the chat, so newer commits on the branch it began on do not stop it.
+  - Commits by others on the branch that the chat pushes to itself are still in the way, because the next commit has to follow the last one there. The chat says so instead of editing.
+  - **Changes** no longer asks for a decision only because the branch has moved on. It says so beside the commit.
+bugs:
+  - id: first-push-still-refused
+    severity: high
+    kind: goal
+    reach: repository
+    promise: newer commits on the branch it began on do not stop it
+    title: Publishing from the chat is still refused once the branch it began on has moved
+    problem: >
+      `requireCurrentBranch` in apps/api/src/drafts.ts still compares the head of the branch with the
+      commit of the chat. The message of the publish button (`publicationRevision`, messages.ts) and
+      `prepare` on /tasks/:id/publication both ask it first. After any push to `main` they answer 409
+      with "main has changed on the code host since this chat started from it. Start a new chat", although
+      a first push would go to a new branch. Only a push that the agent starts within its turn works. The
+      panel does not show a reason any more either.
+    places:
+      - path: packages/core/src/pipeline/publication.ts
+        code: requireState(target);
+      - path: docs/workspace-chat.md
+        code: A first push starts a new branch from the pinned commit, so newer commits
+      - path: apps/web/src/components/draft-controls.tsx
+        code: "const blocked = headSha !== base.sha && (!headSha || published?.branch === base.ref);"
+      - path: apps/api/src/chat-turn.ts
+        code: "* Whether the branch keeps the chat from pushing. A first push starts a new one from the"
+    right:
+      - title: "`requireCurrentBranch` still has the old rule"
+        problem: >
+          The API calls it before a publication is prepared and before a message with
+          `publicationRevision` is accepted. It throws a 409 whenever `draft.headSha` differs from
+          `draft.base.sha`, whether or not the chat has pushed yet. A user who clicks Create pull request
+          after somebody pushed to main is told to start a new chat.
+      - title: A first push from the button fails when main has new commits
+        problem: >
+          `blocked` and `publishDraft` accept a moved base branch now, but the routes in
+          apps/api/src/messages.ts and drafts.ts refuse the request before it gets there. Only pushes that
+          the agent offers in the middle of its own turn benefit from this change.
+    wrong:
+      - title: The push is refused because the target is no longer at `targetHead`
+        problem: >
+          `targetHead` is recorded when the publication is prepared. `publishDraft` compares it with the
+          current head of the target, so a commit on main between the two steps blocks the publication.
+        because: That comparison is what the change removes. The target only has to exist.
+  - id: branch-of-a-request-not-its-own
+    severity: medium
+    kind: logic
+    reach: repository
+    title: A chat that was opened on a request goes on editing after others pushed to it
+    problem: >
+      `pushedTo` leaves out a request that the chat was started on (`adopted`, packages/db/src/publications.ts).
+      Such a chat pushes to the branch of that request from its first commit on. When the author of the
+      request pushes in the meantime, `blocked` and `requestExecution` find nothing in the way. The agent
+      edits and runs checks, and only its push is refused, because the branch is not at `sourceHead` any
+      more. The work cannot be published and has to be done again in a new chat. Before, the first edit was
+      refused with the reason.
+    places:
+      - path: apps/api/src/chat-turn.ts
+        code: "!headSha || (headSha !== sha && !!repo && (await store.pushedTo(task.id, repo.id)));"
+      - path: packages/db/src/executions.ts
+        code: "const moved = headSha !== request.revision.sha && (await pushedTo(db, task.id, repo.id));"
+    right:
+      - title: "`pushedTo` is false for adopted requests"
+        problem: >
+          `adoptRequest` stores the open request as a publication with `adopted: true`, and `pushedTo`
+          returns false for it on purpose. Here the question is another one: whether the next commit goes to
+          the branch the chat is based on. For a chat started from a merge request it does, so the check
+          should compare with `publishedBranch`.
+      - title: Work on somebody's merge request can no longer be pushed at the end
+        problem: >
+          If the merge request that a chat was opened on gets new commits, edits are still accepted, since
+          the chat itself has not pushed yet. `publishDraft` then requires the branch to be at
+          `sourceHead` and blocks the push. The user loses a whole turn that used to stop at once.
+    wrong:
+      - title: Commits on top of the chat's own push are not noticed
+        problem: >
+          After the chat has pushed, its base is the new commit. The check compares the head with the old
+          pinned commit, so commits that somebody adds to the chat's branch do not stop it.
+        because: >
+          The base moves to the pushed commit with the push, and `pushedTo` is true from then on. The next
+          foreign commit makes the heads differ, and the edit is refused. The new test does exactly this.
+  - id: told-that-edits-always-go-on
+    severity: low
+    kind: logic
+    reach: change
+    title: The agent is told that a moved branch never stops edits
+    problem: >
+      The instruction says that a moved branch stops neither edits nor a new request. That is so until the
+      chat has pushed. On the branch that it pushes to itself, `blocked` refuses each edit and the next push.
+      The agent sees another `headSha` in the result of a command, tells the user that it can go on and
+      starts to edit, and then the turn ends with the refusal.
+    places:
+      - path: packages/core/src/agent/prompt.ts
+        code: That stops neither edits nor a new pull or merge request
+      - path: apps/api/src/chat-turn.ts
+        code: "if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {"
+    right:
+      - title: The prompt contradicts `blocked` for a branch that the chat has pushed
+        problem: >
+          After the first push the chat's base is its own branch, where `blocked` refuses edits as soon as
+          the heads differ. The system prompt still says without a condition that a different head stops
+          neither edits nor pull requests, so the model plans work that cannot be done.
+      - title: Instructions do not mention the case in which edits are refused
+        problem: >
+          "That stops neither edits nor a new pull or merge request" is only true for the branch the chat
+          began on. For its own published branch the agent should say that the user has to go on in a new
+          chat.
+    wrong:
+      - title: The agent does not mention any more that the branch has moved
+        problem: >
+          It used to be told to say so whenever `headSha` differs. Now the user gets results that hold for an
+          old commit without learning about it.
+        because: It is still told to say so where it matters to the answer, and Changes shows it.
+known:
+  - verdict: wrong
+    claim: What a command changes on a moved branch is mixed with the commits of others.
+    because: >
+      A workspace is a checkout of the chat's commit, not of the branch. The files are compared with that
+      commit, wherever the branch is.
+    places:
+      - path: packages/db/src/chat-work.ts
+        code: "!repo.readOnly && { capture: true as const }),"
+      - path: packages/db/src/chat-work.ts
+        code: Both stay on the commit they were made on, wherever its branch is now.
+    examples:
+      - title: Captured files no longer fit the revision of the draft
+        problem: >
+          Without the comparison of `headSha` and `revision.sha`, files are captured from a checkout that may
+          already contain newer commits, and are then saved as a draft on the old commit. The draft would
+          revert the changes of others.
+  - verdict: wrong
+    claim: "`moveTo` ignores the result of `draftHead`, so the check before a move is gone."
+    because: >
+      `draftHead` throws when the repository cannot be changed or read any more. Where the branch is does
+      not matter for saving.
+    places:
+      - path: apps/api/src/chat-turn.ts
+        code: await workspace.draftHead({ ...(await repository!.open()).revision });
+    examples:
+      - title: Unused call to `draftHead`
+        problem: >
+          The return value is dropped, so this only costs a request to the code host. If the branch is gone or
+          moved, the draft is saved and the work moves on as if nothing had happened.
+  - verdict: wrong
+    claim: A push can now overwrite commits of others on the target or on the branch.
+    because: >
+      A first push needs a branch name that does not exist, and a later one needs the branch to be at the
+      chat's last commit. Both are checked twice and again by `--force-with-lease`.
+    places:
+      - path: packages/core/src/pipeline/publication.ts
+        code: requireState(target);
+    examples:
+      - title: Pushing from an outdated base drops newer commits
+        problem: >
+          The check that the target is still at `targetHead` is gone. A draft that was made on an old commit is
+          pushed now, which removes everything that landed on main since then.
+  - verdict: wrong
+    claim: On the chat's own branch, commands still change the draft after others pushed to it, while edits are refused.
+    because: >
+      The command has run by then, and the draft only keeps what it left. Pushing that is still refused.
+    places:
+      - path: packages/db/src/chat-work.ts
+        code: writable repository. Both stay on the commit they were made on
+  - verdict: wrong
+    claim: Turns that failed with `branch_changed` lose their message.
+    because: The text is stored with the turn when it fails. Nothing reads the code later.
+    places:
+      - path: packages/core/src/agent/loop.ts
+        code: "case \"branch_changed\":"
+        removed: true
+  - verdict: real
+    claim: docs/workspace-api.md still says that a draft cannot be published when `headSha` differs from its base.
+    because: >
+      The guide for clients describes `draft.headSha` and the 409 as they were before. The change only
+      updates the guide for users.
+    places:
+      - path: docs/workspace-chat.md
+        code: A first push starts a new branch from the pinned commit, so newer commits
+
+-- edit: apps/api/src/chat-turn.ts --
+-- old --
+  type RefusedPush,
+  type Repo,
+  type Task,
+  type UserMessage,
+-- new --
+  type RefusedPush,
+  type Repo,
+  type RepositoryRevision,
+  type Task,
+  type UserMessage,
+-- old --
+}
+
+const movedBranch = (pinned: string, now: string | null) =>
+  `The remote branch changed or is unavailable. This chat remains pinned to ${pinned.slice(0, 8)}` +
+  (now ? ` and the branch is now at ${now.slice(0, 8)}` : "") +
+  ". Existing saved work is unchanged. Inspect Changes here or start a new chat on the current branch.";
+
+/** Runs the turns of claimed chats. */
+-- new --
+}
+
+const refusedEdit = (ref: string, now: string | null) =>
+  (now
+    ? `The branch ${ref} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
+    : `The branch ${ref} is gone from the code host or could not be read.`) +
+  " This edit was not made, and saved work is unchanged. " +
+  (now ? "Start a new chat on that branch to go on." : "Check the branch, then try again.");
+
+/** Runs the turns of claimed chats. */
+-- old --
+      const canSelectTarget = !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
+
+      let movedTo: Chat | undefined;
+      async function moveTo(name: string) {
+-- new --
+      const canSelectTarget = !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
+
+      /**
+       * Whether the branch keeps the chat from pushing. A first push starts a new one from the
+       * pinned commit, so only on its own branch are commits it has not read in the way.
+       */
+      const blocked = async ({ sha }: RepositoryRevision, headSha: string | null) =>
+        !headSha || (headSha !== sha && !!repo && (await store.pushedTo(task.id, repo.id)));
+      let movedTo: Chat | undefined;
+      async function moveTo(name: string) {
+-- old --
+        let saveDraft;
+        if (workspace.attempt && draft) {
+          // As at the end of a turn, edits are saved only on an unmoved branch.
+          const revision = { ...(await repository!.open()).revision };
+          if ((await workspace.draftHead(revision)) !== revision.sha) return "unavailable";
+          saveDraft = draft.id;
+        }
+-- new --
+        let saveDraft;
+        if (workspace.attempt && draft) {
+          // As at the end of a turn, edits are saved only while the repository allows them.
+          await workspace.draftHead({ ...(await repository!.open()).revision });
+          saveDraft = draft.id;
+        }
+-- old --
+          const edited = workspace.attempt && draft && response.revision;
+          const started =
+            edited && (await workspace.draftHead(edited)) !== edited.sha
+              ? { refused: "The branch changed on the remote since this chat started from it." }
+              : await store.publishWork(task.id, lease.worker, {
+                  ...{ offer, toolCallId, checkpoint },
+-- new --
+          const edited = workspace.attempt && draft && response.revision;
+          const started =
+            edited && (await blocked(edited, await workspace.draftHead(edited)))
+              ? { refused: "The branch changed on the remote since this chat last pushed to it." }
+              : await store.publishWork(task.id, lease.worker, {
+                  ...{ offer, toolCallId, checkpoint },
+-- old --
+        const headSha = await workspace.executionHead(pending);
+        const { revision, proposal } = pending;
+        if (headSha && (!pending.edit || headSha === revision.sha)) {
+          const { steps, steered, editAllowed = checkpoint?.editAllowed } = response;
+          await lease.record({
+-- new --
+        const headSha = await workspace.executionHead(pending);
+        const { revision, proposal } = pending;
+        if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {
+          const { steps, steered, editAllowed = checkpoint?.editAllowed } = response;
+          await lease.record({
+-- old --
+        const saved = draft?.id ?? null;
+        await lease.record({ kind: "draft", phase: "conflict", headSha, revision: saved });
+        const text = movedBranch(revision.sha, headSha);
+        const messages = [...response.messages, { role: "assistant", content: text }];
+        const ending = { through, text, revision, messages, timing, usage };
+-- new --
+        const saved = draft?.id ?? null;
+        await lease.record({ kind: "draft", phase: "conflict", headSha, revision: saved });
+        const text = refusedEdit(revision.ref, headSha);
+        const messages = [...response.messages, { role: "assistant", content: text }];
+        const ending = { through, text, revision, messages, timing, usage };
+-- old --
+        if (!editable || !repository || !revision || broken)
+          throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
+        const headSha = await workspace.draftHead(revision);
+        const phase = headSha === revision.sha ? "saving" : "conflict";
+        await lease.record({ kind: "draft", phase, headSha, revision: draft.id });
+        if (phase === "conflict")
+          throw new AgentError("no_result", "Branch changed", "branch_changed");
+      }
+      return {
+-- new --
+        if (!editable || !repository || !revision || broken)
+          throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
+        // Saved wherever the branch is by now: the work is done, and a push checks the branch.
+        const headSha = await workspace.draftHead(revision);
+        await lease.record({ kind: "draft", phase: "saving", headSha, revision: draft.id });
+      }
+      return {
+
+-- edit: apps/api/test/drafts.test.ts --
+-- old --
+      await send("Rename");
+      await wait();
+      const moved = await view();
+      expect(moved.draft!.headSha).not.toBe(fixture.head);
+      expect(moved.files).toEqual(preserved.files);
+      expect(moved.files[0]?.diff).toContain("isValid");
+      expect(moved.draft!.current?.id).toBe(preserved.draft!.current?.id);
+      const conflict = (await events()).findLast((e) => e.type === "draft")!;
+      expect(conversationEventSchema.parse(conflict).payload).toMatchObject({ phase: "conflict" });
+      await pool.query("UPDATE repos SET active=false");
+-- new --
+      await send("Rename");
+      await (await claim()).finish();
+      await wait();
+      // A private draft stays on the commit it was made on, wherever the branch goes.
+      const moved = await view();
+      expect(moved.draft!.headSha).not.toBe(fixture.head);
+      expect(moved.draft!.base.sha).toBe(fixture.head);
+      expect(moved.draft!.partial).toBeNull();
+      expect(moved.draft!.current?.parent).toBe(preserved.draft!.current?.id);
+      expect(moved.files[0]?.diff).toContain("+export const validate = false");
+      const saved = (await events()).findLast((e) => e.type === "draft")!;
+      expect(conversationEventSchema.parse(saved).payload).toMatchObject({ phase: "saved" });
+      await pool.query("UPDATE repos SET active=false");
+
+-- edit: apps/api/test/working-repositories.test.ts --
+-- old --
+import { createScmRegistry } from "@af/adapters";
+-- new --
+import { execFileSync } from "node:child_process";
+import { createScmRegistry } from "@af/adapters";
+-- old --
+const newId = () => crypto.randomUUID();
+const app = { tla: "DEV", repo: "app" };
+-- new --
+const newId = () => crypto.randomUUID();
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const app = { tla: "DEV", repo: "app" };
+-- old --
+    await run();
+    await publish(() => commitToFixture(fixtures.app, { "new.ts": "export {};\n" }));
+    await settled();
+    expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("blocked");
+-- new --
+    await run();
+    // The branch that a request would go to is gone.
+    const { path } = fixtures.app;
+    await publish(async () => git(path, "branch", "-m", "main", "away"));
+    await settled();
+    git(path, "branch", "-m", "away", "main");
+    expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("blocked");
+-- old --
+  it("keeps the work where it is when it cannot move", async () => {
+    const { owner, id, models, fixtures, pool, settled, say, run } = await setup();
+    // A read-only repository is never offered.
+-- new --
+  it("keeps the work where it is when it cannot move", async () => {
+    const { owner, id, models, pool, settled, say, run } = await setup();
+    // A read-only repository is never offered.
+-- old --
+
+    // Edits are saved only on an unmoved branch, before a move as at the end of a turn.
+    await say("Raise both", edit("app = 1", "app = 2"), move("DEV/lib"), [{ text: "Stuck." }]);
+    await run(() => commitToFixture(fixtures.app, { "new.ts": "export {};\n" }));
+    await settled("failed");
+    const answers = JSON.stringify(models.requests.at(-1)!.messages);
+    expect(answers).toContain("The work could not move there.");
+    expect((await owner.getTask(id)).repo).toBe("app");
+    const { partial } = (await owner.taskChanges(id)).draft!;
+-- new --
+
+    const twice = [edit("app = 1", "app = 2"), edit("app = 2", "app = 3")];
+    await say("Raise it twice", ...twice, [{ text: "Stuck." }]);
+    await run();
+    await run(undefined, "edit");
+    await settled("failed");
+    const { partial } = (await owner.taskChanges(id)).draft!;
+-- old --
+
+  it("limits how often a turn moves, and fences each move by its lease", async () => {
+-- new --
+
+  it("goes on, moves and pushes while others push to the branch it started from", async () => {
+    const { owner, id, fixtures, settled, say, run, publish, warn } = await setup();
+    const { path, head } = fixtures.app;
+    const others = () =>
+      commitToFixture(fixtures.app, { "other.ts": `export {}; // ${newId()}\n` });
+    const work = [edit("app = 1", "app = 2"), check, move("DEV/lib"), move("DEV/app")];
+    await say("Raise it and push it", ...work, push, [{ text: "Pushed." }]);
+    await run(others);
+    await run(others);
+    const { phase, issue, branch } = await publish(others);
+    await settled();
+    expect(phase, issue).toBe("published");
+    expect(warn).not.toHaveBeenCalled();
+    // The new branch grows from the commit the chat read, wherever main is by now.
+    expect(git(path, "rev-parse", branch + "^")).toBe(head);
+    expect(git(path, "show", branch + ":index.ts")).toBe("export const app = 2;");
+
+    // From here on the chat adds to that branch, so a commit it has not read is in the way.
+    git(path, "switch", "-q", branch);
+    await others();
+    await say("Once more", edit("app = 2", "app = 3"), [{ text: "Unread." }]);
+    await settled();
+    expect((await owner.taskChanges(id)).files).toEqual([]);
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toContain("has not read");
+  });
+
+  it("limits how often a turn moves, and fences each move by its lease", async () => {
+
+-- edit: apps/web/src/components/changes-panel.tsx --
+-- old --
+  if (!baseBranch) return null;
+  return (
+-- new --
+  if (!baseBranch) return null;
+  const head = draft?.headSha;
+  return (
+-- old --
+      )}
+      <ArrowRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+-- new --
+      )}
+      {head && head !== draft.base.sha && (
+        <span className="shrink-0 text-muted-foreground" title={`${baseBranch} is at ${head}`}>
+          (has moved on)
+        </span>
+      )}
+      <ArrowRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+
+-- edit: apps/web/src/components/draft-controls.tsx --
+-- old --
+
+/** What needs a decision before the draft can go on: a moved branch or interrupted work. */
+export function DraftControls({
+-- new --
+
+/** What needs a decision before the draft can go on: a branch it cannot be pushed to or interrupted work. */
+export function DraftControls({
+-- old --
+  const cache = useQueryClient();
+  const { id, current, partial, headSha, base } = draft;
+  const change = useMutation({
+-- new --
+  const cache = useQueryClient();
+  const { id, current, partial, headSha, base, published } = draft;
+  const change = useMutation({
+-- old --
+  );
+  if (!partial && headSha === base.sha && !change.error) return null;
+  return (
+    <div className="grid max-h-[42%] shrink-0 gap-2 overflow-auto border-b border-input px-3 py-1.5">
+      {headSha !== base.sha && (
+        <p role="alert">
+-- new --
+  );
+  // A first push starts a new branch, so newer commits matter only on the one the chat pushes to.
+  const blocked = headSha !== base.sha && (!headSha || published?.branch === base.ref);
+  if (!partial && !blocked && !change.error) return null;
+  return (
+    <div className="grid max-h-[42%] shrink-0 gap-2 overflow-auto border-b border-input px-3 py-1.5">
+      {blocked && (
+        <p role="alert">
+
+-- edit: apps/web/test/changes-panel.test.tsx --
+-- old --
+  await panel();
+  expect(await screen.findByText(/Branch moved/)).toBeTruthy();
+  expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
+-- new --
+  await panel();
+  expect(await screen.findByText(/Interrupted/)).toBeTruthy();
+  // Nothing is pushed to that branch from here, so newer commits on it need no decision.
+  expect(screen.queryByText(/Branch moved/)).toBeNull();
+  expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
+
+-- edit: docs/workspace-chat.md --
+-- old --
+## Changes and commands
+
+- **Edits** are saved in a private draft, on top of the pinned commit. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.
+- **Files that a command changes** become part of the draft: up to 80 text files, 256 KiB each and 2 MiB of changes together. Ignored, binary and generated files stay in the workspace only. **Changes** warns when something could not be saved, and the last saved version stays.
+-- new --
+## Changes and commands
+
+- **Edits** are saved in a private draft, on top of the pinned commit. They stay there when the branch moves on. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.
+- **Files that a command changes** become part of the draft: up to 80 text files, 256 KiB each and 2 MiB of changes together. Ignored, binary and generated files stay in the workspace only. **Changes** warns when something could not be saved, and the last saved version stays.
+-- old --
+To write the texts yourself, open the menu beside the button in the details and choose **Edit details first**. A plain Git push or a later commit then shows a preview to confirm.
+
+If the branch moved or is gone, the push is refused before the agent starts, and the chat says why. Stopping the agent stops its push too, unless that has already reached the code host. When it is not known whether a push arrived, choose **Check again** before you do anything else.
+
+## Documents
+-- new --
+To write the texts yourself, open the menu beside the button in the details and choose **Edit details first**. A plain Git push or a later commit then shows a preview to confirm.
+
+A first push starts a new branch from the pinned commit, so newer commits on the branch the chat began on do not stop it. A further push is refused if someone else pushed to the chat's own branch, and any push is if the branch is gone. The chat says why before the agent starts. Stopping the agent stops its push too, unless that has already reached the code host. When it is not known whether a push arrived, choose **Check again** before you do anything else.
+
+## Documents
+
+-- edit: packages/client/src/render.ts --
+-- old --
+    case "conflict":
+      return [style.yellow("The branch changed, so the draft needs a look")];
+    case "failed":
+-- new --
+    case "conflict":
+      return [style.yellow("The branch changed, so an edit was not made")];
+    case "failed":
+
+-- edit: packages/core/src/agent/loop.ts --
+-- old --
+  | "incomplete_edit"
+  | "branch_changed"
+  | `repository_${RepositoryError["code"]}`;
+-- new --
+  | "incomplete_edit"
+  | `repository_${RepositoryError["code"]}`;
+-- old --
+      return "The model declined to answer.";
+    case "branch_changed":
+      return "The branch moved while the reply was being written. Review Changes before trying again.";
+    default:
+-- new --
+      return "The model declined to answer.";
+    default:
+
+-- edit: packages/core/src/agent/move.ts --
+-- old --
+  unavailable:
+    "The work could not move there. The repository may be unavailable or read-only now, or a branch changed. The work stays in the current repository with its edits as they were.",
+};
+-- new --
+  unavailable:
+    "The work could not move there. The repository may be unavailable or read-only now. The work stays in the current repository with its edits as they were.",
+};
+
+-- edit: packages/core/src/agent/prompt.ts --
+-- old --
+    "Never commit, push, publish or deploy from the shell, and never read cloud metadata or files outside the checkout.",
+    "When headSha in a result differs from the pinned commit, say that the branch has moved. Results hold for the pinned commit only.",
+  );
+-- new --
+    "Never commit, push, publish or deploy from the shell, and never read cloud metadata or files outside the checkout.",
+    "When headSha in a result differs from the pinned commit, the branch has moved on. That stops neither edits nor a new pull or merge request, which start from the pinned commit. Results hold for the pinned commit only, so say that the branch has moved where it matters to the answer.",
+  );
+
+-- edit: packages/core/src/pipeline/publication.ts --
+-- old --
+    const target = await transport.head(a.target);
+    // A new request is built on the target as it was. One that is open takes another
+    // commit wherever its target has moved to since.
+    requireState(a.sourceHead ? target : target === a.targetHead);
+    const sha = pushed ? a.commit : a.sourceHead;
+-- new --
+    const target = await transport.head(a.target);
+    // The commit follows its base, wherever the target has moved to since.
+    requireState(target);
+    const sha = pushed ? a.commit : a.sourceHead;
+
+-- edit: packages/db/src/chat-work.ts --
+-- old --
+            }),
+        // A draft is saved against the branch head it was made on, as for an edit.
+        ...(!row.checkpoint.baseline &&
+          !row.checkpoint.edit &&
+          !repo.readOnly &&
+          row.checkpoint.headSha === row.revision.sha && { capture: true as const }),
+        proposal: row.checkpoint.proposal,
+-- new --
+            }),
+        ...(!row.checkpoint.baseline &&
+          !row.checkpoint.edit &&
+          !repo.readOnly && { capture: true as const }),
+        proposal: row.checkpoint.proposal,
+-- old --
+    return "lost";
+  // An edit saves what the model proposed. A command saves what it left in
+  // the checkout, on the same terms: a writable repository and an unmoved branch.
+  const left =
+-- new --
+    return "lost";
+  // An edit saves what the model proposed. A command saves what it left in the checkout of a
+  // writable repository. Both stay on the commit they were made on, wherever its branch is now.
+  const left =
+-- old --
+    !checkpoint.baseline &&
+    checkpoint.headSha === row.revision.sha &&
+    (!result.failure || result.failure === "timeout")
+-- new --
+    !checkpoint.baseline &&
+    (!result.failure || result.failure === "timeout")
+
+-- edit: packages/db/src/executions.ts --
+-- old --
+import { insertEvent, notifyQueued } from "./events";
+import { pushOf } from "./publications";
+import { accessibleRepo, taskRepo } from "./repositories";
+-- new --
+import { insertEvent, notifyQueued } from "./events";
+import { pushedTo, pushOf } from "./publications";
+import { accessibleRepo, taskRepo } from "./repositories";
+-- old --
+  if (request.edit) {
+    if (
+      !checkpoint.editAllowed ||
+      repo.readOnly ||
+      headSha !== request.revision.sha ||
+      (partial && partial.turn !== turn)
+    )
+      conflict();
+-- new --
+  if (request.edit) {
+    // Only on the branch the chat pushes to itself are commits it has not read in the way.
+    const moved = headSha !== request.revision.sha && (await pushedTo(db, task.id, repo.id));
+    if (!checkpoint.editAllowed || repo.readOnly || moved || (partial && partial.turn !== turn))
+      conflict();

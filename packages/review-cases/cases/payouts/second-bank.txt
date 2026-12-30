@@ -1,0 +1,1659 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay through a second bank
+author: hanna
+branch: second-bank
+description: |
+  In November our bank was down for two days, and no seller got any money. We have a second bank now, in Helsinki. It is also cheaper for zloty and kronor.
+
+  - Sellers in Poland and Sweden are paid through Helsinki, all others through Brussels as before. `Countries` has the bank of each country.
+  - Helsinki has a file format, hours and holidays of its own, and it names a payment by its file and line. What we need of its handbook is in `docs/helsinki.md`.
+  - It takes larger payments. One payout can have up to 400,000.00 zł or 1,000,000.00 kr now, twice as much as before.
+  - It does not reach every account. What it cannot deliver goes through Brussels.
+  - When a bank is down, staff stops it with `POST /banks/{bank}/stop`, and its payouts go through the other one until `/start`. What is in a file already stays there, because the bank may have it.
+  - `GET /reports/sent` has the sums for each bank, by its own days. Finance sees both accounts in `ops/reserve.sql` and `ops/bookings.sql`.
+
+  The migration can run first: the old version only sends to Brussels, and that is what `bank` says by default.
+bugs:
+  - id: lines-shift-when-a-payout-leaves-its-file
+    severity: high
+    kind: logic
+    reach: change
+    title: Once a payout has left its file, the answers for all later lines go to the next payout
+    problem: >
+      `AtLineAsync` finds the payout of a line by counting those that have this `file_id` now. `PassOnAsync` sets
+      `file_id` to NULL when Helsinki answers `not_sent`, so from then on every later line of the file is one payout
+      further. When the payments 2 and 4 of five are `not_sent`, payout 5 is passed on instead of payout 4, and both
+      banks pay it. A payment that comes back settles its neighbour, so another seller is owed the money again. The same
+      happens when one `not_sent` is read twice, because `ConfirmAsync` failed or both instances read it.
+    places:
+      - path: src/PayoutStore.cs
+        code: SELECT id FROM payouts WHERE file_id = @file ORDER BY id LIMIT 1 OFFSET @line - 1
+      - path: src/PayoutStore.cs
+        code: UPDATE payouts SET status = @created, file_id = NULL, sent_at = NULL, unreached_by = bank, bank = DEFAULT
+      - path: src/Bank/ReadAnswers.cs
+        code: "{ File: { } file, Line: { } line } => await store.AtLineAsync(file, line, ct),"
+      - path: src/Bank/ReadAnswers.cs
+        code: "? store.PassOnAsync(payoutId, bank.Code, ct)"
+    right:
+      - title: The second `not_sent` of a file sends a payout again that Helsinki pays
+        problem: >
+          With five payouts in a file and `not_sent` for the lines 2 and 4, the first one leaves the file. Line 4 is then
+          the fifth payout. It gets `Created` and goes into the next file to Brussels, although Helsinki pays it as well.
+      - title: Money that came back is credited to the seller after the right one
+        problem: >
+          `OFFSET @line - 1` counts only what is still in the file. After one payout was passed on, `back` for line 3
+          settles the payout of line 4 as `Returned`, and `SettleAsync` writes the return for its seller. The one that
+          really came back stays `Sent` for good.
+      - title: An answer that is read twice takes two payouts out of the file
+        problem: >
+          When the bank does not hear our confirmation, it gives the same `not_sent` again. The payout is no longer in
+          the file by then, so the line leads to the next one, and `PassOnAsync` hands that one to Brussels too.
+    wrong:
+      - title: The lines of the file are not in the order of the IDs
+        problem: >
+          `UPDATE … RETURNING` gives its rows in any order, and the file is written from them. `AtLineAsync` counts by ID,
+          so an answer for line 3 can settle another payout than the one that stands there.
+        because: "`TakeAsync` sorts the rows by ID before it returns them, and both files are written in the order of that list."
+        at: { path: src/PayoutStore.cs, code: "return [.. payouts.OrderBy(payout => payout.Id)];" }
+      - title: The line is counted without the first line of the file
+        problem: >
+          A file begins with the line `A|…`, so the first payment stands in line 2. `OFFSET @line - 1` takes line 2 for the
+          second payout, and every answer goes to the payout after the right one.
+        because: By `docs/helsinki.md`, `line` 1 is the first payment, and not the first line of the text.
+        at: { path: src/PayoutStore.cs, code: SELECT id FROM payouts WHERE file_id = @file ORDER BY id LIMIT 1 OFFSET @line - 1 }
+  - id: larger-payouts-than-brussels-takes
+    severity: high
+    kind: callers
+    reach: repository
+    title: Payouts of the new size cannot go through Brussels, and keep all others in their file from it
+    problem: >
+      The `Maximum` of Poland and Sweden is that of Helsinki now, and `CreatePayouts` makes payouts up to it. While
+      Helsinki is stopped, or when it does not reach an account, they go into a file to Brussels. By `docs/bank.md` its
+      highest payments are 200,000.00 zł and 500,000.00 kr, and it refuses a whole file for a single payment that it
+      cannot do. The payouts are put back, and as the oldest come first, every run hands in the same file again. One
+      payout of 885,600.00 kr is enough that no Swedish seller gets money while Helsinki is down.
+    places:
+      - path: src/Countries.cs
+        code: '["SE"] = new("SEK", TimeSpan.FromDays(5), 100_00, 1_000_000_00, 1.6m, BankCode.Helsinki),'
+      - path: src/Countries.cs
+        code: '["PL"] = new("PLN", TimeSpan.FromDays(7), 50_00, 400_000_00, 1.8m, BankCode.Helsinki),'
+      - path: src/PayoutStore.cs
+        code: AND (country = ANY(@countries) OR unreached_by IS NOT NULL
+      - path: src/PayoutStore.cs
+        code: OR EXISTS (SELECT FROM stopped_banks AS stopped WHERE stopped.bank <> @bank))
+    right:
+      - title: Stopping Helsinki stops the payouts in zloty and kronor altogether
+        problem: >
+          As soon as one of the waiting payouts is above 200,000.00 zł or 500,000.00 kr, Brussels refuses the file, and
+          with it all payouts of that currency. `PutBackAsync` lets them go into the next file, which is refused in the
+          same way five minutes later.
+      - title: What Helsinki does not reach may be too much for Brussels
+        problem: >
+          A payout of 350,000.00 zł with `not_sent` gets `unreached_by` and goes on to Brussels, where 200,000.00 is the
+          highest payment for Poland. It can go out through neither bank, and nobody makes two payouts of it.
+      - title: The limit of a country is the one of its own bank only
+        problem: >
+          `CreatePayouts` cuts a payout at `country.Maximum` before it is clear which bank gets it. With the values of
+          Helsinki the way through the other bank is closed for all large payouts to PL and SE.
+    wrong:
+      - title: Helsinki refuses the payouts of the other countries when Brussels is stopped
+        problem: >
+          `Maximum` of AT, DE and FR is what Brussels takes. When their payouts go through Helsinki, they can be above its
+          highest payment, and then its file is refused with all payouts in euros.
+        because: >
+          Helsinki pays up to 100,000.00 to all three countries, which is more than their `Maximum`. A payment that it
+          cannot do does not keep it from doing the others either.
+        at: { path: src/PayoutStore.cs, code: OR EXISTS (SELECT FROM stopped_banks AS stopped WHERE stopped.bank <> @bank)) }
+  - id: reserve-for-a-bank-that-is-not-chosen-yet
+    severity: medium
+    kind: data
+    reach: repository
+    title: The reserve counts everything that waits for a file for Brussels
+    problem: >
+      A payout gets its `bank` in `TakeAsync`, when it goes into a file. `CreatePayouts` does not set it, so until then it
+      has the default 0, which is Brussels. `ops/reserve.sql` also adds up what is still `Created`, by this column. On 6
+      January or Easter Monday, when only Helsinki is closed, finance sees all zloty and kronor that wait under Brussels
+      and no line for Helsinki. The money goes to the account that does not need it, and is missing in the other one when
+      Helsinki opens.
+    places:
+      - path: ops/reserve.sql
+        code: FROM payouts WHERE status IN (0, 1) GROUP BY bank, currency
+      - path: ops/reserve.sql
+        code: SELECT bank, currency, count(*) AS payouts, sum(amount) AS amount
+      - path: migrations/002_second_bank.sql
+        code: ALTER TABLE payouts ADD COLUMN bank smallint NOT NULL DEFAULT 0;
+      - path: src/PayoutStore.cs
+        code: UPDATE payouts SET status = @sending, file_id = @file, bank = @bank FROM next WHERE id = next_id
+    right:
+      - title: Finance moves the money for Polish and Swedish sellers to the account in Brussels
+        problem: >
+          The script takes `bank` for the bank that will pay a payout. With status 0 it only holds the default of the
+          migration, so what waits for Helsinki stands under the name Brussels, at the rates of Brussels.
+      - title: Our account in Helsinki has too little after a day on which it was closed
+        problem: >
+          While payouts wait for the next banking day in Helsinki, `ops/reserve.sql` shows nothing for that bank. Nobody
+          moves money there, and the first file after midnight finds too little in the account.
+    wrong:
+      - title: Payouts through Helsinki in other currencies are missing in the sum
+        problem: >
+          `rates` has six currencies for Brussels, and only three for Helsinki. The join drops every row without a rate, so
+          payouts in Danish or Norwegian kroner through Helsinki count nowhere.
+        because: "`Countries` pays only in EUR, PLN and SEK, and these are the currencies that Helsinki has."
+        at: { path: ops/reserve.sql, code: "(1, 'SEK', 0.0896, 2)" }
+  - id: gateway-does-not-know-the-banks
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Staff cannot stop a bank, because the gateway does not let them to these paths
+    problem: >
+      The routes `/banks/{bank}/stop` and `/start` are for the caller `staff`. `deploy/gateway.yaml` lets staff only to
+      `/sellers/**` and `/reports/**`, and answers 404 for all other paths. The service can only be reached through the
+      gateway. When a bank is down, staff gets a 404, and the payouts of that bank go on to hang or to wait.
+    promise: staff stops it with `POST /banks/{bank}/stop`
+    places:
+      - path: src/Endpoints.cs
+        code: staff.MapPost("/banks/{bank}/stop", (string bank, PayoutStore store, CancellationToken ct) =>
+      - path: src/Endpoints.cs
+        code: staff.MapPost("/banks/{bank}/start", (string bank, PayoutStore store, CancellationToken ct) =>
+      - path: README.md
+        code: "| `POST /banks/{bank}/stop`, `/start`               | staff             |"
+      - path: README.md
+        code: "When a bank is down, stop it: `POST /banks/helsinki/stop`."
+    right:
+      - title: The new routes answer 404 to staff
+        problem: >
+          The settings of the gateway have a list of paths for each caller. `/banks/**` is in none of those for people, so
+          the request never reaches the service, although the endpoint works in itself.
+      - title: In an outage there is no way to switch to the other bank
+        problem: >
+          `ingress: gateway` keeps everybody from calling the service directly, and the gateway has no path for `/banks`
+          for the role of staff. Somebody would have to write into `stopped_banks` by hand.
+    wrong:
+      - title: A seller can stop a bank
+        problem: >
+          The routes take the name of the bank and nothing else. Whoever is signed in as a seller could send
+          `POST /banks/brussels/stop` and hold up the payouts of everybody.
+        because: >
+          They belong to the group `staff`, which answers 403 to every other caller, and the gateway lets a seller only to
+          the paths under their own ID.
+        at: { path: src/Endpoints.cs, code: 'staff.MapPost("/banks/{bank}/start", (string bank, PayoutStore store, CancellationToken ct) =>' }
+  - id: returned-payout-goes-through-helsinki-again
+    severity: medium
+    kind: goal
+    reach: repository
+    title: What came back because Helsinki cannot reach the bank goes through Helsinki again and again
+    problem: >
+      For some accounts Helsinki only finds out later that it cannot reach them, and answers `back` with `CNOR`.
+      `SettleAsync` then writes `unreached_by` on this payout. But it is `Returned` and never goes out again: the seller
+      is owed the money, and `CreatePayouts` makes a new row for it, in which `unreached_by` is empty. `TakeAsync` gives
+      that one to Helsinki as well. The money comes back every time, and Brussels never gets it.
+    promise: What it cannot deliver goes through Brussels.
+    places:
+      - path: src/PayoutStore.cs
+        code: unreached_by = CASE WHEN @unreached THEN bank ELSE unreached_by END
+      - path: src/Bank/HelsinkiClient.cs
+        code: "Unreached: outcome == Outcome.NotSent || payment.Code == NoConnection);"
+      - path: src/PayoutStore.cs
+        code: AND unreached_by IS DISTINCT FROM @bank
+      - path: migrations/002_second_bank.sql
+        code: ALTER TABLE payouts ADD COLUMN unreached_by smallint;
+    right:
+      - title: A seller with such an account never gets their money
+        problem: >
+          After `CNOR` the next payout of the seller has no `unreached_by`, and its country is still PL or SE. It goes into
+          a file to Helsinki, comes back within two banking days, and all of it begins again.
+      - title: "`unreached_by` is written where nobody reads it"
+        problem: >
+          `TakeAsync` looks at `unreached_by` only for payouts with the status `Created`. A payout that came back is not
+          sent again. A new one is made of the balance, and it knows nothing of the one before.
+    wrong:
+      - title: What Helsinki did not send goes into its next file again
+        problem: >
+          `PassOnAsync` sets the payout to `Created` and `bank` to its default. The country is still one of Helsinki, so
+          `TakeAsync` gives it to that bank in the next run, and it never gets to Brussels.
+        because: "`unreached_by` is 1 then. That keeps it out of the files to Helsinki, and lets Brussels take it."
+        at: { path: src/PayoutStore.cs, code: "UPDATE payouts SET status = @created, file_id = NULL, sent_at = NULL, unreached_by = bank, bank = DEFAULT" }
+  - id: first-files-of-a-month-count-for-the-month-before
+    severity: medium
+    kind: logic
+    reach: file
+    title: The bookings of Helsinki have the days of Brussels, so its first files of a month are in the month before
+    problem: >
+      `ops/bookings.sql` begins and ends a month at midnight in Brussels, and turns every time into a day of Brussels.
+      That was the day of the bank. Helsinki takes files from its own midnight on, which is 23:00 in Brussels, and
+      `SendPayouts` then sends at once what has waited since the afternoon. These files are booked on the day before, and
+      on the 1st in the month before. The statement of account 551000 has them on the day and in the month of Helsinki.
+    places:
+      - path: ops/bookings.sql
+        code: FROM payouts JOIN banks USING (bank) WHERE sent_at IS NOT NULL GROUP BY file_id, sent_at, currency, account
+      - path: ops/bookings.sql
+        code: SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', account, sum(amount), currency, NULL,
+      - path: ops/bookings.sql
+        code: VALUES (0, '550000'), (1, '551000')
+    right:
+      - title: What Helsinki gets in the first hour of its day is booked a day too early
+        problem: >
+          At 00:05 in Helsinki it is 23:05 in Brussels. The script writes the date `AT TIME ZONE 'Europe/Brussels'` for
+          both accounts, so every file of that hour has another day in our books than on the statement of the bank.
+      - title: Account 551000 does not fit its statement at the end of a month
+        problem: >
+          A file of 1 April, 00:01 in Helsinki, is still March by the CTE `month`. Finance exports it with March, and it
+          is missing in April.
+    wrong:
+      - title: "`GET /reports/sent` counts files after midnight in Helsinki for the day before"
+        problem: >
+          `SentOnAsync` takes one day for both banks. A file that Helsinki got at 00:10 was sent at 23:10 in Brussels, so
+          the sum for Helsinki lacks it, and the report does not fit the statement.
+        because: It asks for each bank apart, from `StartOf` of the day in the calendar of that bank.
+        at: { path: src/PayoutStore.cs, code: '("from", calendar.StartOf(day)), ("to", calendar.StartOf(day.AddDays(1)))));' }
+known:
+  - verdict: wrong
+    claim: A name with letters such as ł or ö makes the file for Helsinki unreadable, or its payment come back.
+    because: >
+      Only Brussels wants plain letters, and pays by the number alone. By `docs/helsinki.md` its files are in UTF-8, and all
+      letters of the name have to be there. Only `|` and control characters become blanks.
+    places:
+      - path: src/Bank/HelsinkiFile.cs
+        code: foreach (var sign in text.EnumerateRunes().Take(length))
+      - path: src/Bank/HelsinkiFile.cs
+        code: "field.Append(sign.Value == '|' || Rune.IsControl(sign) ? \" \" : sign.ToString());"
+    examples:
+      - title: The names in the new file are not turned into plain letters
+        problem: >
+          `PaymentFile` takes off accents and drops everything that is not ASCII. `HelsinkiFile` has a method of the same
+          name that lets all letters through, so a seller called Łoś or Öberg gets the whole file refused.
+      - title: Dropping letters here would be needed to stay within 70 characters
+        problem: >
+          The limit of 70 counts characters, but in UTF-8 a letter such as ö takes two bytes. A long name is then longer
+          than its field, and the bank refuses the file.
+        at: { path: src/Bank/HelsinkiFile.cs, code: foreach (var sign in text.EnumerateRunes().Take(length)) }
+  - verdict: wrong
+    claim: The amounts in the file for Helsinki are a hundred times too high.
+    because: >
+      `docs/helsinki.md` wants them in the smallest unit and without a point, and its example is `98500` for 985.00 kr. That
+      is how `Payout.Amount` holds them.
+    places:
+      - path: src/Bank/HelsinkiFile.cs
+        code: var amount = Money.Plain(payout.Amount);
+      - path: src/Money.cs
+        code: public static string Plain(long amount) => amount.ToString(CultureInfo.InvariantCulture);
+    examples:
+      - title: "`Money.Plain` forgets the digits after the point"
+        problem: >
+          `Money.Format` divides by 100 for zloty and kronor, and `Plain` does not. A payout of 985.00 kr stands in the file
+          as 98500, so the seller gets a hundred times as much.
+  - verdict: wrong
+    claim: While one bank does not answer, nothing is sent to the other one or read from it.
+    because: >
+      `SendFileAsync` catches what goes wrong with an upload, and `ReadAnswers` has a `try` around each bank. After that both
+      go on with the next one.
+    places:
+      - path: src/Bank/SendPayouts.cs
+        code: foreach (var bank in banks)
+      - path: src/Bank/ReadAnswers.cs
+        code: foreach (var bank in banks)
+    examples:
+      - title: An upload to Brussels that fails ends the run before it is the turn of Helsinki
+        problem: >
+          `RunAsync` goes through the banks one after the other and catches nothing. When Brussels is down, `UploadAsync`
+          throws, and Helsinki gets no file in this run nor in any later one.
+        at: { path: src/Bank/SendPayouts.cs, code: foreach (var bank in banks) }
+      - title: One bank that is down holds up the answers of both
+        problem: >
+          An exception from `AnswersAsync` leaves the loop over the banks. Payouts through Helsinki stay `Sent` until
+          Brussels answers again.
+        at: { path: src/Bank/ReadAnswers.cs, code: foreach (var bank in banks) }
+  - verdict: wrong
+    claim: What is in a file at a bank that is stopped goes out a second time through the other one.
+    because: >
+      `TakeAsync` takes only payouts with the status `Created`. Those in a file are `Sending` or `Sent` and stay there, also
+      when we do not know whether the bank has the file. Its answers are still read.
+    places:
+      - path: src/PayoutStore.cs
+        code: OR EXISTS (SELECT FROM stopped_banks AS stopped WHERE stopped.bank <> @bank))
+      - path: README.md
+        code: Its payouts go through the other one until `/start`.
+    examples:
+      - title: A file that hangs is sent through the other bank too
+        problem: >
+          An outage is when uploads end without an answer. When staff then stops the bank, all of its payouts are free for
+          the other one, and those that the first bank did get are paid twice.
+  - verdict: wrong
+    claim: While the old version still runs, payouts get a `bank` that is not true.
+    because: >
+      The old version only sends to Brussels, and never writes `bank`. The column is 0 for every payout that waits for a
+      file, because `PutBackAsync` and `PassOnAsync` set it back to its default.
+    places:
+      - path: migrations/002_second_bank.sql
+        code: ALTER TABLE payouts ADD COLUMN bank smallint NOT NULL DEFAULT 0;
+      - path: src/PayoutStore.cs
+        code: UPDATE payouts SET status = @created, file_id = NULL, bank = DEFAULT
+    examples:
+      - title: A payout that Helsinki refused is settled by nobody after an old instance has sent it
+        problem: >
+          It has `bank` 1 from the first try. An old instance takes it into a file to Brussels without changing the
+          column, and later `SettleAsync` drops the answer of Brussels because of `bank = @bank`.
+        at: { path: src/PayoutStore.cs, code: "UPDATE payouts SET status = @created, file_id = NULL, bank = DEFAULT" }
+  - verdict: wrong
+    claim: The bookings of a file to Helsinki are too low, because payouts that went on to Brussels are missing in it.
+    because: >
+      Helsinki paid nothing for them, and its statement has only the sum of what it paid. They are in the file to Brussels,
+      so each payout is booked once.
+    places:
+      - path: ops/bookings.sql
+        code: SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', account, sum(amount), currency, NULL,
+      - path: src/PayoutStore.cs
+        code: UPDATE payouts SET status = @created, file_id = NULL, sent_at = NULL, unreached_by = bank, bank = DEFAULT
+    examples:
+      - title: The sum of a file changes after it was sent
+        problem: >
+          `PassOnAsync` sets `file_id` and `sent_at` to NULL. The line of the file in `ops/bookings.sql` then has less money
+          than the file that we handed in, and it cannot be compared with the statement of the bank.
+        at: { path: ops/bookings.sql, code: "SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', account, sum(amount), currency, NULL," }
+  - verdict: real
+    claim: A result that is none of the three keeps us from reading any later answer of Helsinki.
+    because: >
+      The handbook has exactly these three. Nothing is lost if there is ever another one: the bank keeps all answers until we
+      confirm them, and the log says every quarter of an hour that they cannot be read.
+    places:
+      - path: src/Bank/HelsinkiClient.cs
+        code: '_ => throw new InvalidDataException($"Result {payment.Id} is {payment.Result}"),'
+    examples:
+      - title: One unknown result stops all answers of the bank
+        problem: >
+          `AnswerOf` throws inside of `AnswersAsync`, so the whole page is lost. Each run begins with the same page, and
+          payouts through Helsinki are no longer settled.
+  - verdict: real
+    claim: While Brussels is stopped, what Helsinki does not reach waits.
+    because: >
+      No bank could pay it in that time. It is `Created`, and goes out as soon as Brussels is started again.
+    places:
+      - path: src/PayoutStore.cs
+        code: AND unreached_by IS DISTINCT FROM @bank
+
+-- edit: AGENTS.md --
+-- old --
+# Payouts
+
+Pays the sellers of our marketplace what they earned. C# on .NET 10, PostgreSQL and one bank.
+
+- An amount is a `long` in the smallest unit of its currency: 1250 is 12.50 EUR. Only `Money` rounds, and only `Money` turns an amount into text.
+-- new --
+# Payouts
+
+Pays the sellers of our marketplace what they earned. C# on .NET 10, PostgreSQL and two banks.
+
+- An amount is a `long` in the smallest unit of its currency: 1250 is 12.50 EUR. Only `Money` rounds, and only `Money` turns an amount into text.
+-- old --
+- Every instance runs all jobs. What only one of them may do is decided in the database, by a lock or by the condition of an `UPDATE`.
+- Names and account numbers of sellers stay out of the logs. Log IDs.
+- A member of `EntryKind` or `PayoutStatus` is stored as its number. New ones go to the end.
+-- new --
+- Every instance runs all jobs. What only one of them may do is decided in the database, by a lock or by the condition of an `UPDATE`.
+- Names and account numbers of sellers stay out of the logs. Log IDs.
+- A payout belongs to the bank that has its file. Only an answer of this bank counts for it.
+- A member of `EntryKind`, `PayoutStatus` or `BankCode` is stored as its number. New ones go to the end.
+
+-- edit: README.md --
+-- old --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+2. Every ten minutes a job makes payouts of what the sellers have available, less our fee.
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+4. The bank has one answer for each payment, within two banking days: it arrived, or it came back. What came back is available again at once.
+
+## A file that hangs
+
+When an upload ends without an answer, nobody knows whether the bank has the file. Its payouts stay in `Sending`, and the log names the file. Ask the bank before you do anything:
+
+- It has the file. Then its answers settle the payouts, and there is nothing to do.
+-- new --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+2. Every ten minutes a job makes payouts of what the sellers have available, less our fee.
+3. On banking days another job sends the payouts to one of our two banks, in files, until it takes no more on that day. On a Monday that takes several files for each currency.
+4. The bank has one answer for each payment, within two banking days: it arrived, or it came back. What came back is available again at once.
+
+## Two banks
+
+| Bank     | For sellers in           | Its interface                        |
+| -------- | ------------------------ | ------------------------------------ |
+| Brussels | Austria, France, Germany | [docs/bank.md](docs/bank.md)         |
+| Helsinki | Poland, Sweden           | [docs/helsinki.md](docs/helsinki.md) |
+
+Each of them can pay to all five countries. `BankCalendar` knows on which days they work and until when they take files, by their own clocks.
+
+- Helsinki does not reach every account. What it did not pay goes back to `Created`, and into the next file to Brussels.
+- When a bank is down, stop it: `POST /banks/helsinki/stop`. Its payouts go through the other one until `/start`. What is in a file already stays there. Tell finance as well, because our account at the other bank needs the money now.
+
+## A file that hangs
+
+When an upload ends without an answer, nobody knows whether the bank has the file. Its payouts stay in `Sending`, and the log names the file and the bank. Ask the bank before you do anything, also when you have stopped it:
+
+- It has the file. Then its answers settle the payouts, and there is nothing to do.
+-- old --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+| `POST /sellers/{id}/block`, `/unblock`            | staff             | No money goes out while we look into a seller       |
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+-- new --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+| `POST /sellers/{id}/block`, `/unblock`            | staff             | No money goes out while we look into a seller       |
+| `POST /banks/{bank}/stop`, `/start`               | staff             | The other bank gets the payouts of this one         |
+| `GET /reports/sent?day=2025-03-07`                | staff             | What each bank got on a day, to compare with theirs |
+
+-- edit: deploy/service.yaml --
+-- old --
+  Payouts__BankUrl: https://bank-gateway.internal/v2/
+  # How often a job runs, as hh:mm:ss.
+-- new --
+  Payouts__BankUrl: https://bank-gateway.internal/v2/
+  Payouts__HelsinkiUrl: https://helsinki-gateway.internal/files/v5/
+  # How often a job runs, as hh:mm:ss.
+-- old --
+  - Payouts__BankKey
+-- new --
+  - Payouts__BankKey
+  - Payouts__HelsinkiKey
+
+-- file: docs/helsinki.md --
+# The interface of the bank in Helsinki
+
+What we need of its handbook for payment files, version 5.1.
+
+## Files
+
+`PUT payment-files/{id}` hands in a file. We choose the ID, a UUID.
+
+- A file is text in UTF-8. Every line ends with `\r\n`, and `|` stands between its fields. No field has that sign or a line break in it.
+- All payments of a file have the same currency, and there are at most 5,000 of them.
+- An amount is in the smallest unit of its currency, without a point: `98500` are 985.00 kr.
+- The bank checks a file at once. It refuses one that it cannot read, that comes too late, or whose last line does not fit: then the status is from 400 to 499, and it pays nothing of it. A single payment that it cannot do does not keep it from doing the others.
+- It pays by the account number, and compares the name with the one of the account. Our service for sellers takes the name from there. Signs, accents and capital letters do not matter, but all letters have to be there. Of a longer name, the first 70 characters are enough.
+- The statement of our account has one line for each file, with the sum of what was paid, and one for each payment that came back.
+
+| Line             | Fields                                                             |
+| ---------------- | ------------------------------------------------------------------ |
+| The first        | `A`, ID of the file, day as `2025-03-07`, currency                 |
+| For each payment | `P`, account number, amount, name, text for the payee (35 at most) |
+| The last         | `Z`, number of payments, sum of their amounts                      |
+
+## Days and hours
+
+They are those of Helsinki. On a banking day the bank takes files from midnight on.
+
+| Currency | Files until |
+| -------- | ----------- |
+| EUR      | 17:00       |
+| PLN      | 13:00       |
+| SEK      | 15:00       |
+
+It is closed on Saturdays and Sundays, on 1 and 6 January, Good Friday, Easter Monday, 1 May, Ascension Day, the day before Midsummer (the Friday from 19 to 25 June), 6 December, and from 24 to 26 December.
+
+## Highest payments
+
+| Country | Currency | Highest payment |
+| ------- | -------- | --------------- |
+| AT      | EUR      | 100,000.00      |
+| DE      | EUR      | 100,000.00      |
+| FR      | EUR      | 100,000.00      |
+| PL      | PLN      | 400,000.00      |
+| SE      | SEK      | 1,000,000.00    |
+
+## What became of a payment
+
+`GET payment-results?after=17` has the next results after number 17, two hundred at most. The bank keeps a result until we have confirmed it with `DELETE payment-results/{id}`.
+
+```json
+[
+  { "id": 18, "file": "0b6c5a52-1f0e-4c1c-9a07-5d6f1c1f7a10", "line": 1, "result": "paid" },
+  { "id": 19, "file": "0b6c5a52-1f0e-4c1c-9a07-5d6f1c1f7a10", "line": 2, "result": "back", "code": "AC04" }
+]
+```
+
+It names a payment by its file and its line, and `line` 1 is the first payment. Every payment has one result:
+
+| Result     | What it means                                                                           | When                    |
+| ---------- | --------------------------------------------------------------------------------------- | ----------------------- |
+| `paid`     | The money arrived                                                                       | Within two banking days |
+| `back`     | The money came back. `code` is one of [those in Brussels](bank.md#why-money-comes-back) | Within two banking days |
+| `not_sent` | The bank does not reach the bank of the account. It paid nothing, and we keep the money | Within an hour          |
+
+With a few banks it only turns out when the money is on its way that they cannot be reached. Then the result is `back`, with the code `CNOR`.
+
+-- file: migrations/002_second_bank.sql --
+-- The bank that has it, a `BankCode`. So far that is always the one in Brussels, also for what the old version of the
+-- service still sends during the release.
+ALTER TABLE payouts ADD COLUMN bank smallint NOT NULL DEFAULT 0;
+
+-- A bank that does not reach the account. The payout goes through the other one then.
+ALTER TABLE payouts ADD COLUMN unreached_by smallint;
+
+-- What staff has stopped. Such a bank gets no files, and the other one gets its payouts.
+CREATE TABLE stopped_banks (
+  bank smallint PRIMARY KEY,
+  stopped_at timestamptz NOT NULL
+);
+
+-- edit: ops/bookings.sql --
+-- old --
+--
+-- The accounts: 440000 is what we owe the sellers, 550000 our account at the bank, 580000 money on its way, and 704000
+-- to 704200 our fees. The tax codes: B21 for Belgium, R00 for the rest of the EU, where the seller owes the tax, X00 for
+-- all others. With a C they are for a credit note.
+COPY (
+-- new --
+--
+-- The accounts: 440000 is what we owe the sellers, 550000 our account at the bank in Brussels, 551000 the one in
+-- Helsinki, 580000 money on its way, and 704000 to 704200 our fees. The tax codes: B21 for Belgium, R00 for the rest of
+-- the EU, where the seller owes the tax, X00 for all others. With a C they are for a credit note.
+COPY (
+-- old --
+  ),
+  bookings (at, document, part, debit, credit, amount, currency, tax, text) AS (
+-- new --
+  ),
+  banks (bank, account) AS (
+    VALUES (0, '550000'), (1, '551000')
+  ),
+  bookings (at, document, part, debit, credit, amount, currency, tax, text) AS (
+-- old --
+    UNION ALL
+    SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', '550000', sum(amount), currency, NULL,
+      format('File with %s payouts', count(*))
+    FROM payouts WHERE sent_at IS NOT NULL GROUP BY file_id, sent_at, currency
+    UNION ALL
+-- new --
+    UNION ALL
+    SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', account, sum(amount), currency, NULL,
+      format('File with %s payouts', count(*))
+    FROM payouts JOIN banks USING (bank) WHERE sent_at IS NOT NULL GROUP BY file_id, sent_at, currency, account
+    UNION ALL
+-- old --
+    UNION ALL
+    SELECT settled_at, 'R' || to_char(id, 'FM000000000'), 1, '550000', '580000', amount, currency, NULL,
+      format('Payout %s of seller %s came back', number, seller_id)
+    FROM payouts WHERE status = 4
+    UNION ALL
+-- new --
+    UNION ALL
+    SELECT settled_at, 'R' || to_char(id, 'FM000000000'), 1, account, '580000', amount, currency, NULL,
+      format('Payout %s of seller %s came back', number, seller_id)
+    FROM payouts JOIN banks USING (bank) WHERE status = 4
+    UNION ALL
+
+-- file: ops/reserve.sql --
+-- How many euros have to be in our account at each bank, so that it can pay what waits.
+-- Finance runs this every morning, and moves the money: psql "$PAYOUTS" -f ops/reserve.sql
+WITH banks (bank, name) AS (
+  VALUES (0, 'Brussels'), (1, 'Helsinki')
+),
+rates (bank, currency, euros, digits) AS (
+  -- What the bank takes for one unit. Both change them once a quarter.
+  VALUES
+    (0, 'DKK', 0.1352, 2),
+    (0, 'EUR', 1.0000, 2),
+    (0, 'ISK', 0.0070, 0),
+    (0, 'NOK', 0.0874, 2),
+    (0, 'PLN', 0.2395, 2),
+    (0, 'SEK', 0.0911, 2),
+    (1, 'EUR', 1.0000, 2),
+    (1, 'PLN', 0.2358, 2),
+    (1, 'SEK', 0.0896, 2)
+),
+waiting AS (
+  -- 0: it waits for a file. 1: it is in one, and the bank may still be about to pay it.
+  SELECT bank, currency, count(*) AS payouts, sum(amount) AS amount
+  FROM payouts WHERE status IN (0, 1) GROUP BY bank, currency
+)
+SELECT name AS bank, currency, payouts, round(amount / 10.0 ^ digits, 2) AS amount,
+  ceil(amount / 10.0 ^ digits * euros) AS euros
+FROM waiting JOIN rates USING (bank, currency) JOIN banks USING (bank)
+UNION ALL
+SELECT name, 'All', sum(payouts), NULL, sum(ceil(amount / 10.0 ^ digits * euros))
+FROM waiting JOIN rates USING (bank, currency) JOIN banks USING (bank) GROUP BY name
+ORDER BY 1, 2;
+
+-- edit: src/Bank/BankCalendar.cs --
+-- old --
+
+/// <summary>When the bank works. Its days and hours are those of its own time zone, while we store times in UTC.</summary>
+public static class BankCalendar
+{
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
+    private static readonly TimeOnly Closes = new(16, 0);
+    // At Easter the bank works.
+    private static readonly (int Month, int Day)[] Holidays = [(1, 1), (5, 1), (12, 25), (12, 26)];
+
+    public static DateOnly DayOf(DateTimeOffset time) => DateOnly.FromDateTime(At(time));
+
+    /// <summary>The moment at which a day begins at the bank.</summary>
+    public static DateTimeOffset StartOf(DateOnly day)
+    {
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(midnight, Zone.GetUtcOffset(midnight));
+    }
+
+    /// <summary>Whether the bank would take a file now.</summary>
+    public static bool IsOpen(DateTimeOffset time) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < Closes;
+
+    public static bool IsBankingDay(DateOnly day) =>
+        day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !Holidays.Contains((day.Month, day.Day));
+
+    private static DateTime At(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone).DateTime;
+}
+-- new --
+
+/// <summary>When a bank works. Its days and hours are those of its own time zone, while we store times in UTC.</summary>
+/// <param name="closes">Until when it takes files in a currency.</param>
+public sealed class BankCalendar(string zone, Func<string, TimeOnly> closes, Func<DateOnly, bool> isHoliday)
+{
+    private readonly TimeZoneInfo zone = TimeZoneInfo.FindSystemTimeZoneById(zone);
+
+    public static BankCalendar Brussels { get; } = new(
+        "Europe/Brussels",
+        _ => new(16, 0),
+        // At Easter it works.
+        day => (day.Month, day.Day) is (1, 1) or (5, 1) or (12, 25) or (12, 26));
+
+    public static BankCalendar Helsinki { get; } = new(
+        "Europe/Helsinki",
+        currency => currency switch { "PLN" => new(13, 0), "SEK" => new(15, 0), _ => new(17, 0) },
+        day => (day.Month, day.Day) is (1, 1) or (1, 6) or (5, 1) or (12, 6) or (12, 24) or (12, 25) or (12, 26)
+            // Good Friday, Easter Monday and Ascension Day.
+            || (day.DayNumber - Easter(day.Year).DayNumber) is -2 or 1 or 39
+            // The day before Midsummer.
+            || day is { Month: 6, Day: >= 19 and <= 25, DayOfWeek: DayOfWeek.Friday });
+
+    public static BankCalendar Of(BankCode bank) => bank == BankCode.Helsinki ? Helsinki : Brussels;
+
+    public DateOnly DayOf(DateTimeOffset time) => DateOnly.FromDateTime(At(time));
+
+    /// <summary>The moment at which a day begins at the bank.</summary>
+    public DateTimeOffset StartOf(DateOnly day)
+    {
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(midnight, zone.GetUtcOffset(midnight));
+    }
+
+    /// <summary>Whether the bank would take a file in this currency now.</summary>
+    public bool IsOpen(DateTimeOffset time, string currency) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < closes(currency);
+
+    public bool IsBankingDay(DateOnly day) =>
+        day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !isHoliday(day);
+
+    private DateTime At(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, zone).DateTime;
+
+    /// <summary>Easter Sunday, by the rule of the Gregorian calendar.</summary>
+    private static DateOnly Easter(int year)
+    {
+        var century = year / 100;
+        var moon = (19 * (year % 19) + century - century / 4 - (century - (century + 8) / 25 + 1) / 3 + 15) % 30;
+        var weekday = (32 + 2 * (century % 4) + 2 * (year % 100 / 4) - moon - year % 100 % 4) % 7;
+        var late = (year % 19 + 11 * moon + 22 * weekday) / 451;
+        return new DateOnly(year, 3, 22).AddDays(moon + weekday - 7 * late);
+    }
+}
+
+-- file: src/Bank/BankClient.cs --
+namespace Payouts.Bank;
+
+/// <summary>The banks that we pay through.</summary>
+public enum BankCode : short
+{
+    /// <summary>`docs/bank.md` is about it.</summary>
+    Brussels,
+    /// <summary>`docs/helsinki.md` is about it.</summary>
+    Helsinki,
+}
+
+/// <summary>What became of a payment.</summary>
+public enum Outcome
+{
+    Arrived,
+    /// <summary>The money came back.</summary>
+    Returned,
+    /// <summary>The bank paid nothing, as it does not reach the account.</summary>
+    NotSent,
+}
+
+/// <summary>What a bank says about a payment. It names it by our text, or by a file and a line in it.</summary>
+/// <param name="Id">Each bank counts its answers.</param>
+/// <param name="Unreached">The account is one that this bank does not reach.</param>
+public sealed record Answer(
+    long Id, Outcome Outcome, string? Reference = null, Guid? File = null, int? Line = null, bool Unreached = false);
+
+/// <summary>The interface of a bank for files. A request gives up after 30 seconds.</summary>
+public abstract class BankClient(IHttpClientFactory clients)
+{
+    public abstract BankCode Code { get; }
+
+    public abstract BankCalendar Calendar { get; }
+
+    /// <summary>The bank refuses a file with more payments.</summary>
+    public abstract int MostInFile { get; }
+
+    /// <summary>
+    /// Hands in a file with these payouts, which have one currency. The bank checks it at once: false means that it
+    /// refused the file and pays nothing of it. After an exception nobody knows. The bank pays every file that it takes,
+    /// also one that it had before.
+    /// </summary>
+    public abstract Task<bool> UploadAsync(
+        Guid fileId, DateOnly day, IReadOnlyList<Payout> payouts, CancellationToken ct);
+
+    /// <summary>The next answers that we did not confirm, in the order of their IDs.</summary>
+    public abstract Task<List<Answer>> AnswersAsync(long after, CancellationToken ct);
+
+    /// <summary>The bank forgets an answer that we confirm.</summary>
+    public abstract Task ConfirmAsync(long answerId, CancellationToken ct);
+
+    /// <summary>The HTTP client that knows the address and the key of this bank.</summary>
+    protected HttpClient CreateClient() => clients.CreateClient(Code.ToString());
+
+    /// <summary>Whether the bank took a file. Both refuse one with a status from 400 to 499.</summary>
+    protected static bool IsTaken(HttpResponseMessage response)
+    {
+        if ((int)response.StatusCode is >= 400 and < 500)
+            return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+}
+
+-- file: src/Bank/BrusselsClient.cs --
+using System.Text;
+
+namespace Payouts.Bank;
+
+/// <summary>The bank that we have had from the beginning. When too many requests come, it answers 429.</summary>
+public sealed class BrusselsClient(IHttpClientFactory clients) : BankClient(clients)
+{
+    /// <param name="Reference">The text of the payment.</param>
+    /// <param name="Arrived">False: the money came back.</param>
+    private sealed record Payment(long Id, string Reference, bool Arrived);
+
+    public override BankCode Code => BankCode.Brussels;
+
+    public override BankCalendar Calendar => BankCalendar.Brussels;
+
+    public override int MostInFile => 1000;
+
+    public override async Task<bool> UploadAsync(
+        Guid fileId, DateOnly day, IReadOnlyList<Payout> payouts, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var content = new StringContent(PaymentFile.Write(fileId, day, payouts), Encoding.ASCII, "text/plain");
+        using var response = await client.PostAsync($"files?id={fileId}", content, ct);
+        return IsTaken(response);
+    }
+
+    public override async Task<List<Answer>> AnswersAsync(long after, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        var payments = await client.GetFromJsonAsync<List<Payment>>($"answers?after={after}", ct) ?? [];
+        return [.. payments.Select(payment =>
+            new Answer(payment.Id, payment.Arrived ? Outcome.Arrived : Outcome.Returned, payment.Reference))];
+    }
+
+    public override async Task ConfirmAsync(long answerId, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var response = await client.DeleteAsync($"answers/{answerId}", ct);
+        response.EnsureSuccessStatusCode();
+    }
+}
+
+-- file: src/Bank/HelsinkiClient.cs --
+using System.Text;
+
+namespace Payouts.Bank;
+
+/// <summary>The bank that is cheaper for zloty and kronor. It names a payment by its file and its line.</summary>
+public sealed class HelsinkiClient(IHttpClientFactory clients) : BankClient(clients)
+{
+    /// <summary>The code of a payment that came back, as the other bank could not be reached.</summary>
+    private const string NoConnection = "CNOR";
+
+    /// <param name="Result">`paid`, `back` or `not_sent`.</param>
+    /// <param name="Code">Why the money came back.</param>
+    private sealed record Payment(long Id, Guid File, int Line, string Result, string? Code);
+
+    public override BankCode Code => BankCode.Helsinki;
+
+    public override BankCalendar Calendar => BankCalendar.Helsinki;
+
+    public override int MostInFile => 5000;
+
+    public override async Task<bool> UploadAsync(
+        Guid fileId, DateOnly day, IReadOnlyList<Payout> payouts, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var content = new StringContent(HelsinkiFile.Write(fileId, day, payouts), Encoding.UTF8, "text/plain");
+        using var response = await client.PutAsync($"payment-files/{fileId}", content, ct);
+        return IsTaken(response);
+    }
+
+    public override async Task<List<Answer>> AnswersAsync(long after, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        var payments = await client.GetFromJsonAsync<List<Payment>>($"payment-results?after={after}", ct) ?? [];
+        return [.. payments.Select(AnswerOf)];
+    }
+
+    public override async Task ConfirmAsync(long answerId, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var response = await client.DeleteAsync($"payment-results/{answerId}", ct);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private static Answer AnswerOf(Payment payment)
+    {
+        var outcome = payment.Result switch
+        {
+            "paid" => Outcome.Arrived,
+            "back" => Outcome.Returned,
+            "not_sent" => Outcome.NotSent,
+            _ => throw new InvalidDataException($"Result {payment.Id} is {payment.Result}"),
+        };
+        return new Answer(
+            payment.Id, outcome, File: payment.File, Line: payment.Line,
+            Unreached: outcome == Outcome.NotSent || payment.Code == NoConnection);
+    }
+}
+
+-- file: src/Bank/HelsinkiFile.cs --
+using System.Globalization;
+using System.Text;
+
+namespace Payouts.Bank;
+
+/// <summary>
+/// What the bank in Helsinki gets. The last line says how many payments there are and what they add up to. If that does
+/// not fit, the bank refuses the file.
+/// </summary>
+public static class HelsinkiFile
+{
+    /// <summary>All payouts of a file have the same currency.</summary>
+    public static string Write(Guid fileId, DateOnly day, IReadOnlyList<Payout> payouts)
+    {
+        var sum = Money.Plain(payouts.Sum(payout => payout.Amount));
+        var file = new StringBuilder();
+        file.Append(CultureInfo.InvariantCulture, $"A|{fileId}|{day:yyyy-MM-dd}|{payouts[0].Currency}\r\n");
+        foreach (var payout in payouts)
+        {
+            var amount = Money.Plain(payout.Amount);
+            file.Append($"P|{payout.Iban}|{amount}|{Field(payout.Name, 70)}|{Field(payout.Reference, 35)}\r\n");
+        }
+        file.Append(CultureInfo.InvariantCulture, $"Z|{payouts.Count}|{sum}\r\n");
+        return file.ToString();
+    }
+
+    /// <summary>
+    /// A text as the bank takes it: without the sign that ends a field, and only so many characters. All letters stay,
+    /// because the bank compares the name with the one of the account.
+    /// </summary>
+    private static string Field(string text, int length)
+    {
+        var field = new StringBuilder(length);
+        foreach (var sign in text.EnumerateRunes().Take(length))
+            field.Append(sign.Value == '|' || Rune.IsControl(sign) ? " " : sign.ToString());
+        return field.ToString();
+    }
+}
+
+-- edit: src/Bank/PaymentFile.cs --
+-- old --
+/// <summary>
+/// What the bank gets. The first line says how many payments follow and what they add up to. If that does not fit, the
+/// bank refuses the file.
+/// </summary>
+-- new --
+/// <summary>
+/// What the bank in Brussels gets. The first line says how many payments follow and what they add up to. If that does
+/// not fit, the bank refuses the file.
+/// </summary>
+
+-- edit: src/Bank/ReadAnswers.cs --
+-- old --
+/// <summary>Reads what became of our payments.</summary>
+public sealed class ReadAnswers(PayoutStore store, BankClient bank, ILogger<ReadAnswers> log) : IJob
+{
+-- new --
+/// <summary>Reads what became of our payments.</summary>
+public sealed class ReadAnswers(PayoutStore store, IEnumerable<BankClient> banks, ILogger<ReadAnswers> log) : IJob
+{
+-- old --
+    {
+        var (read, after) = (0, 0L);
+        while (await bank.AnswersAsync(after, ct) is { Count: > 0 } answers)
+        {
+            foreach (var answer in answers)
+            {
+                if (await SettleAsync(answer, ct))
+                    read++;
+            }
+            after = answers[^1].Id;
+        }
+-- new --
+    {
+        var read = 0;
+        foreach (var bank in banks)
+        {
+            try
+            {
+                var after = 0L;
+                while (await bank.AnswersAsync(after, ct) is { Count: > 0 } answers)
+                {
+                    foreach (var answer in answers)
+                    {
+                        if (await SettleAsync(bank, answer, ct))
+                            read++;
+                    }
+                    after = answers[^1].Id;
+                }
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                // What the other bank says must not wait until this one is back.
+                log.LogError(error, "The answers of {Bank} cannot be read", bank.Code);
+            }
+        }
+-- old --
+
+    private async Task<bool> SettleAsync(Answer answer, CancellationToken ct)
+    {
+-- new --
+
+    private async Task<bool> SettleAsync(BankClient bank, Answer answer, CancellationToken ct)
+    {
+-- old --
+            // Without a payout that waits for it, somebody has to look at the answer. It must not come again and again.
+            if (Payout.IdOf(answer.Reference) is not { } payoutId || !await store.SettleAsync(payoutId, answer.Arrived, ct))
+                log.LogError("No payout waits for answer {Answer} with {Reference}", answer.Id, answer.Reference);
+            // The bank forgets it now, so this comes last.
+-- new --
+            // Without a payout that waits for it, somebody has to look at the answer. It must not come again and again.
+            if (await PayoutOfAsync(answer, ct) is not { } payoutId || !await WriteAsync(bank, payoutId, answer, ct))
+                log.LogError("No payout waits for answer {Answer} of {Bank}", answer, bank.Code);
+            // The bank forgets it now, so this comes last.
+-- old --
+            // The others must not wait for it. It is still at the bank, and the next run gets it again.
+            log.LogError(error, "Answer {Answer} was not settled", answer.Id);
+            return false;
+-- new --
+            // The others must not wait for it. It is still at the bank, and the next run gets it again.
+            log.LogError(error, "Answer {Answer} of {Bank} was not settled", answer.Id, bank.Code);
+            return false;
+-- old --
+    }
+}
+-- new --
+    }
+
+    private async Task<long?> PayoutOfAsync(Answer answer, CancellationToken ct) => answer switch
+    {
+        { Reference: { } reference } => Payout.IdOf(reference),
+        { File: { } file, Line: { } line } => await store.AtLineAsync(file, line, ct),
+        _ => null,
+    };
+
+    private Task<bool> WriteAsync(BankClient bank, long payoutId, Answer answer, CancellationToken ct) =>
+        answer.Outcome == Outcome.NotSent
+            ? store.PassOnAsync(payoutId, bank.Code, ct)
+            : store.SettleAsync(payoutId, bank.Code, answer.Outcome == Outcome.Arrived, answer.Unreached, ct);
+}
+
+-- file: src/Bank/SendPayouts.cs --
+namespace Payouts.Bank;
+
+/// <summary>Sends the payouts that wait to the banks, as long as these are open.</summary>
+public sealed class SendPayouts(
+    PayoutStore store, IEnumerable<BankClient> banks, TimeProvider clock, ILogger<SendPayouts> log) : IJob
+{
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var sent = 0;
+        foreach (var bank in banks)
+        {
+            foreach (var currency in Countries.Currencies)
+            {
+                while (bank.Calendar.IsOpen(clock.GetUtcNow(), currency)
+                    && await SendFileAsync(bank, currency, ct) is > 0 and var count)
+                    sent += count;
+            }
+        }
+        return sent;
+    }
+
+    /// <summary>How many payouts the bank took. Zero: there were none, or something is in the way.</summary>
+    private async Task<int> SendFileAsync(BankClient bank, string currency, CancellationToken ct)
+    {
+        var fileId = Guid.NewGuid();
+        var payouts = await store.TakeAsync(fileId, bank.Code, currency, bank.MostInFile, ct);
+        if (payouts.Count == 0)
+            return 0;
+
+        // From here on it goes to its end, also when the service is about to stop.
+        try
+        {
+            var day = bank.Calendar.DayOf(clock.GetUtcNow());
+            if (await bank.UploadAsync(fileId, day, payouts, CancellationToken.None))
+            {
+                await store.MarkSentAsync(fileId, CancellationToken.None);
+                return payouts.Count;
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogError(
+                error, "File {File} hangs with {Count} payouts. Does {Bank} have it?", fileId, payouts.Count, bank.Code);
+            return 0;
+        }
+
+        await store.PutBackAsync(fileId, CancellationToken.None);
+        log.LogError("{Bank} refused file {File} with {Count} payouts", bank.Code, fileId, payouts.Count);
+        return 0;
+    }
+}
+
+-- file: src/Countries.cs --
+using Payouts.Bank;
+
+namespace Payouts;
+
+/// <summary>What applies to the sellers of a country. Its amounts are in the smallest unit of the currency.</summary>
+/// <param name="Hold">How long an earning waits before it can be paid out.</param>
+/// <param name="Minimum">Less than this is not paid out yet.</param>
+/// <param name="Maximum">The bank takes no more than this for one payment.</param>
+/// <param name="FeePercent">What we keep of a payout.</param>
+/// <param name="Bank">The bank that we pay these sellers through.</param>
+public sealed record Country(
+    string Currency, TimeSpan Hold, long Minimum, long Maximum, decimal FeePercent, BankCode Bank = BankCode.Brussels);
+
+/// <summary>The countries that a seller can be from. The service for sellers lets nobody else in.</summary>
+public static class Countries
+{
+    private static readonly Dictionary<string, Country> All = new()
+    {
+        ["AT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["DE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+        ["PL"] = new("PLN", TimeSpan.FromDays(7), 50_00, 400_000_00, 1.8m, BankCode.Helsinki),
+        ["SE"] = new("SEK", TimeSpan.FromDays(5), 100_00, 1_000_000_00, 1.6m, BankCode.Helsinki),
+    };
+
+    public static Country Of(string code) => All[code];
+
+    /// <summary>The codes of the countries that we pay through a bank.</summary>
+    public static string[] Through(BankCode bank) =>
+        [.. All.Where(country => country.Value.Bank == bank).Select(country => country.Key)];
+
+    /// <summary>All currencies that we pay in. A file to a bank has only one.</summary>
+    public static IReadOnlyList<string> Currencies { get; } = [.. All.Values.Select(country => country.Currency).Distinct()];
+}
+
+-- edit: src/Endpoints.cs --
+-- old --
+using System.Data.Common;
+
+namespace Payouts;
+-- new --
+using System.Data.Common;
+using Payouts.Bank;
+
+namespace Payouts;
+-- old --
+        staff.MapPost("/sellers/{sellerId:long}/unblock", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, false, ct));
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+    }
+-- new --
+        staff.MapPost("/sellers/{sellerId:long}/unblock", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, false, ct));
+        staff.MapPost("/banks/{bank}/stop", (string bank, PayoutStore store, CancellationToken ct) =>
+            WithBankAsync(bank, code => store.StopAsync(code, ct)));
+        staff.MapPost("/banks/{bank}/start", (string bank, PayoutStore store, CancellationToken ct) =>
+            WithBankAsync(bank, code => store.StartAsync(code, ct)));
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+    }
+-- old --
+    }
+
+    /// <summary>
+    /// Lets only some callers in. The gateway has checked who they are, and removes this header when it comes from
+-- new --
+    }
+
+    private static async Task<IResult> WithBankAsync(string name, Func<BankCode, Task> work)
+    {
+        BankCode? bank = name switch { "brussels" => BankCode.Brussels, "helsinki" => BankCode.Helsinki, _ => null };
+        if (bank is null)
+            return Results.NotFound();
+        await work(bank.Value);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Lets only some callers in. The gateway has checked who they are, and removes this header when it comes from
+
+-- edit: src/Money.cs --
+-- old --
+
+    /// <summary>An amount as the bank reads it, such as `1234.50`.</summary>
+    public static string Format(long amount, string currency)
+-- new --
+
+    /// <summary>An amount as the bank in Brussels reads it, such as `1234.50`.</summary>
+    public static string Format(long amount, string currency)
+-- old --
+
+    /// <summary>A part of an amount. Half a unit is rounded up, as we promise in our terms.</summary>
+-- new --
+
+    /// <summary>An amount as the bank in Helsinki reads it: in the smallest unit, such as `123450`.</summary>
+    public static string Plain(long amount) => amount.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>A part of an amount. Half a unit is rounded up, as we promise in our terms.</summary>
+
+-- edit: src/Payout.cs --
+-- old --
+
+    /// <summary>The text of the payment. The seller sees it at their bank, and our bank repeats it in its answer.</summary>
+    public string Reference => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Id}");
+
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+    public static long? IdOf(string reference) =>
+-- new --
+
+    /// <summary>
+    /// The text of the payment. The seller sees it at their bank, and the bank in Brussels repeats it in its answer.
+    /// </summary>
+    public string Reference => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Id}");
+
+    /// <summary>Which payout an answer with this text is about. Null: the text is not from us.</summary>
+    public static long? IdOf(string reference) =>
+
+-- edit: src/PayoutStore.cs --
+-- old --
+
+namespace Payouts;
+
+/// <summary>What the bank got in one currency.</summary>
+public sealed record SentTotal(string Currency, long Amount);
+
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+{
+-- new --
+
+namespace Payouts;
+
+/// <summary>What a bank got in one currency.</summary>
+public sealed record SentTotal(BankCode Bank, string Currency, long Amount);
+
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+{
+-- old --
+            Read, ct, ("seller", sellerId));
+    }
+
+    /// <summary>
+    /// Takes payouts for a file, the oldest first. They belong to it from now on: no other file gets them unless they
+    /// are put back. Those of a seller who is blocked have to wait.
+    /// </summary>
+    public async Task<List<Payout>> TakeAsync(Guid fileId, string currency, int most, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"""
+            WITH next AS MATERIALIZED (
+              SELECT id AS next_id FROM payouts WHERE status = @created AND currency = @currency
+                AND seller_id NOT IN (SELECT sellers.id FROM sellers WHERE blocked)
+              ORDER BY id LIMIT @most FOR UPDATE SKIP LOCKED)
+            UPDATE payouts SET status = @sending, file_id = @file FROM next WHERE id = next_id
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending),
+            ("currency", currency), ("most", most), ("file", fileId));
+    }
+
+    /// <summary>Writes down that the bank has a file.</summary>
+-- new --
+            Read, ct, ("seller", sellerId));
+    }
+
+    /// <summary>The payout in a line of a file. The lines are in the order of the IDs.</summary>
+    public async Task<long?> AtLineAsync(Guid fileId, int line, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var ids = await connection.QueryAsync(
+            "SELECT id FROM payouts WHERE file_id = @file ORDER BY id LIMIT 1 OFFSET @line - 1",
+            row => row.GetInt64(0), ct, ("file", fileId), ("line", line));
+        return ids is [var id] ? id : null;
+    }
+
+    /// <summary>
+    /// Takes payouts for a file to a bank, the oldest first. They belong to it from now on: no other file gets them
+    /// unless they are put back. A bank gets those of its own countries, and what the other bank does not reach. While
+    /// the other one is stopped, it gets all of them. Those of a seller who is blocked have to wait.
+    /// </summary>
+    public async Task<List<Payout>> TakeAsync(
+        Guid fileId, BankCode bank, string currency, int most, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var payouts = await connection.QueryAsync(
+            $"""
+            WITH next AS MATERIALIZED (
+              SELECT id AS next_id FROM payouts WHERE status = @created AND currency = @currency
+                AND NOT EXISTS (SELECT FROM stopped_banks AS stopped WHERE stopped.bank = @bank)
+                AND unreached_by IS DISTINCT FROM @bank
+                AND (country = ANY(@countries) OR unreached_by IS NOT NULL
+                  OR EXISTS (SELECT FROM stopped_banks AS stopped WHERE stopped.bank <> @bank))
+                AND seller_id NOT IN (SELECT sellers.id FROM sellers WHERE blocked)
+              ORDER BY id LIMIT @most FOR UPDATE SKIP LOCKED)
+            UPDATE payouts SET status = @sending, file_id = @file, bank = @bank FROM next WHERE id = next_id
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending), ("bank", bank),
+            ("countries", Countries.Through(bank)), ("currency", currency), ("most", most), ("file", fileId));
+        // The database gives them back in any order.
+        return [.. payouts.OrderBy(payout => payout.Id)];
+    }
+
+    /// <summary>Writes down that the bank has a file.</summary>
+-- old --
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"""
+            UPDATE payouts SET status = @created, file_id = NULL WHERE file_id = @file AND status = @sending
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending), ("file", fileId));
+    }
+
+    /// <summary>
+    /// Writes down how a payout ended. We owe the seller again what came back. False: this payout does not wait for an
+    /// answer, for instance because it had one before.
+    /// </summary>
+    public Task<bool> SettleAsync(long payoutId, bool arrived, CancellationToken ct) =>
+        database.TransactionAsync(async connection =>
+        {
+            // When an upload had no answer, the payout is still `Sending`. Now it is clear that the bank has the file.
+            var settled = await connection.ExecuteAsync(
+                """
+                UPDATE payouts SET status = @status, sent_at = coalesce(sent_at, @now), settled_at = @now
+                WHERE id = @payout AND status IN (@sending, @sent)
+                """,
+                ct, ("status", arrived ? PayoutStatus.Paid : PayoutStatus.Returned), ("payout", payoutId),
+                ("sending", PayoutStatus.Sending), ("sent", PayoutStatus.Sent), ("now", clock.GetUtcNow()));
+            if (settled > 0 && !arrived)
+                await connection.ExecuteAsync(
+                    """
+-- new --
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"""
+            UPDATE payouts SET status = @created, file_id = NULL, bank = DEFAULT
+            WHERE file_id = @file AND status = @sending
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending), ("file", fileId));
+    }
+
+    /// <summary>
+    /// Lets a payout go through the other bank. Only for one that this bank did not pay, and never will. False: this
+    /// bank does not have it.
+    /// </summary>
+    public async Task<bool> PassOnAsync(long payoutId, BankCode bank, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var passedOn = await connection.ExecuteAsync(
+            """
+            UPDATE payouts SET status = @created, file_id = NULL, sent_at = NULL, unreached_by = bank, bank = DEFAULT
+            WHERE id = @payout AND bank = @bank AND status IN (@sending, @sent)
+            """,
+            ct, ("created", PayoutStatus.Created), ("payout", payoutId), ("bank", bank),
+            ("sending", PayoutStatus.Sending), ("sent", PayoutStatus.Sent));
+        return passedOn > 0;
+    }
+
+    /// <summary>
+    /// Writes down how a payout ended. We owe the seller again what came back. False: this payout does not wait for an
+    /// answer of this bank, for instance because it had one before.
+    /// </summary>
+    public Task<bool> SettleAsync(long payoutId, BankCode bank, bool arrived, bool unreached, CancellationToken ct) =>
+        database.TransactionAsync(async connection =>
+        {
+            // When an upload had no answer, the payout is still `Sending`. Now it is clear that the bank has the file.
+            var settled = await connection.ExecuteAsync(
+                """
+                UPDATE payouts SET status = @status, sent_at = coalesce(sent_at, @now), settled_at = @now,
+                  unreached_by = CASE WHEN @unreached THEN bank ELSE unreached_by END
+                WHERE id = @payout AND bank = @bank AND status IN (@sending, @sent)
+                """,
+                ct, ("status", arrived ? PayoutStatus.Paid : PayoutStatus.Returned), ("payout", payoutId),
+                ("bank", bank), ("unreached", unreached), ("sending", PayoutStatus.Sending),
+                ("sent", PayoutStatus.Sent), ("now", clock.GetUtcNow()));
+            if (settled > 0 && !arrived)
+                await connection.ExecuteAsync(
+                    """
+-- old --
+            return settled > 0;
+        }, ct);
+
+    /// <summary>What the bank got on a day, whatever became of it later.</summary>
+    public async Task<List<SentTotal>> SentOnAsync(DateOnly day, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT currency, sum(amount)::bigint FROM payouts
+            WHERE sent_at >= @from AND sent_at < @to GROUP BY currency ORDER BY currency
+            """,
+            row => new SentTotal(row.GetString(0), row.GetInt64(1)), ct,
+            ("from", BankCalendar.StartOf(day)), ("to", BankCalendar.StartOf(day.AddDays(1))));
+    }
+
+    private static Payout Read(DbDataReader row) => new(
+        row.GetInt64(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetString(5),
+        row.GetString(6), row.GetInt64(7), (PayoutStatus)row.GetInt16(8), row.GetFieldValue<DateTimeOffset>(9),
+-- new --
+            return settled > 0;
+        }, ct);
+
+    /// <summary>
+    /// What each bank got on a day, also if the money came back later. As in its statement, what it did not pay does not
+    /// count, and the day is that of the bank.
+    /// </summary>
+    public async Task<List<SentTotal>> SentOnAsync(DateOnly day, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var totals = new List<SentTotal>();
+        foreach (var bank in Enum.GetValues<BankCode>())
+        {
+            var calendar = BankCalendar.Of(bank);
+            totals.AddRange(await connection.QueryAsync(
+                """
+                SELECT currency, sum(amount)::bigint FROM payouts
+                WHERE bank = @bank AND sent_at >= @from AND sent_at < @to GROUP BY currency ORDER BY currency
+                """,
+                row => new SentTotal(bank, row.GetString(0), row.GetInt64(1)), ct, ("bank", bank),
+                ("from", calendar.StartOf(day)), ("to", calendar.StartOf(day.AddDays(1)))));
+        }
+        return totals;
+    }
+
+    /// <summary>
+    /// A bank that is stopped gets no more files, and the other one gets its payouts. What it has already stays there.
+    /// </summary>
+    public async Task StopAsync(BankCode bank, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        await connection.ExecuteAsync(
+            "INSERT INTO stopped_banks (bank, stopped_at) VALUES (@bank, @now) ON CONFLICT DO NOTHING",
+            ct, ("bank", bank), ("now", clock.GetUtcNow()));
+    }
+
+    public async Task StartAsync(BankCode bank, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        await connection.ExecuteAsync("DELETE FROM stopped_banks WHERE bank = @bank", ct, ("bank", bank));
+    }
+
+    private static Payout Read(DbDataReader row) => new(
+        row.GetInt64(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetString(5),
+        row.GetString(6), row.GetInt64(7), (PayoutStatus)row.GetInt16(8), row.GetFieldValue<DateTimeOffset>(9),
+
+-- edit: src/Program.cs --
+-- old --
+builder.Services.AddSingleton<Ledger>();
+builder.Services.AddSingleton<PayoutStore>();
+builder.Services.AddSingleton<BankClient>();
+builder.Services.AddHttpClient(BankClient.Name, client =>
+{
+    client.BaseAddress = settings.BankUrl;
+    client.DefaultRequestHeaders.Authorization = new("Bearer", settings.BankKey);
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddJob<CreatePayouts>(settings.CreateEvery);
+-- new --
+builder.Services.AddSingleton<Ledger>();
+builder.Services.AddSingleton<PayoutStore>();
+AddBank<BrusselsClient>(BankCode.Brussels, settings.BankUrl, settings.BankKey);
+AddBank<HelsinkiClient>(BankCode.Helsinki, settings.HelsinkiUrl, settings.HelsinkiKey);
+
+builder.Services.AddJob<CreatePayouts>(settings.CreateEvery);
+-- old --
+app.Run();
+
+/// <summary>What `deploy/service.yaml` sets. The service does not start without one of them.</summary>
+public sealed record Settings(
+-- new --
+app.Run();
+
+void AddBank<T>(BankCode bank, Uri url, string key)
+    where T : BankClient
+{
+    builder.Services.AddSingleton<BankClient, T>();
+    builder.Services.AddHttpClient(bank.ToString(), client =>
+    {
+        client.BaseAddress = url;
+        client.DefaultRequestHeaders.Authorization = new("Bearer", key);
+        client.Timeout = TimeSpan.FromSeconds(30);
+    });
+}
+
+/// <summary>What `deploy/service.yaml` sets. The service does not start without one of them.</summary>
+public sealed record Settings(
+-- old --
+    Uri BankUrl,
+    string BankKey,
+    TimeSpan CreateEvery,
+    TimeSpan SendEvery,
+-- new --
+    Uri BankUrl,
+    string BankKey,
+    Uri HelsinkiUrl,
+    string HelsinkiKey,
+    TimeSpan CreateEvery,
+    TimeSpan SendEvery,
+
+-- file: tests/BankClientTests.cs --
+using System.Net;
+using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Payouts.Bank;
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class BankClientTests
+{
+    private static readonly Guid FileId = new("0b6c5a52-1f0e-4c1c-9a07-5d6f1c1f7a10");
+
+    private static readonly Payout Payout = new(
+        4711, 7, 1, "Åsa Öberg", "SE", "SE4550000000058398257466", "SEK", 985_00, PayoutStatus.Sending,
+        DateTimeOffset.UnixEpoch, null, null);
+
+    /// <summary>Banks that give one answer, and then nothing more. They keep what they were asked.</summary>
+    private sealed class Web(HttpStatusCode status, string answer = "[]") : HttpMessageHandler, IHttpClientFactory
+    {
+        public List<string> Requests { get; } = [];
+
+        public HttpClient CreateClient(string name) => new(this, false) { BaseAddress = new($"https://{name}.test/v1/") };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add($"{request.Method} {request.RequestUri}");
+            return Task.FromResult(
+                new HttpResponseMessage(status) { Content = new StringContent(answer, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private static Task<bool> UploadAsync(BankClient bank) =>
+        bank.UploadAsync(FileId, new DateOnly(2025, 3, 7), [Payout], CancellationToken.None);
+
+    [Fact]
+    public async Task Hands_in_a_file_at_the_address_of_the_bank()
+    {
+        var web = new Web(HttpStatusCode.OK);
+        Assert.True(await UploadAsync(new BrusselsClient(web)));
+        Assert.True(await UploadAsync(new HelsinkiClient(web)));
+        Assert.Equal(
+            [
+                "POST https://brussels.test/v1/files?id=0b6c5a52-1f0e-4c1c-9a07-5d6f1c1f7a10",
+                "PUT https://helsinki.test/v1/payment-files/0b6c5a52-1f0e-4c1c-9a07-5d6f1c1f7a10",
+            ],
+            web.Requests);
+    }
+
+    [Fact]
+    public async Task Only_a_refusal_means_that_the_bank_does_not_have_the_file()
+    {
+        BankClient[] BanksWith(HttpStatusCode status) =>
+            [new BrusselsClient(new Web(status)), new HelsinkiClient(new Web(status))];
+        foreach (var bank in BanksWith(HttpStatusCode.UnprocessableEntity))
+            Assert.False(await UploadAsync(bank));
+        foreach (var bank in BanksWith(HttpStatusCode.BadGateway))
+            await Assert.ThrowsAsync<HttpRequestException>(() => UploadAsync(bank));
+    }
+
+    [Fact]
+    public async Task Reads_the_answers_of_Brussels()
+    {
+        var web = new Web(
+            HttpStatusCode.OK,
+            """[{"id":18,"reference":"PAYOUT 4711","arrived":true},{"id":19,"reference":"PAYOUT 4712","arrived":false}]""");
+        Assert.Equal(
+            [new Answer(18, Outcome.Arrived, "PAYOUT 4711"), new Answer(19, Outcome.Returned, "PAYOUT 4712")],
+            await new BrusselsClient(web).AnswersAsync(17, CancellationToken.None));
+        Assert.Equal(["GET https://brussels.test/v1/answers?after=17"], web.Requests);
+    }
+
+    [Theory]
+    [InlineData("\"result\":\"paid\"", Outcome.Arrived, false)]
+    [InlineData("\"result\":\"back\",\"code\":\"AC04\"", Outcome.Returned, false)]
+    [InlineData("\"result\":\"back\",\"code\":\"CNOR\"", Outcome.Returned, true)]
+    [InlineData("\"result\":\"not_sent\"", Outcome.NotSent, true)]
+    public async Task Reads_the_answers_of_Helsinki(string result, Outcome outcome, bool unreached)
+    {
+        var web = new Web(HttpStatusCode.OK, $$"""[{"id":18,"file":"{{FileId}}","line":3,{{result}}}]""");
+        Assert.Equal(
+            [new Answer(18, outcome, File: FileId, Line: 3, Unreached: unreached)],
+            await new HelsinkiClient(web).AnswersAsync(17, CancellationToken.None));
+        Assert.Equal(["GET https://helsinki.test/v1/payment-results?after=17"], web.Requests);
+    }
+
+    [Fact]
+    public async Task Asks_the_second_bank_while_the_first_one_is_down()
+    {
+        var (down, up) = (new Web(HttpStatusCode.BadGateway), new Web(HttpStatusCode.OK));
+        var job = new ReadAnswers(
+            new PayoutStore(null!, TimeProvider.System), [new BrusselsClient(down), new HelsinkiClient(up)],
+            NullLogger<ReadAnswers>.Instance);
+        Assert.Equal(0, await job.RunAsync(CancellationToken.None));
+        Assert.Equal(["GET https://helsinki.test/v1/payment-results?after=0"], up.Requests);
+    }
+
+    [Fact]
+    public void Every_country_has_one_bank()
+    {
+        Assert.Equal(["AT", "DE", "FR"], Countries.Through(BankCode.Brussels));
+        Assert.Equal(["PL", "SE"], Countries.Through(BankCode.Helsinki));
+    }
+}
+
+-- file: tests/HelsinkiTests.cs --
+using Payouts.Bank;
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class HelsinkiTests
+{
+    private static Payout PayoutOf(long id, string name, long amount) => new(
+        id, 7, 1, name, "SE", "SE4550000000058398257466", "SEK", amount, PayoutStatus.Sending,
+        DateTimeOffset.UnixEpoch, null, null);
+
+    [Fact]
+    public void Writes_a_file_that_the_bank_can_read()
+    {
+        var file = HelsinkiFile.Write(
+            Guid.Empty, new DateOnly(2025, 3, 7), [PayoutOf(1, "Åsa Öberg", 985_00), PayoutOf(2, "Paweł|Łoś", 1_000_000_00)]);
+        Assert.Equal(
+            "A|00000000-0000-0000-0000-000000000000|2025-03-07|SEK\r\n"
+            + "P|SE4550000000058398257466|98500|Åsa Öberg|PAYOUT 1\r\n"
+            + "P|SE4550000000058398257466|100000000|Paweł Łoś|PAYOUT 2\r\n"
+            + "Z|2|100098500\r\n",
+            file);
+    }
+
+    [Fact]
+    public void Keeps_the_first_70_characters_of_a_name()
+    {
+        var file = HelsinkiFile.Write(Guid.Empty, new DateOnly(2025, 3, 7), [PayoutOf(1, new string('ø', 80), 1)]);
+        Assert.Contains($"|{new string('ø', 70)}|PAYOUT 1\r\n", file);
+    }
+
+    [Theory]
+    [InlineData("2025-03-07T10:59:00Z", "PLN", true)]
+    [InlineData("2025-03-07T11:00:00Z", "PLN", false)]
+    [InlineData("2025-03-07T12:59:00Z", "SEK", true)]
+    [InlineData("2025-03-07T13:00:00Z", "SEK", false)]
+    [InlineData("2025-07-04T13:59:00Z", "EUR", true)]
+    [InlineData("2025-07-04T14:00:00Z", "EUR", false)]
+    [InlineData("2025-03-06T22:01:00Z", "SEK", true)]
+    [InlineData("2025-03-07T22:01:00Z", "SEK", false)]
+    public void Knows_until_when_the_bank_takes_a_currency(string time, string currency, bool open) =>
+        Assert.Equal(open, BankCalendar.Helsinki.IsOpen(DateTimeOffset.Parse(time), currency));
+
+    [Theory]
+    [InlineData("2025-01-06", false)]
+    [InlineData("2025-04-17", true)]
+    [InlineData("2025-04-18", false)]
+    [InlineData("2025-04-21", false)]
+    [InlineData("2025-04-22", true)]
+    [InlineData("2025-05-29", false)]
+    [InlineData("2025-06-20", false)]
+    [InlineData("2026-04-03", false)]
+    [InlineData("2026-04-06", false)]
+    [InlineData("2026-06-19", false)]
+    [InlineData("2027-03-26", false)]
+    [InlineData("2027-06-18", true)]
+    [InlineData("2027-06-25", false)]
+    public void Knows_the_holidays_of_the_bank(string day, bool works) =>
+        Assert.Equal(works, BankCalendar.Helsinki.IsBankingDay(DateOnly.Parse(day)));
+
+    [Fact]
+    public void Begins_its_day_an_hour_before_Brussels()
+    {
+        var time = DateTimeOffset.Parse("2025-03-06T22:30:00Z");
+        Assert.Equal(new DateOnly(2025, 3, 7), BankCalendar.Helsinki.DayOf(time));
+        Assert.Equal(new DateOnly(2025, 3, 6), BankCalendar.Brussels.DayOf(time));
+        Assert.Equal(
+            TimeSpan.FromHours(1),
+            BankCalendar.Brussels.StartOf(new(2025, 7, 1)) - BankCalendar.Helsinki.StartOf(new(2025, 7, 1)));
+    }
+}
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+    [InlineData("2025-12-25T10:00:00Z", false)]
+    public void Knows_when_the_bank_is_open(string time, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time)));
+
+    [Fact]
+    public void Counts_a_late_evening_as_the_next_day_of_the_bank() =>
+        Assert.Equal(new DateOnly(2025, 3, 8), BankCalendar.DayOf(DateTimeOffset.Parse("2025-03-07T23:30:00Z")));
+}
+-- new --
+    [InlineData("2025-12-25T10:00:00Z", false)]
+    public void Knows_when_the_bank_is_open(string time, bool open) =>
+        Assert.Equal(open, BankCalendar.Brussels.IsOpen(DateTimeOffset.Parse(time), "EUR"));
+
+    [Fact]
+    public void Counts_a_late_evening_as_the_next_day_of_the_bank() =>
+        Assert.Equal(
+            new DateOnly(2025, 3, 8), BankCalendar.Brussels.DayOf(DateTimeOffset.Parse("2025-03-07T23:30:00Z")));
+}

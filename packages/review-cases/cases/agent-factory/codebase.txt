@@ -1,0 +1,6 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Agent Factory
+language: TypeScript, TypeScript (React)
+about: The repository of this project in December 2026, with about 900 files
+group: repository

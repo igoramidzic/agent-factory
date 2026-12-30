@@ -1,0 +1,1286 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Start from a snapshot instead of the whole journal
+author: jonas
+branch: compact-journal
+description: |
+  The journal has every change since the first day. It has 1.4 GB by now, and each start reads all of it. That takes more than two minutes, in which nobody gets an answer. In November it also filled the disk.
+
+  Each night, the store now begins a new journal and writes a snapshot of all parcels and subscriptions as they were at that moment. A start reads the newest snapshot and the journals since, which takes a few seconds.
+
+  - Nobody waits for a snapshot. The store is only locked while it copies its maps, and a stop gives up one that is being written.
+  - The older files are removed once the snapshot is on the disk. When a file that we need is missing or ends within a line, the service does not start, so that we do not lose changes without a word.
+  - A parcel is left out 60 days after its last event, whether it has arrived or not. The hub knows it until the next start. `owed` still finds every parcel that a carrier has to pay for.
+  - `JOURNAL` is a folder now. The first start takes over the old `journal.jsonl`, and writes the first snapshot right away.
+  - `ops/stuck.py` and `owed` take the folder as well, and read the snapshot first.
+
+  `docs/journal.md` has the details, and how to go back to the version before.
+bugs:
+  - id: lost-parcels-are-forgotten-too-soon
+    severity: medium
+    kind: goal
+    reach: repository
+    title: "`owed` no longer finds lost parcels that Birch took overseas as economy"
+    problem: >
+      The snapshot leaves out a parcel 60 days after its last event (`keep`). By our contract with Birch, an
+      economy parcel that goes overseas only counts as lost after 47 working days without news: `quiet` is 40
+      there, and economy adds 7 (`internal/owed/owed.go`). That is 66 days at least. By then the parcel is not in
+      the folder any more, so `owed` prints `not followed` where it printed the postage and the value before, and
+      we never ask for the money.
+    promise: "`owed` still finds every parcel that a carrier has to pay for"
+    places:
+      - path: internal/store/snapshot.go
+        code: const keep = 60 * 24 * time.Hour
+      - path: internal/store/snapshot.go
+        code: "// keep is how long a parcel is in the snapshots after its last event."
+      - path: internal/store/snapshot.go
+        code: "if !p.Since.IsZero() && p.Since.Before(oldest) {"
+      - path: docs/journal.md
+        code: 60 days after its last event, a parcel is no longer in the snapshot
+    right:
+      - title: 60 days are shorter than what the contract with Birch needs
+        problem: >
+          `Amount` pays the value of a parcel that is not final only once `workdays(last, now)` is above `quiet`. For
+          `birch`, `economy` and a country overseas that is 47 working days, which is more than nine weeks. `keep`
+          drops the parcel after eight and a half.
+      - title: We lose the refund for parcels that went silent
+        problem: >
+          A parcel without news is claimed when it has been quiet for long enough. The longest of these times is in
+          working days, and does not fit into the 60 calendar days that the snapshots go back. `owed` then says that
+          we do not follow the parcel at all, instead of what the carrier owes us.
+      - title: The retention does not fit the longest `quiet` in `owed.go`
+        problem: >
+          40 working days are 56 days and just fit. But `quiet += 7` for economy at Birch makes it 47, and such a
+          parcel has left the snapshot some days before `Amount` would return anything for it. `keep` has to be at
+          least 70 days, and more if an invoice can wait.
+    wrong:
+      - title: Lost parcels of Alder that go overseas are gone before they can be claimed
+        problem: >
+          Alder has 30 days to find a parcel that goes overseas, and these are working days. With the time on the way
+          that is more than the 60 days of `keep`, so `owed` cannot find the parcel.
+        because: >
+          31 working days are 45 days at most, and both times count from the last event. `owed` still has the parcel
+          for two weeks after that.
+      - title: Parcels that have arrived are not in the snapshot, so nobody pays for late ones
+        problem: >
+          For a parcel that came late, `owed` needs the time of its delivery. Once a parcel is final, the snapshot
+          leaves it out, and the tool prints `not followed`.
+        because: "The status plays no role in `writeSnapshot`. A parcel that has arrived stays for 60 days like all others."
+        at: { path: internal/store/snapshot.go, code: "if !p.Since.IsZero() && p.Since.Before(oldest) {" }
+  - id: news-for-a-parcel-that-was-left-out
+    severity: medium
+    kind: data
+    reach: repository
+    title: A parcel with news after it was left out comes back without its carrier and number
+    problem: >
+      After 60 days the snapshot leaves out a parcel, but the store keeps it in memory until the next start, and
+      still takes events for it. Such an event goes to the new journal, and no file has the `parcel` line any more.
+      At the next start, `redo` applies the event to an empty `Parcel`. From then on, the parcel has no carrier, no
+      number and none of its older events. `Underway` does not return it, so nobody asks about it any more, and
+      subscribers get messages with an empty `carrier` and `number`. It happens when a label is used after two
+      months, or when a lost parcel is found.
+    places:
+      - path: internal/store/snapshot.go
+        code: "if !p.Since.IsZero() && p.Since.Before(oldest) {"
+      - path: internal/store/snapshot.go
+        code: "// and nearly all of our parcels are older. In memory, one stays until the next start."
+      - path: internal/store/snapshot.go
+        code: "number, parcels, subscriptions := s.number, maps.Clone(s.parcels), maps.Clone(s.subscriptions)"
+      - path: docs/journal.md
+        code: The hub still knows it until its next start.
+    right:
+      - title: The journal can have events for a parcel that no file knows
+        problem: >
+          `writeSnapshot` skips old parcels and leaves them in `s.parcels`. `AddEvent` still finds them there and
+          writes only an `event` line. After a restart, `redo` does `s.parcels[l.ID].Apply(e)` on a zero value, and
+          the parcel exists with a status but without `Carrier` and `Number`.
+      - title: Subscribers are told about a parcel without a number
+        problem: >
+          The poller still asks about a silent parcel, because it is in memory. When the carrier has news on the day
+          after the snapshot and the service is deployed before the next night, only that one event is left. The next
+          change goes out with `"carrier": ""` and `"number": ""`.
+      - title: Take old parcels out of memory together with the snapshot
+        problem: >
+          Memory and files do not agree between a snapshot and the next start. `Follow` returns a parcel that is
+          already left out and writes nothing, and an event for it has no parcel to belong to when the journal is
+          read again. Delete them from the map under the same lock that begins the journal.
+    wrong:
+      - title: Parcels that were left out are back in the next snapshot
+        problem: >
+          They are only skipped while the snapshot is written, and stay in `s.parcels`. The next night copies the map
+          again, with all of them, so the snapshot grows back to its full size.
+        because: "Each snapshot goes through `writeSnapshot`, which skips them by the same rule again."
+      - title: From three o'clock on, requests get a 404 for parcels that were there a moment ago
+        problem: >
+          The snapshot forgets parcels while the service is running. A shop that shows the way of an older parcel
+          gets no answer any more in the middle of the night, although the request says that the hub knows it until the
+          next start.
+        because: "`writeSnapshot` only leaves them out of the file. `s.parcels` still has them, as `TestLeavesOut` checks."
+  - id: same-minute-in-the-list-of-support
+    severity: low
+    kind: callers
+    reach: repository
+    title: Delivered parcels can show up in the list of `ops/stuck.py`
+    problem: >
+      Many carriers round to the minute, so of two events at the same time the second one counts (`Parcel.Apply`).
+      The script kept to that with its `>=`. For the events of a parcel in the snapshot it now takes `max`, which
+      returns the first of those that are equal. When a parcel went out for delivery and was delivered in the same
+      minute, the script takes it for out for delivery. From the fifth day on it is in the list each morning, and
+      support asks the carrier about a parcel that has arrived.
+    places:
+      - path: ops/stuck.py
+        code: 'event = max(entry["data"]["events"], key=when)'
+      - path: ops/stuck.py
+        code: 'elif entry["kind"] == "parcel" and entry["data"]["events"]:'
+    right:
+      - title: "`max` picks the first of two events with the same time"
+        problem: >
+          `Apply` lets the later one win when `At` is equal, and so did the old loop. Python's `max` keeps the first
+          one that it sees. The status that the script gets for such a parcel is not the one that the hub has.
+      - title: The script disagrees with the hub about parcels with a tie
+        problem: >
+          The snapshot has the right `status` in each parcel, but the script works it out again from the events, and
+          does so in another way than `Parcel.Apply`. A parcel that is `delivered` for the hub is listed as
+          `out_for_delivery`, day after day.
+    wrong:
+      - title: The script takes the event that came last, and not the newest one
+        problem: >
+          The events in a snapshot are in the order in which we got them. When an older one came late, it is the last
+          in the list, and the script goes by its status and time.
+        because: "`max` goes by `when`, the time of an event, and not by its place in the list. `TestStuck` has a late event."
+      - title: "`max` compares the times as text"
+        problem: >
+          `at` is a string. Go leaves out zeros at the end of a fraction, so `08:00:00Z` counts as later than
+          `08:00:00.5Z`, and the script gets the older event.
+        because: "`when` makes a `datetime` of each time, and `max` compares these."
+  - id: part-of-a-line-in-an-older-journal
+    severity: high
+    kind: errors
+    reach: repository
+    title: After a night with a full disk, the service does not start any more
+    problem: >
+      On a full disk, `write` leaves a part of a line at the end of the journal. That was no problem so far: the next
+      line overwrites it, and `replay` cuts off what is left (`internal/store/journal.go`). `next` now begins another
+      journal and does not cut the old one at `end`, so the part stays there. The snapshot of that night fails on the
+      full disk too, so the next start needs the old journal. It is no longer the last one, and `whole` refuses it
+      because it ends within a line. The service does not come up until somebody repairs the file by hand, although
+      nothing is missing.
+    places:
+      - path: internal/store/files.go
+        code: "s.journal, s.number, s.end = file, s.number+1, 0"
+      - path: internal/store/files.go
+        code: "if err := whole(file); err != nil {"
+      - path: internal/store/files.go
+        code: if end[0] != '\n' {
+      - path: internal/store/files.go
+        code: "// whole refuses a journal that ends within a line."
+    right:
+      - title: "`next` leaves a line behind that was only written in part"
+        problem: >
+          `write` relies on the next line to overwrite one that failed. After a switch of the journal there is no next
+          line in that file. `whole` then takes the rest for a file that was cut off, and `Open` returns an error.
+          Truncate the journal to `s.end` before the next one begins.
+      - title: Not only the last journal can end within a line
+        problem: >
+          The comment on `whole` says that only a process that died leaves such an end. A write that failed does so as
+          well, and `AddEvent` just returns the error and goes on. When the snapshot after that does not succeed
+          either, each start ends with `cannot read journal 12: it ends within a line`.
+      - title: Making the disk larger does not bring the service back
+        problem: >
+          The disk is full, a webhook fails in the middle of its line, and at three o'clock the store moves on to
+          the next journal without a snapshot. Somebody then makes room and restarts the service, and it refuses the
+          older journal.
+    wrong:
+      - title: When the process dies within a line, the service does not start again
+        problem: >
+          A kill in the middle of `write` leaves a journal without a line break at its end. `whole` refuses such a
+          file, so the service stays down after a crash.
+        because: >
+          That journal is the last one, and `readJournal` does not call `whole` for it. `replay` cuts off the rest of
+          the line, as before. `TestReopen` does just that.
+      - title: An empty journal counts as cut off
+        problem: >
+          After a quiet night nothing was written between two snapshots. The older journal has no line break at its
+          end then, because it has nothing at all, and the start fails.
+        because: "`whole` returns no error for a file of size 0."
+  - id: unfinished-snapshot-counts-as-one
+    severity: high
+    kind: logic
+    reach: change
+    title: A snapshot that was never finished keeps the service from starting
+    problem: >
+      `numbers` finds the files with `fmt.Sscanf`, which does not mind text behind the pattern. So
+      `snapshot-000013.jsonl.tmp` counts as snapshot 13. Such a file is left when the process is killed while it
+      writes the snapshot, for example because the memory ran out. The next start takes 13 for the newest snapshot
+      and wants to read `snapshot-000013.jsonl`, which is not there. `Open` returns that error at each start, until
+      somebody removes the file, although the older files have everything.
+    places:
+      - path: internal/store/files.go
+        code: 'if _, err := fmt.Sscanf(file.Name(), kind+"-%d.jsonl", &number); err == nil {'
+      - path: internal/store/files.go
+        code: "first = written[len(written)-1]"
+      - path: internal/store/snapshot.go
+        code: 'err = writeSnapshot(ctx, path+".tmp", parcels, subscriptions)'
+    right:
+      - title: "`Sscanf` also matches the names that end with `.tmp`"
+        problem: >
+          It stops at the end of the format and returns no error for what is left of the name. The number of an
+          unfinished snapshot is therefore in the list that `load` takes the newest one from. Compare the whole name,
+          for example with that of `s.path`.
+      - title: A kill at night takes the service down for good
+        problem: >
+          `Compact` removes its `.tmp` when something fails, but not when the process ends in the middle of it. After
+          that, `load` looks for a snapshot with this number, does not find it under its real name, and gives up
+          instead of taking the one before.
+    wrong:
+      - title: From the tenth snapshot on, the start reads an old one
+        problem: >
+          `written` is sorted by name. `snapshot-10` comes before `snapshot-9` there, so the last one of the list is
+          not the newest.
+        because: "`path` writes each number with six digits, so the order of the names is that of the numbers."
+        at: { path: internal/store/files.go, code: "first = written[len(written)-1]" }
+      - title: A start can read a snapshot that is only written in part
+        problem: >
+          The new snapshot is in the folder while it is being written. When the process dies meanwhile, the next
+          start finds it, reads the parcels that it has, and loses all others.
+        because: >
+          The file gets its name after `file.Sync`, when all of it is on the disk. `readSnapshot` never opens one with
+          `.tmp` in its name.
+        at: { path: internal/store/snapshot.go, code: 'err = os.Rename(path+".tmp", path)' }
+known:
+  - verdict: wrong
+    claim: A parcel with many events makes a line that is too long for a start.
+    because: >
+      `readSnapshot` does not use `replay` and its 64 KB. It has a `json.Decoder`, which takes lines of any length.
+      In a journal, each event has a line of its own.
+    places:
+      - path: internal/store/snapshot.go
+        code: "lines := json.NewDecoder(bufio.NewReaderSize(file, 1<<20))"
+      - path: internal/store/snapshot.go
+        code: "// writeSnapshot writes lines like those of a journal."
+    examples:
+      - title: "`replay` refuses the long lines of a snapshot"
+        problem: >
+          The line of a parcel now has all of its events. `ReadSlice` with a buffer of 64 KB returns `ErrBufferFull`
+          for a parcel with some hundred of them, and the service does not start.
+      - title: A parcel with more than 1 MB of events cannot be read back
+        problem: >
+          `readSnapshot` has a buffer of 1 MB. A longer line does not fit into it, so `Decode` returns an error and
+          `Open` fails.
+  - verdict: wrong
+    claim: The snapshot is written from memory that others change meanwhile.
+    because: >
+      `maps.Clone` copies the maps under the lock. A `Parcel` is a value, and `Apply` only appends behind the events
+      that the copy has.
+    places:
+      - path: internal/store/snapshot.go
+        code: "// Nobody waits for the rest of it. A parcel is a value, so ours stay as they are."
+    examples:
+      - title: The copy of the parcels shares its events with the store
+        problem: >
+          `maps.Clone` is shallow. `AddEvent` appends to the same slices while `writeSnapshot` goes through them, which
+          is a data race and can write half of an event.
+      - title: The maps are read without the lock while the snapshot is written
+        problem: >
+          `Compact` gives up `s.mu` before it calls `writeSnapshot`. A request that follows a parcel writes to the map
+          at the same time, and Go ends the process when that happens.
+  - verdict: wrong
+    claim: An event that comes in while the snapshot is written is lost, or counts twice.
+    because: >
+      The next journal begins under the same lock as the copy. An event is either in the copy, or in a journal that
+      the next start reads after the snapshot.
+    places:
+      - path: internal/store/snapshot.go
+        code: "err := s.next()"
+    examples:
+      - title: Changes between the copy and the new file name are lost
+        problem: >
+          The snapshot has the state from before it was written, and the older journal is removed after that. What came
+          in during these seconds is in neither of them.
+  - verdict: wrong
+    claim: A parcel that we have only just begun to follow is left out, because its `Since` is zero.
+    because: "`writeSnapshot` keeps a parcel whose `Since` is zero. `TestLeavesOut` has one without any event."
+    places:
+      - path: internal/store/snapshot.go
+        code: "// Nobody knows since when we follow a parcel without any event, so it stays."
+    examples:
+      - title: New parcels do not survive the first night
+        problem: >
+          `Follow` stores a parcel without `Since`. The zero time is long before `oldest`, so the snapshot skips the
+          parcels that were announced on that day.
+  - verdict: wrong
+    claim: When the process dies before the older files are removed, the next start makes their changes twice.
+    because: >
+      `load` begins with the journal that has the number of the newest snapshot. It does not open the older ones, and
+      the next night removes them.
+    places:
+      - path: internal/store/files.go
+        code: "for number := first; number <= max(first, last); number++ {"
+    examples:
+      - title: Old journals are applied on top of a newer snapshot
+        problem: >
+          After a crash between `os.Rename` and `clean`, the folder has the new snapshot and all older journals. The
+          loop reads every journal up to the last one, so parcels go back to an older state.
+  - verdict: wrong
+    claim: A stop has to wait until the snapshot is written.
+    because: >
+      `writeSnapshot` looks at the context before each parcel. With a million parcels, a stop took less than a
+      millisecond.
+    places:
+      - path: cmd/parcel-hub/main.go
+        code: "workers.Go(func() { parcels.CompactEachNight(ctx) })"
+      - path: cmd/parcel-hub/main.go
+        code: "workers.Wait()"
+    examples:
+      - title: A deploy at night can take longer than the 30 seconds that we get
+        problem: >
+          `workers.Wait` has no limit and now waits for `Compact` as well. When the stop comes while a large snapshot
+          is written, nothing is left of the 20 seconds for the notifier.
+  - verdict: wrong
+    claim: The hub forgets parcels that somebody may still ask about.
+    because: >
+      That is what the request is about, and it says so. `docs/journal.md` has what a request for such a parcel gets,
+      and what happens when somebody follows it again.
+    places:
+      - path: README.md
+        code: We forget a parcel 60 days after its last event.
+  - verdict: wrong
+    claim: The first start can overwrite a journal that is there already.
+    because: >
+      `journal.jsonl` gets the number after the highest one in the folder. After a time with the version before, its
+      lines come after all others, as they should.
+    places:
+      - path: internal/store/files.go
+        code: 'err = os.Rename(filepath.Join(s.folder, "journal.jsonl"), s.path(journals, last+1))'
+  - verdict: wrong
+    claim: A subscription that has moved is not whole any more after a restart.
+    because: >
+      The snapshot has all fields of each subscription. A line with only a `url` comes after it in the journal, and
+      `redo` decodes it into what is there.
+    places:
+      - path: internal/store/snapshot.go
+        code: 'if err := lines.Encode(map[string]any{"kind": "subscription", "id": id, "data": sub}); err != nil {'
+
+-- edit: AGENTS.md --
+-- old --
+- A change is in the journal before anyone can see it. When it cannot be written, nothing has changed.
+- A subscriber hears of changes in the order in which they were made.
+-- new --
+- A change is in the journal before anyone can see it. When it cannot be written, nothing has changed.
+- Whatever reads the journal has to read the snapshot before it, as [docs/journal.md](docs/journal.md) says.
+- A subscriber hears of changes in the order in which they were made.
+
+-- edit: README.md --
+-- old --
+# Parcel Hub
+
+`go run ./cmd/parcel-hub` starts the service on port 8080, and `go test -race ./...` runs the tests. It needs the path of its `JOURNAL`, and two more variables for each carrier, such as `ALDER_API_KEY` and `ALDER_WEBHOOK_SECRET`.
+
+| Request                           | What it does                                                |
+-- new --
+# Parcel Hub
+
+`go run ./cmd/parcel-hub` starts the service on port 8080, and `go test -race ./...` runs the tests. It needs the path of a folder for its `JOURNAL`, and two more variables for each carrier, such as `ALDER_API_KEY` and `ALDER_WEBHOOK_SECRET`.
+
+| Request                           | What it does                                                |
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+We forget a parcel 60 days after its last event. What the folder has, what happens there each night and how to read it is in [docs/journal.md](docs/journal.md).
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy < invoice.csv` says what a carrier owes us for the parcels on its invoice, with a copy of that folder.
+
+-- edit: cmd/owed/main.go --
+-- old --
+// Owed says what a carrier owes us for the parcels on its invoice. It takes the invoice as CSV, and a
+// copy of the journal, and prints the number and the cents of each parcel.
+package main
+-- new --
+// Owed says what a carrier owes us for the parcels on its invoice. It takes the invoice as CSV, and a
+// copy of the folder with the journal, and prints the number and the cents of each parcel.
+package main
+-- old --
+	"os"
+	"strconv"
+-- new --
+	"os"
+	"path/filepath"
+	"strconv"
+-- old --
+	carrier := flag.String("carrier", "", "whose invoice it is")
+	journal := flag.String("journal", "", "the path of a copy of the journal")
+	flag.Parse()
+	if _, err := os.Stat(*journal); err != nil {
+		log.Fatal(err)
+	}
+-- new --
+	carrier := flag.String("carrier", "", "whose invoice it is")
+	journal := flag.String("journal", "", "the path of a copy of the folder with the journal")
+	flag.Parse()
+	// The store would begin a new journal in a folder that has none.
+	if found, _ := filepath.Glob(filepath.Join(*journal, "journal*.jsonl")); len(found) == 0 {
+		log.Fatalf("there is no journal in the folder %q", *journal)
+	}
+
+-- file: cmd/owed/main_test.go --
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+// The parcels of an invoice are in the snapshot, in the journal since then, or in both.
+func TestBill(t *testing.T) {
+	folder := t.TempDir()
+	hub, err := store.Open(folder, func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	now := time.Now().UTC()
+	event := func(number string, status parcel.Status, days int) {
+		hub.Follow("birch", number)
+		hub.AddEvent("birch", number, parcel.Event{Ref: string(status), Status: status, At: now.AddDate(0, 0, -days)})
+	}
+	event("B1", parcel.InTransit, 50) // Without news for more than 14 working days.
+	event("B2", parcel.InTransit, 40)
+	event("B3", parcel.InTransit, 3)
+	if err := hub.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	event("B2", parcel.Lost, 1)
+	event("B4", parcel.Lost, 1)
+
+	copied, err := store.Open(folder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copied.Close()
+	day := now.AddDate(0, 0, -51).Format(time.DateOnly)
+	invoice := "number,service,country,grams,postage,value,day\n"
+	for _, number := range []string{"b-1", "B2", "B3", "B4", "B5"} {
+		invoice += number + ",standard,DE,900,1000,8000," + day + "\n"
+	}
+	var got strings.Builder
+	if err := bill(copied, "birch", strings.NewReader(invoice), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "B1,9000\nB2,9000\nB3,0\nB4,9000\nB5,not followed\n"; got.String() != want {
+		t.Errorf("got\n%s", got.String())
+	}
+}
+
+-- edit: cmd/parcel-hub/main.go --
+-- old --
+	}
+	var pollers sync.WaitGroup
+	for _, c := range cfg.Carriers {
+		poller := ingest.Poller{Client: carrier.New(c), Store: parcels}
+		pollers.Go(func() { poller.Run(ctx) })
+	}
+-- new --
+	}
+	var workers sync.WaitGroup
+	workers.Go(func() { parcels.CompactEachNight(ctx) })
+	for _, c := range cfg.Carriers {
+		poller := ingest.Poller{Client: carrier.New(c), Store: parcels}
+		workers.Go(func() { poller.Run(ctx) })
+	}
+-- old --
+	// First what brings in events, then what passes them on, and the store last. All of that has to end
+	// in the 30 seconds that we get (deploy/service.yaml).
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+-- new --
+	// First what brings in events, then what passes them on, and the store last. All of that has to end
+	// in the 30 seconds that we get (deploy/service.yaml). A snapshot that is not finished is given up.
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+-- old --
+	err = errors.Join(err, server.Shutdown(limit))
+	pollers.Wait()
+	notifier.Close(limit)
+-- new --
+	err = errors.Join(err, server.Shutdown(limit))
+	workers.Wait()
+	notifier.Close(limit)
+
+-- edit: deploy/service.yaml --
+-- old --
+env:
+  JOURNAL: /data/journal.jsonl
+gateway:
+-- new --
+env:
+  JOURNAL: /data
+gateway:
+
+-- file: docs/journal.md --
+# Journal
+
+All that the hub knows is in one folder, which is `/data` on the server. Only one process at a time may use it.
+
+| File                    | What it has                                                           |
+| ----------------------- | --------------------------------------------------------------------- |
+| `journal-000012.jsonl`  | Each change since this journal was begun, the oldest first            |
+| `snapshot-000012.jsonl` | All parcels and subscriptions, as they were when journal 12 was begun |
+
+A start reads the newest snapshot, and then the journals from its number on. That is one journal, or more when a snapshot could not be written. When one of them is missing, or ends within a line, the hub does not start.
+
+## Each night
+
+At 3:00 UTC, the hub does this. The first time, it does not wait for the night.
+
+1. It begins the next journal, and copies what it has in memory. The store is locked for that long.
+2. It writes the copy to a file that ends with `.tmp`, and gives it its name once everything is on the disk.
+3. It removes the files with a lower number.
+
+Webhooks, polls and requests go on meanwhile, and what they change is in the new journal. When a step fails, the log says why. The older files are still there then, and the next night tries again.
+
+## What is left out
+
+60 days after its last event, a parcel is no longer in the snapshot, whether it has arrived or not. The hub still knows it until its next start. After that, `GET /parcels/{carrier}/{number}` answers with a 404, and events for it are left out, like those for any parcel that we do not follow. Whoever follows it again gets it from the beginning, and so do the subscribers. `ops/stuck.py` does not list it any more either: support has asked about it every day for eight weeks by then.
+
+A parcel without any event is always in the snapshot, because nobody knows since when we follow it.
+
+## How to read it
+
+Each line is an object with a `kind`, the `id` of what it is about, and `data`:
+
+| Kind           | In a journal                                | In a snapshot                                            |
+| -------------- | ------------------------------------------- | -------------------------------------------------------- |
+| `parcel`       | One that we begin to follow                 | One with its status and all events that we have about it |
+| `event`        | One that was new to us                      |                                                          |
+| `subscription` | What was set, which can be only a new `url` | All of it                                                |
+
+The last line of the last journal can be incomplete while the hub writes it. For `owed`, copy the whole folder with `scp -r`. When it says that a file is missing, the copy was made while a snapshot was written. Then make another one.
+
+## Going back
+
+A version from before the snapshots reads only `journal.jsonl`, and starts with nothing when that is not there. So write the newest snapshot and the journals from its number on into this file, in that order. It takes lines of up to 64 KB, which is a parcel with some 500 events.
+
+```sh
+cat snapshot-000012.jsonl journal-000012.jsonl > journal.jsonl
+```
+
+The next version with snapshots takes the file over, as the first one did.
+
+-- edit: internal/config/config.go --
+-- old --
+type Config struct {
+	Journal  string // The path of the file that everything is kept in.
+	Carriers []Carrier
+-- new --
+type Config struct {
+	Journal  string // The path of the folder that everything is kept in.
+	Carriers []Carrier
+
+-- file: internal/store/files.go --
+package store
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// The name of a file has its kind and a number. Snapshot 7 has all that happened before journal 7 was begun.
+// So a start needs the newest snapshot, and the journals from its number on.
+const (
+	journals  = "journal"
+	snapshots = "snapshot"
+)
+
+func (s *Store) path(kind string, number int) string {
+	return filepath.Join(s.folder, fmt.Sprintf("%s-%06d.jsonl", kind, number))
+}
+
+// numbers returns the numbers of all files of a kind, the lowest first.
+func (s *Store) numbers(kind string) ([]int, error) {
+	files, err := os.ReadDir(s.folder) // It sorts them by name, and the numbers in there have leading zeros.
+	if err != nil {
+		return nil, err
+	}
+	var found []int
+	for _, file := range files {
+		var number int
+		if _, err := fmt.Sscanf(file.Name(), kind+"-%d.jsonl", &number); err == nil {
+			found = append(found, number)
+		}
+	}
+	return found, nil
+}
+
+// load reads the newest snapshot, and then the journals since. The last of these is the one that goes on.
+func (s *Store) load() error {
+	written, err := s.numbers(snapshots)
+	if err != nil {
+		return err
+	}
+	last, err := s.lastJournal()
+	if err != nil {
+		return err
+	}
+	first := 1
+	if len(written) > 0 {
+		first = written[len(written)-1]
+		if err := s.readSnapshot(first); err != nil {
+			return fmt.Errorf("cannot read snapshot %d: %w", first, err)
+		}
+	}
+	for number := first; number <= max(first, last); number++ {
+		if err := s.readJournal(number, number == last); err != nil {
+			return fmt.Errorf("cannot read journal %d: %w", number, err)
+		}
+	}
+	return nil
+}
+
+// lastJournal returns the number of the newest journal, and begins the first one when there is none. The
+// versions before had everything in journal.jsonl. What is in there comes after all that has a number.
+func (s *Store) lastJournal() (int, error) {
+	begun, err := s.numbers(journals)
+	if err != nil {
+		return 0, err
+	}
+	last := 0
+	if len(begun) > 0 {
+		last = begun[len(begun)-1]
+	}
+	err = os.Rename(filepath.Join(s.folder, "journal.jsonl"), s.path(journals, last+1))
+	if err == nil {
+		return last + 1, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return 0, err
+	}
+	if last == 0 {
+		last, err = 1, os.WriteFile(s.path(journals, 1), nil, 0o600)
+		return last, err
+	}
+	return last, nil
+}
+
+// readJournal makes the changes in a journal again. The last one stays open for the changes to come.
+func (s *Store) readJournal(number int, last bool) error {
+	// It is an error when one is missing. Nobody could say what was in it.
+	file, err := os.OpenFile(s.path(journals, number), os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	s.journal, s.number, s.end = file, number, 0
+	if last {
+		return s.replay()
+	}
+	defer file.Close()
+	if err := whole(file); err != nil {
+		return err
+	}
+	return s.replay()
+}
+
+// whole refuses a journal that ends within a line. Only the last one can end like that, when the process
+// died while it wrote there. Of any other one, a part has been lost.
+func whole(journal *os.File) error {
+	info, err := journal.Stat()
+	if err != nil || info.Size() == 0 {
+		return err
+	}
+	end := make([]byte, 1)
+	if _, err := journal.ReadAt(end, info.Size()-1); err != nil {
+		return err
+	}
+	if end[0] != '\n' {
+		return errors.New("it ends within a line")
+	}
+	return nil
+}
+
+// next begins the next journal. From then on, nobody writes to the one before.
+func (s *Store) next() error {
+	file, err := os.OpenFile(s.path(journals, s.number+1), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	before := s.journal
+	s.journal, s.number, s.end = file, s.number+1, 0
+	return before.Close()
+}
+
+// clean removes all files that no start reads any more: those with a lower number, and what is left of
+// snapshots that were never finished.
+func (s *Store) clean(number int) error {
+	old, err := filepath.Glob(filepath.Join(s.folder, "*.tmp"))
+	for _, kind := range []string{snapshots, journals} {
+		numbers, failed := s.numbers(kind)
+		err = errors.Join(err, failed)
+		for _, n := range numbers {
+			if n < number {
+				old = append(old, s.path(kind, n))
+			}
+		}
+	}
+	for _, path := range old {
+		err = errors.Join(err, os.Remove(path))
+	}
+	return err
+}
+
+// flush returns once the names of the files are on the disk, and not only what is in them.
+func (s *Store) flush() error {
+	folder, err := os.Open(s.folder)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Sync()
+}
+
+-- file: internal/store/snapshot.go --
+package store
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+// keep is how long a parcel is in the snapshots after its last event. Nobody asks for it any more after that,
+// and nearly all of our parcels are older. In memory, one stays until the next start.
+const keep = 60 * 24 * time.Hour
+
+// CompactEachNight does so at three o'clock, until the context ends.
+func (s *Store) CompactEachNight(ctx context.Context) {
+	wait := untilNight(time.Now().UTC())
+	if written, err := s.numbers(snapshots); err == nil && len(written) == 0 {
+		wait = 0 // Until there is one, each start reads the whole journal.
+	}
+	for {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return
+		}
+		if err := s.Compact(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("Could not write a snapshot", "error", err)
+		}
+		wait = untilNight(time.Now().UTC())
+	}
+}
+
+func untilNight(now time.Time) time.Duration {
+	night := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, time.UTC)
+	if !night.After(now) {
+		night = night.AddDate(0, 0, 1)
+	}
+	return night.Sub(now)
+}
+
+// Compact begins a new journal, and writes a snapshot of all that came before it. Once that is complete, it
+// removes the older files. Until then, a start reads those.
+func (s *Store) Compact(ctx context.Context) error {
+	s.mu.Lock()
+	err := s.next()
+	number, parcels, subscriptions := s.number, maps.Clone(s.parcels), maps.Clone(s.subscriptions)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	// Nobody waits for the rest of it. A parcel is a value, so ours stay as they are.
+	path := s.path(snapshots, number)
+	err = writeSnapshot(ctx, path+".tmp", parcels, subscriptions)
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
+	}
+	if err == nil {
+		err = s.flush()
+	}
+	if err != nil {
+		_ = os.Remove(path + ".tmp") // It is not there when it could not be made at all.
+		return err
+	}
+	return s.clean(number)
+}
+
+// writeSnapshot writes lines like those of a journal. The line of a parcel has all of its events.
+func writeSnapshot(
+	ctx context.Context, path string, parcels map[string]parcel.Parcel, subscriptions map[string]Subscription,
+) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	buffer := bufio.NewWriterSize(file, 1<<20)
+	lines := json.NewEncoder(buffer)
+	oldest := time.Now().Add(-keep)
+	for id, p := range parcels {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Nobody knows since when we follow a parcel without any event, so it stays.
+		if !p.Since.IsZero() && p.Since.Before(oldest) {
+			continue
+		}
+		if err := lines.Encode(map[string]any{"kind": "parcel", "id": id, "data": p}); err != nil {
+			return err
+		}
+	}
+	for id, sub := range subscriptions {
+		if err := lines.Encode(map[string]any{"kind": "subscription", "id": id, "data": sub}); err != nil {
+			return err
+		}
+	}
+	if err := buffer.Flush(); err != nil {
+		return err
+	}
+	return file.Sync()
+}
+
+// readSnapshot does not go through replay, because a parcel with many events makes a line that is too long for it.
+func (s *Store) readSnapshot(number int) error {
+	file, err := os.Open(s.path(snapshots, number))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	lines := json.NewDecoder(bufio.NewReaderSize(file, 1<<20))
+	for {
+		var line json.RawMessage
+		if err := lines.Decode(&line); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := s.redo(line); err != nil {
+			return err
+		}
+	}
+}
+
+-- file: internal/store/snapshot_test.go --
+package store
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+func ignore(parcel.Parcel, []Subscription) {}
+
+// add gives a parcel an event that happened some days ago.
+func add(s *Store, number, ref string, status parcel.Status, days int) error {
+	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -days)
+	return s.AddEvent("alder", number, parcel.Event{Ref: ref, Status: status, Place: "Kiel", At: at})
+}
+
+// same opens the folder once more, and compares what comes back with what the store has.
+func same(t *testing.T, folder string, s *Store) {
+	t.Helper()
+	again := open(t, folder, ignore)
+	if !reflect.DeepEqual(again.parcels, s.parcels) {
+		t.Errorf("the parcels came back as %v, not %v", again.parcels, s.parcels)
+	}
+	if !reflect.DeepEqual(again.subscriptions, s.subscriptions) {
+		t.Errorf("the subscriptions came back as %v, not %v", again.subscriptions, s.subscriptions)
+	}
+}
+
+func compact(t *testing.T, s *Store) {
+	t.Helper()
+	if err := s.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func files(folder string) string {
+	entries, _ := os.ReadDir(folder)
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+func TestCompact(t *testing.T) {
+	folder := t.TempDir()
+	s := open(t, folder, ignore)
+	s.Follow("alder", "A1")
+	s.Follow("alder", "A2")
+	all, _ := s.Subscribe("http://all.test", nil)
+	some, _ := s.Subscribe("http://some.test", []parcel.Status{parcel.Delivered, parcel.Lost})
+	add(s, "A1", "1", parcel.InTransit, 3)
+	compact(t, s)
+	if got := files(folder); got != "journal-000002.jsonl snapshot-000002.jsonl" {
+		t.Errorf("the folder has %s", got)
+	}
+	same(t, folder, s)
+
+	add(s, "A1", "1", parcel.InTransit, 3) // twice
+	add(s, "A1", "2", parcel.Delivered, 1)
+	add(s, "A1", "3", parcel.OutForDelivery, 2) // late
+	s.Move(all.ID, "http://new.test")
+	s.Move(some.ID, "http://some.new.test")
+	s.Follow("birch", "A1")
+	same(t, folder, s)
+	compact(t, s)
+	if got := files(folder); got != "journal-000003.jsonl snapshot-000003.jsonl" {
+		t.Errorf("the folder has %s", got)
+	}
+	same(t, folder, s)
+}
+
+// Webhooks and requests go on while a snapshot is written.
+func TestCompactMeanwhile(t *testing.T) {
+	folder := t.TempDir()
+	s := open(t, folder, ignore)
+	var writers sync.WaitGroup
+	for w := range 4 {
+		writers.Go(func() {
+			for i := range 300 {
+				number := fmt.Sprintf("A%d-%d", w, i)
+				s.Follow("alder", number)
+				sub, _ := s.Subscribe("http://old.test", nil)
+				add(s, number, "1", parcel.InTransit, 1)
+				add(s, number, "2", parcel.Delivered, 0)
+				s.Move(sub.ID, "http://new.test/"+number)
+			}
+		})
+	}
+	for range 20 {
+		compact(t, s)
+	}
+	writers.Wait()
+	if len(s.parcels) != 1200 || len(s.subscriptions) != 1200 {
+		t.Errorf("there are %d parcels and %d subscriptions", len(s.parcels), len(s.subscriptions))
+	}
+	same(t, folder, s)
+}
+
+// A stop, or an error, leaves the files from before. The next start reads more than one journal then.
+func TestCompactGivenUp(t *testing.T) {
+	folder := t.TempDir()
+	s := open(t, folder, ignore)
+	s.Follow("alder", "A1")
+	add(s, "A1", "1", parcel.InTransit, 3)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for range 2 {
+		if err := s.Compact(stopped); err == nil {
+			t.Error("a snapshot was written after the stop")
+		}
+		s.Follow("alder", fmt.Sprintf("B%d", s.number))
+		add(s, "A1", fmt.Sprint(s.number), parcel.OutForDelivery, 2)
+	}
+	if got := files(folder); got != "journal-000001.jsonl journal-000002.jsonl journal-000003.jsonl" {
+		t.Errorf("the folder has %s", got)
+	}
+	same(t, folder, s)
+	compact(t, s)
+	if got := files(folder); got != "journal-000004.jsonl snapshot-000004.jsonl" {
+		t.Errorf("the folder has %s", got)
+	}
+	same(t, folder, s)
+}
+
+func TestLeavesOut(t *testing.T) {
+	folder := t.TempDir()
+	s := open(t, folder, ignore)
+	for number, days := range map[string]int{"ARRIVED": 61, "SILENT": 61, "RECENT": 59} {
+		s.Follow("alder", number)
+		add(s, number, "1", parcel.InTransit, days+1)
+		if number != "SILENT" {
+			add(s, number, "2", parcel.Delivered, days)
+		}
+	}
+	s.Follow("alder", "NEW")
+	compact(t, s)
+	if _, err := s.Parcel("alder", "ARRIVED"); err != nil {
+		t.Errorf("a parcel is gone before the next start: %v", err)
+	}
+	again := open(t, folder, ignore)
+	if got := slices.Sorted(maps.Keys(again.parcels)); !slices.Equal(got, []string{"alder/NEW", "alder/RECENT"}) {
+		t.Errorf("after the start, there are %v", got)
+	}
+}
+
+func TestFirstStart(t *testing.T) {
+	folder := t.TempDir()
+	os.WriteFile(filepath.Join(folder, "journal.jsonl"), []byte(
+		`{"data":{"carrier":"alder","number":"A1","status":"announced","events":[]},"id":"alder/A1","kind":"parcel"}`+"\n"+
+			`{"data":{"ref":"1","status":"lost","place":"Kiel","at":"2025-03-04T08:00:00Z"},"id":"alder/A1","kind":"event"}`+"\n"+
+			`{"data":{"ref":"2","sta`), 0o600)
+	s := open(t, folder, ignore)
+	if p, err := s.Parcel("alder", "A1"); err != nil || p.Status != parcel.Lost {
+		t.Errorf("the parcel came back as %v, and the error is %v", p, err)
+	}
+	s.Follow("alder", "A2")
+	if got := files(folder); got != "journal-000001.jsonl" {
+		t.Errorf("the folder has %s", got)
+	}
+	same(t, folder, s)
+}
+
+func TestIncompleteFolder(t *testing.T) {
+	for name, damage := range map[string]func(folder string) error{
+		"a journal is missing":    func(f string) error { return os.Remove(filepath.Join(f, "journal-000002.jsonl")) },
+		"a journal is cut off":    func(f string) error { return os.Truncate(filepath.Join(f, "journal-000003.jsonl"), 40) },
+		"the snapshot is cut off": func(f string) error { return os.Truncate(filepath.Join(f, "snapshot-000002.jsonl"), 40) },
+	} {
+		folder := t.TempDir()
+		s := open(t, folder, ignore)
+		s.Follow("alder", "A1")
+		compact(t, s)
+		stopped, stop := context.WithCancel(t.Context())
+		stop()
+		s.Compact(stopped)
+		s.Follow("alder", "A2")
+		s.Compact(stopped)
+		if err := damage(folder); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(folder, ignore); err == nil {
+			t.Errorf("%s, and nobody hears of it", name)
+		}
+	}
+}
+
+// Support has its script, which reads the same files.
+func TestStuck(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not here")
+	}
+	folder := t.TempDir()
+	s := open(t, folder, ignore)
+	for _, number := range []string{"OLD", "OLDEST", "ARRIVED", "MOVED", "NEW"} {
+		s.Follow("alder", number)
+	}
+	add(s, "OLD", "1", parcel.OutForDelivery, 7)
+	add(s, "OLD", "2", parcel.InTransit, 8) // late
+	add(s, "OLDEST", "1", parcel.Announced, 30)
+	add(s, "ARRIVED", "1", parcel.InTransit, 12)
+	add(s, "MOVED", "1", parcel.InTransit, 9)
+	want := "30\talder\tOLDEST\tannounced\tKiel\n12\talder\tARRIVED\tin_transit\tKiel\n" +
+		"9\talder\tMOVED\tin_transit\tKiel\n7\talder\tOLD\tout_for_delivery\tKiel\n"
+	for range 2 {
+		got, err := exec.Command(python, "../../ops/stuck.py", folder).CombinedOutput()
+		if err != nil || string(got) != want {
+			t.Errorf("the script ended with %v and\n%s", err, got)
+		}
+		compact(t, s)
+		add(s, "ARRIVED", "2", parcel.Delivered, 10)
+		add(s, "MOVED", "2", parcel.InTransit, 4)
+		want = "30\talder\tOLDEST\tannounced\tKiel\n7\talder\tOLD\tout_for_delivery\tKiel\n"
+	}
+}
+
+-- edit: internal/store/store.go --
+-- old --
+// Package store keeps parcels and subscriptions in memory, and writes each change to a journal. When it
+// opens a journal, it makes all of its changes again.
+//
+// What it returns shares memory with the store. Nobody may write to it.
+package store
+-- new --
+// Package store keeps parcels and subscriptions in memory, and writes each change to a journal. Each night
+// it writes a snapshot of both, and begins a new journal. When it opens a folder, it reads the snapshot and
+// makes the changes since then again. docs/journal.md describes the files.
+//
+// What it returns shares memory with the store. Nobody may write to it.
+package store
+-- old --
+
+type Store struct {
+	changed Listener
+
+	mu            sync.RWMutex
+	journal       *os.File
+	end           int64                    // Where the next line of the journal goes.
+	parcels       map[string]parcel.Parcel // By their key.
+	subscriptions map[string]Subscription  // By their ID.
+-- new --
+
+type Store struct {
+	changed Listener
+	folder  string
+
+	mu            sync.RWMutex
+	journal       *os.File
+	number        int                      // Of this journal.
+	end           int64                    // Where the next line of the journal goes.
+	parcels       map[string]parcel.Parcel // By their key.
+	subscriptions map[string]Subscription  // By their ID.
+-- old --
+// key is unique for each parcel. Two carriers can use the same number.
+func key(carrier, number string) string { return carrier + "/" + number }
+
+// Open reads the journal at this path, or starts a new one. Only new changes go to the listener.
+func Open(path string, changed Listener) (*Store, error) {
+	journal, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{changed: changed, journal: journal}
+	s.parcels, s.subscriptions = map[string]parcel.Parcel{}, map[string]Subscription{}
+	return s, s.replay()
+}
+
+func (s *Store) Close() error { return s.journal.Close() }
+-- new --
+// key is unique for each parcel. Two carriers can use the same number.
+func key(carrier, number string) string { return carrier + "/" + number }
+
+// Open reads what is in this folder, or starts with nothing. Only new changes go to the listener.
+func Open(folder string, changed Listener) (*Store, error) {
+	s := &Store{changed: changed, folder: folder}
+	s.parcels, s.subscriptions = map[string]parcel.Parcel{}, map[string]Subscription{}
+	return s, s.load()
+}
+
+func (s *Store) Close() error { return s.journal.Close() }
+
+-- edit: internal/store/store_test.go --
+-- old --
+
+func open(t *testing.T, path string, changed Listener) *Store {
+	t.Helper()
+	s, err := Open(path, changed)
+	if err != nil {
+-- new --
+
+func open(t *testing.T, folder string, changed Listener) *Store {
+	t.Helper()
+	s, err := Open(folder, changed)
+	if err != nil {
+-- old --
+func TestReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	told := 0
+	count := func(_ parcel.Parcel, to []Subscription) { told += len(to) }
+	s := open(t, path, count)
+	s.Follow("alder", "A1")
+-- new --
+func TestReopen(t *testing.T) {
+	folder := t.TempDir()
+	told := 0
+	count := func(_ parcel.Parcel, to []Subscription) { told += len(to) }
+	s := open(t, folder, count)
+	s.Follow("alder", "A1")
+-- old --
+	// The process dies while it writes a line.
+	file, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	file.WriteString(`{"kind":"parc`)
+	file.Close()
+	again := open(t, path, count)
+	if p, _ := again.Parcel("alder", "A1"); p.Status != parcel.Delivered || len(p.Events) != 2 {
+-- new --
+	// The process dies while it writes a line.
+	file, _ := os.OpenFile(filepath.Join(folder, "journal-000001.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	file.WriteString(`{"kind":"parc`)
+	file.Close()
+	again := open(t, folder, count)
+	if p, _ := again.Parcel("alder", "A1"); p.Status != parcel.Delivered || len(p.Events) != 2 {
+
+-- file: ops/stuck.py --
+#!/usr/bin/env python3
+"""Lists the parcels without news for five days, so that support can ask their carrier.
+
+Takes the path of the folder with the journal, and only reads it. The longest silence comes first.
+"""
+
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+QUIET = timedelta(days=5)
+FINAL = {"delivered", "returned", "lost"}
+NAME = re.compile(r"(snapshot|journal)-(\d{6})\.jsonl")
+
+
+def files(folder):
+    """The newest snapshot, if there is one yet, and then the journals since."""
+    found = {"snapshot": [], "journal": []}
+    for path in sorted(Path(folder).iterdir()):
+        if name := NAME.fullmatch(path.name):
+            found[name[1]].append((int(name[2]), path))
+    if not found["journal"]:
+        sys.exit(f"There is no journal in {folder}.")
+    snapshot = found["snapshot"][-1:]
+    first = snapshot[0][0] if snapshot else 1
+    return [path for number, path in snapshot + found["journal"] if number >= first]
+
+
+def entries(folder):
+    for path in files(folder):
+        with open(path, encoding="utf-8") as lines:
+            for line in lines:
+                if not line.endswith("\n"):
+                    break  # The service is still writing it.
+                yield json.loads(line)
+
+
+def when(event):
+    return datetime.fromisoformat(event["at"])
+
+
+def newest_events(folder):
+    """The newest event of each parcel, by the carrier and the number."""
+    newest = {}
+    for entry in entries(folder):
+        if entry["kind"] == "event":
+            event = entry["data"]
+        elif entry["kind"] == "parcel" and entry["data"]["events"]:
+            event = max(entry["data"]["events"], key=when)
+        else:
+            continue
+        known = newest.get(entry["id"])
+        if known is None or when(event) >= when(known):
+            newest[entry["id"]] = event
+    return newest
+
+
+def main():
+    now = datetime.now(timezone.utc)
+    stuck = []
+    for parcel, event in newest_events(sys.argv[1]).items():
+        quiet = now - when(event)
+        if quiet >= QUIET and event["status"] not in FINAL:
+            stuck.append((when(event), parcel, quiet.days, event))
+    for _, parcel, days, event in sorted(stuck, key=lambda one: one[:2]):
+        carrier, number = parcel.split("/", 1)
+        print(days, carrier, number, event["status"], event["place"], sep="\t")
+
+
+if __name__ == "__main__":
+    main()

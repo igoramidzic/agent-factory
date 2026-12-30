@@ -1,0 +1,187 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: fb09bbcd822275275a39d34581c9dde627e41874
+title: "refactor(db): drop the columns of the old runners"
+author: Jonas
+branch: refactor/drop-runner-columns
+description: |
+  Chats run in the API, and the runners are gone. `tasks` still has the columns with which workers reserved and started them, and triggers still write them whenever a chat starts or stops.
+
+  - Drops the `warm_*` and `dispatch_*` columns and `workspace_route`, which only ever had one value.
+  - Drops the triggers that kept them, with their functions. One of them kept `queued_at` as well. The statements that queue a chat set it now, as those for publications and reviews did already.
+  - Queuing a publication no longer clears `dispatch_until`.
+  - The version before this one cannot queue publications on the new schema. The guide for rolling out already says to leave no older revision running.
+bugs:
+  - id: commands-keep-the-time-of-the-message
+    severity: high
+    kind: goal
+    reach: repository
+    title: A command that is queued keeps the queue time of the message, so it expires at once in a long turn
+    problem: >
+      `reset_runner_start` from `0020_runner_starts.sql` set `queued_at` on every change of the status to
+      `queued`. The change replaces that in `requeue` and in `recoverConversations`, but not in
+      `packages/db/src/executions.ts`, where a chat is queued for a command or an edit and queued again after it,
+      nor for a shutdown in `turns.ts`. There `queued_at` stays the time of the last message.
+      `recoverConversations` runs every five seconds and gives up work that has `queued_at` more than 30 minutes
+      ago. In a turn that is older than that, a command that has to wait for a free place is closed as `expired`
+      within seconds, and `claimNext` also takes work in the wrong order.
+    promise: The statements that queue a chat set it now
+    places:
+      - path: packages/db/migrations/0055_drop_runner_columns.sql
+        code: DROP TRIGGER IF EXISTS reset_runner_start ON tasks;
+      - path: packages/db/migrations/0055_drop_runner_columns.sql
+        code: DROP FUNCTION IF EXISTS reset_runner_start();
+      - path: packages/db/src/messages.ts
+        code: "`UPDATE tasks SET status = 'queued', queued_at = now(), error = NULL, finished_at = NULL,"
+      - path: packages/db/src/leases.ts
+        code: "`UPDATE tasks SET status = 'queued', queued_at = now(), attempts = $2, updated_at = now(),"
+    right:
+      - title: Not every place that queues a chat sets queued_at after the trigger is gone
+        problem: >
+          The trigger covered all updates to `status = 'queued'`. `executions.ts` has two such updates, for
+          asking for a command and for ending it, that rely on it and are not changed. They leave an old
+          `queued_at`, by which `claimNext` sorts and the recovery decides what has waited too long.
+      - title: Commands in turns longer than half an hour are given up without having waited
+        problem: >
+          `recoverConversations` closes queued work whose `queued_at` is older than 30 minutes. Without the
+          trigger, queuing an execution no longer refreshes that time, so a command asked for late in a long turn
+          already looks 30 minutes old and ends as expired at the next sweep.
+      - title: The queue is no longer served in the order in which work came in
+        problem: >
+          After a command has ended, `closeExecution` puts the chat back into the queue without a new
+          `queued_at`. It keeps the time of its message, so it goes ahead of chats that have waited longer, and the
+          reported waiting time of commands is far too long.
+    wrong:
+      - title: New chats have no queue time without the trigger
+        problem: >
+          The trigger was what filled `queued_at`. A chat that is created now has null there and is sorted to the
+          end of the queue.
+        because: The column has the default `now()` since `0020_runner_starts.sql`, and that stays.
+known:
+  - verdict: wrong
+    claim: The columns cannot be dropped as long as an index and constraints use them.
+    because: >
+      PostgreSQL drops the indexes and the constraints of a column with it. Only objects such as views need
+      `CASCADE`, and there are none. The migration runs on a new and on an existing database.
+    places:
+      - path: packages/db/migrations/0055_drop_runner_columns.sql
+        code: DROP COLUMN IF EXISTS warm_until,
+    examples:
+      - title: The migration fails on tasks_warm_idx
+        problem: >
+          `0014_warm_runners.sql` created the partial index `tasks_warm_idx` on `warm_until`. The migration does
+          not drop it first, so `DROP COLUMN warm_until` is refused and the API does not start.
+      - title: supported_workspace_route blocks the drop
+        problem: >
+          `workspace_route` has the named constraint `supported_workspace_route`. Without dropping it or
+          `CASCADE` the statement fails.
+  - verdict: wrong
+    claim: Open pages no longer hear about changes of a chat, because `workspace_update` goes.
+    because: >
+      That trigger only told them about `warm_expires_at`, which nothing writes. The triggers of
+      `0012_task_updates.sql` announce the changes of a chat, and they stay.
+    places:
+      - path: packages/db/migrations/0055_drop_runner_columns.sql
+        code: DROP TRIGGER IF EXISTS workspace_update ON tasks;
+    examples:
+      - title: Dropping workspace_update stops live updates
+        problem: >
+          `workspace_update` calls `notify_task_update()`, on which the pages rely to refresh a chat. After this
+          migration a change of a task is no longer announced until the page is loaded again.
+  - verdict: wrong
+    claim: A chat that is taken up again after its process stopped now loses its place in the queue.
+    because: >
+      It did before as well. The trigger set `queued_at` to the current time on every change to `queued`,
+      also on this one.
+    places:
+      - path: packages/db/src/leases.ts
+        code: "`UPDATE tasks SET status = 'queued', queued_at = now(), attempts = $2, updated_at = now(),"
+    examples:
+      - title: Recovered chats go to the end of the queue
+        problem: >
+          `recoverConversations` now sets `queued_at = now()`. A chat whose instance crashed has already waited
+          and now has to wait again behind everybody else.
+  - verdict: real
+    claim: The guide still says that one can roll back by deploying the previous image.
+    because: >
+      Step 5 for the operator in `docs/hydrogen/README.md` says so. The previous image cannot queue publications
+      on the new schema, as the description says itself, and the guide does not mention a backup.
+    places:
+      - path: packages/db/src/publications.ts
+        code: "queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0 WHERE id=$1"
+
+-- file: packages/db/migrations/0055_drop_runner_columns.sql --
+-- Workers reserved and started runners with these. Chats run in the API, which needs neither.
+DROP TRIGGER IF EXISTS reserve_warm_runner ON tasks;
+DROP TRIGGER IF EXISTS workspace_update ON tasks;
+DROP TRIGGER IF EXISTS reset_runner_start ON tasks;
+DROP FUNCTION IF EXISTS reserve_warm_runner();
+DROP FUNCTION IF EXISTS reset_runner_start();
+
+ALTER TABLE tasks
+  DROP COLUMN IF EXISTS warm_worker,
+  DROP COLUMN IF EXISTS warm_until,
+  DROP COLUMN IF EXISTS warm_granted,
+  DROP COLUMN IF EXISTS warm_expires_at,
+  DROP COLUMN IF EXISTS warm_extensions,
+  DROP COLUMN IF EXISTS warm_runner_id,
+  DROP COLUMN IF EXISTS dispatch_id,
+  DROP COLUMN IF EXISTS dispatch_until,
+  DROP COLUMN IF EXISTS workspace_route;
+
+-- edit: packages/db/src/leases.ts --
+-- old --
+        await db.query(
+          `UPDATE tasks SET status = 'queued', attempts = $2, updated_at = now(),
+                            locked_by = NULL, lease_expires_at = NULL
+-- new --
+        await db.query(
+          `UPDATE tasks SET status = 'queued', queued_at = now(), attempts = $2, updated_at = now(),
+                            locked_by = NULL, lease_expires_at = NULL
+
+-- edit: packages/db/src/messages.ts --
+-- old --
+  const { rows } = await db.query<TaskRow>(
+    `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
+                      cancel_requested = false, attempts = 0,
+-- new --
+  const { rows } = await db.query<TaskRow>(
+    `UPDATE tasks SET status = 'queued', queued_at = now(), error = NULL, finished_at = NULL,
+                      cancel_requested = false, attempts = 0,
+
+-- edit: packages/db/src/publications.ts --
+-- old --
+    await this.db.query(
+      `UPDATE tasks SET publication_id=$2,status='queued',locked_by=NULL,lease_expires_at=NULL,queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0,dispatch_until=NULL WHERE id=$1`,
+      [this.task.id, a.id],
+-- new --
+    await this.db.query(
+      `UPDATE tasks SET publication_id=$2,status='queued',locked_by=NULL,lease_expires_at=NULL,queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0 WHERE id=$1`,
+      [this.task.id, a.id],
+
+-- edit: packages/db/test/migrations.test.ts --
+-- old --
+  "0054_close_old_tasks",
+];
+-- new --
+  "0054_close_old_tasks",
+  "0055_drop_runner_columns",
+];
+-- old --
+      const { pool, store } = existing;
+      await pool.query(`DROP FUNCTION reset_runner_start() CASCADE;
+      ALTER TABLE tasks DROP COLUMN dispatch_id, DROP COLUMN dispatch_until, DROP COLUMN queued_at;
+      DELETE FROM schema_migrations WHERE version='0020_runner_starts'`);
+      const user = await seedUser(existing, "before-starts@example.com");
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(pool)).toEqual(["0020_runner_starts"]);
+      await store.renameTask(task.id, "A new title");
+-- new --
+      const { pool, store } = existing;
+      const later = ["0020_runner_starts", "0055_drop_runner_columns"];
+      await pool.query("ALTER TABLE tasks DROP COLUMN queued_at");
+      await pool.query("DELETE FROM schema_migrations WHERE version=ANY($1)", [later]);
+      const user = await seedUser(existing, "before-starts@example.com");
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(pool)).toEqual(later);
+      await store.renameTask(task.id, "A new title");

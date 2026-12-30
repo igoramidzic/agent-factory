@@ -1,0 +1,629 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: db1a5212ba621cc563aab5a4de43b45b10d3f6ea
+title: Renew GitLab sign-ins for chats
+author: petra
+branch: chat-sign-ins
+description: |
+  Chats read the stored GitLab token as it is. Only the repository picker renews it. Two hours after the last renewal, every new chat stops with "Could not open the selected repository" until somebody opens the picker.
+
+  - Chats, their commands and publications, merge requests and Reviews now take the token from the same place as the picker.
+  - Whoever asks first renews a token that has less than five minutes left. Reads that come together share that renewal, because GitLab takes a refresh token only once.
+  - An answer that is being written when the token is renewed goes on with the new one.
+  - So do commands, edits and publications. They still end when there is no token any more.
+  - When GitLab does not renew a sign-in, the service logs why and uses the old token until it runs out.
+  - When a chat cannot open a repository, the log says what kind of error it was. The person sees the same message as before.
+  - Access tokens that people made themselves and the shared token are used as they are.
+bugs:
+  - id: push-with-the-retired-token
+    severity: high
+    kind: callers
+    reach: repository
+    title: A publication pushes with the old token right after it was renewed
+    problem: >
+      `publishDraft` (packages/core/src/pipeline/publication.ts) takes the transport from its first
+      `inspect` and builds the branch with it. Just before the push it calls `inspect` again only to check,
+      and that asks `authorize` for the token once more. If it is renewed there, GitLab has retired the token
+      that the transport still holds, and refuses the push. The publication is recorded as `pushing` by
+      then, so it ends as `uncertain`. Checking again finds no branch, and the chat takes neither another
+      publication nor another message. Before, the token was used until it ran out, and a changed one stopped
+      the publication ahead of the push.
+    places:
+      - path: apps/api/src/chat-work.ts
+        code: const token = await credential(action.base.provider, action.actor);
+      - path: apps/api/src/chat-work.ts
+        code: if (token !== undefined && token !== current) throw new Error("Access changed");
+        removed: true
+    right:
+      - title: "`publishDraft` keeps the provider of its first `authorize()` for the push"
+        problem: >
+          `const { transport } = await inspect(false)` is followed by `transport.build(...)`, whose callback
+          runs `inspect` a second time and drops the result. With the check on the token gone, that second
+          call can swap the token, while git still pushes with the first one. GitLab answers 401 after
+          `pushing` has been saved.
+      - title: Renewal during a publication leaves it with an unknown outcome
+        problem: >
+          A provider is bound to one token when it is created. When another reader or the second check renews
+          the token while the branch is being built, the remaining git commands of the publication use a token
+          that no longer works. If this hits the push, the chat is stuck in "Remote result unknown".
+    wrong:
+      - title: The merge request is created with the old token
+        problem: >
+          `transport.create` runs with the provider from before the push. After a renewal in between, the
+          branch is there but the merge request fails.
+        because: >
+          After the push, `publishDraft` calls `inspect(true)` and creates the request with that transport.
+          Only the build and the push use the first one.
+  - id: renewal-cuts-off-the-answer
+    severity: medium
+    kind: goal
+    reach: repository
+    promise: An answer that is being written when the token is renewed goes on with the new one.
+    title: An answer loses its repository when the token is renewed
+    problem: >
+      `conversationRepositories` (apps/api/src/repositories.ts) keeps the token it opened the repository with
+      in `personal`. `authorize()` runs before every file read, edit and command of the answer and throws
+      `unavailable` when `personalToken` returns another one. Only the same check in chat-work.ts was
+      removed. When the token gets below five minutes during an answer, the next read renews it, and from then
+      on every read says "Repository or revision unavailable". Before this change the token stayed the same
+      until it ran out, and the answer went on.
+    places:
+      - path: apps/api/src/main.ts
+        code: conversationToken = gitlabSignIn.tokenForUser;
+      - path: apps/api/src/chat-work.ts
+        code: // A renewed token takes over while the command runs. A withdrawn one ends it.
+    right:
+      - title: repositories.ts still treats a changed token as lost access
+        problem: >
+          `if (personal && (await personalToken?.(user)) !== personal) throw new RepositoryError("unavailable")`
+          is still there. The new token source returns another token after each renewal, so the rest of the
+          answer cannot read files. The description says that answers go on.
+      - title: Reads fail in the middle of an answer once the sign-in is renewed
+        problem: >
+          Chat work accepts a renewed token now, but the reader that answers use is pinned to the first one.
+          About every two hours the answer that happens to be running gets "unavailable" for all its files.
+    wrong:
+      - title: After a renewal the answer reads with the shared service token
+        problem: >
+          When the personal token changes, `open` uses `env.GITLAB_TOKEN`, so the person can read projects
+          that they have no access to.
+        because: With `AF_GITLAB_SIGNIN` the shared token is never used. A missing personal token ends the read.
+  - id: late-reader-renews-again
+    severity: low
+    kind: concurrency
+    reach: file
+    title: A read that got the old pair just before a renewal finished renews once more
+    problem: >
+      `currentGitLabToken` loads the account first and looks into `refreshing` afterwards. When another
+      renewal finishes and leaves the map in between, the read finds no entry and sends the refresh token
+      that was just used. GitLab takes each one only once and refuses it. The service logs "GitLab did not
+      renew a sign-in" although everything is fine, and only then reads the new pair. Where GitLab still
+      takes the old one, the token that others are using is retired.
+    places:
+      - path: packages/scm-gitlab/src/oauth.ts
+        code: let pending = refreshing.get(refreshToken);
+      - path: packages/scm-gitlab/src/oauth.ts
+        code: const refreshed = await refreshGitLabCredentials(oauth, refreshToken, now());
+    right:
+      - title: The stored pair is not read again before it is renewed
+        problem: >
+          Between `getScmAccountForUser` and the lookup in the map another call can finish its renewal and
+          delete its entry. `refresh()` then uses `credentials` that are out of date. It should load the
+          account again and return the stored token if the refresh token has changed.
+      - title: Reads that overlap only partly do not share the renewal
+        problem: >
+          The entry is removed as soon as the first renewal is saved. A caller that loaded the old account
+          before that and arrives later starts a second one with a refresh token that is used up.
+    wrong:
+      - title: Three reads at the same time send three requests
+        problem: >
+          The map is only filled after GitLab has answered, so reads that start together do not see each
+          other.
+        because: >
+          The entry is set in the same step as the lookup, before anything is awaited. The new test has three
+          reads and one request.
+known:
+  - verdict: wrong
+    claim: A renewal that failed stays in the map, and every later read gets the same error.
+    because: "`finally` removes the entry in both cases, and the next read asks GitLab again."
+    places:
+      - path: packages/scm-gitlab/src/oauth.ts
+        code: pending = refresh().finally(() => refreshing.delete(refreshToken));
+    examples:
+      - title: Rejected promise is kept in `refreshing`
+        problem: >
+          If GitLab is down for a moment, the rejected promise is shared with all later callers until the
+          service is started again. The person cannot open a repository any more.
+  - verdict: wrong
+    claim: A publication or a command can go on as another GitLab account, because the token is no longer compared.
+    because: >
+      `publishDraft` compares the account, the repository and the author with those of the preparation. A
+      person here is linked to one GitLab account, and each check reads the commit with the current token.
+    places:
+      - path: apps/api/src/chat-work.ts
+        code: if (token !== undefined && token !== current) throw new Error("Access changed");
+        removed: true
+    examples:
+      - title: Signing in as somebody else during a publication changes who pushes
+        problem: >
+          The check that ended a publication when the token changed is gone. If the person signs in with
+          another account between the preview and the push, the branch is pushed in that account's name.
+      - title: Withdrawn access is not noticed while a command runs
+        problem: >
+          `authorize` no longer compares the token with the first one, so a command keeps running after the
+          requester has lost access to the project.
+  - verdict: wrong
+    claim: Two instances of the service overwrite each other's tokens, and the person has to sign in again.
+    because: >
+      GitLab renews for one of them. The other one saves nothing, reads the account again and uses the pair
+      that the first one stored.
+    places:
+      - path: packages/scm-gitlab/src/oauth.ts
+        code: const refreshing = new Map<string, Promise<string>>();
+    examples:
+      - title: The map only works within one process
+        problem: >
+          With several instances each has its own `refreshing`. Both send the same refresh token, and the
+          slower one stores a pair that GitLab has already retired.
+  - verdict: wrong
+    claim: "`onRefreshError` uses `app` before it exists."
+    because: >
+      `app` is defined further down in main.ts, but nobody asks for a token before the service listens and
+      the chats start, which is after that.
+    places:
+      - path: apps/api/src/main.ts
+        code: "onRefreshError: (error) =>"
+  - verdict: wrong
+    claim: The new log lines can contain tokens or private addresses of repositories.
+    because: >
+      For a repository only its id and the kind of error are logged. A failed renewal is logged with GitLab's
+      own reason or the configured address of its token endpoint, and the refresh token is only in the body of
+      the request.
+    places:
+      - path: apps/api/src/app.ts
+        code: "app.log.warn({ repoId: repo.id, reason }, \"could not open a repository\");"
+      - path: apps/api/src/main.ts
+        code: "`GitLab did not renew a sign-in: ${error instanceof Error ? error.message : String(error)}`,"
+  - verdict: real
+    claim: The first request of the web app, /v1/me, waits for GitLab when the token has to be renewed.
+    because: >
+      It calls `reviews.available`, which asks for the token. While GitLab does not answer, the app shows its
+      loading page for up to a minute, also for people who do not need GitLab. Before, only the database was
+      read.
+    places:
+      - path: apps/api/src/main.ts
+        code: conversationToken = gitlabSignIn.tokenForUser;
+  - verdict: real
+    claim: Work that has just read the old token is refused when another reader renews it at that moment.
+    because: >
+      The check of a running command reads the token and then the commit. If a page of the same person renews
+      it in between, GitLab answers 401 and the command ends with `access`. The time for this is short.
+    places:
+      - path: apps/api/src/chat-work.ts
+        code: // A renewed token takes over while the command runs. A withdrawn one ends it.
+  - verdict: real
+    claim: If the new pair cannot be saved, the person has to sign in again.
+    because: >
+      GitLab has retired the old refresh token by then, and the new one is lost. This was already so for the
+      picker.
+    places:
+      - path: packages/scm-gitlab/src/oauth.ts
+        code: "const refresh = async () => {"
+
+-- edit: apps/api/src/app.ts --
+-- old --
+  type ChatSource,
+  repositoryRevisionSchema,
+-- new --
+  type ChatSource,
+  RepositoryError,
+  repositoryRevisionSchema,
+-- old --
+      if (revision.provider === repo.scmProvider) return revision;
+    } catch {
+      // Provider errors can include private URLs and tokens.
+    }
+-- new --
+      if (revision.provider === repo.scmProvider) return revision;
+      app.log.warn({ repoId: repo.id, reason: "provider changed" }, "could not open a repository");
+    } catch (error) {
+      // Provider errors can include private URLs and tokens: log only what kind it was.
+      const reason =
+        error instanceof RepositoryError
+          ? error.code
+          : error instanceof Error
+            ? error.name
+            : "unknown";
+      app.log.warn({ repoId: repo.id, reason }, "could not open a repository");
+    }
+
+-- edit: apps/api/src/chat-work.ts --
+-- old --
+  type RepositorySnapshot,
+  type ScmProvider,
+} from "@af/core";
+-- new --
+  type RepositorySnapshot,
+} from "@af/core";
+-- old --
+
+    // One credential for the whole command. A changed or withdrawn token ends it.
+    let pinned: { token: string | undefined; scm: ScmProvider; image?: string } | undefined;
+    let checked = 0;
+-- new --
+
+    // A renewed token takes over while the command runs. A withdrawn one ends it.
+    let image: string | undefined;
+    let checked = 0;
+-- old --
+      const token = await credential(revision.provider, claim.requesterId);
+      if (pinned && pinned.token !== token) throw new Error("Access changed");
+      const snapshot = await open(repo.slug, revision, revision.sha, signal, token);
+      if (snapshot.revision.sha !== revision.sha) throw new Error("Access changed");
+      pinned ??= {
+        token,
+        // Reading the commit never needs the right to push.
+-- new --
+      const token = await credential(revision.provider, claim.requesterId);
+      const snapshot = await open(repo.slug, revision, revision.sha, signal, token);
+      if (snapshot.revision.sha !== revision.sha) throw new Error("Access changed");
+      image ??=
+        repo.sandboxImage ??
+        (await environmentImage(env, claim.environment?.profile, () => Promise.resolve(snapshot)));
+      checked = Date.now();
+      return {
+        // Reading the commit never needs the right to push.
+-- old --
+        ).get(revision.provider),
+      };
+      pinned.image ??=
+        repo.sandboxImage ??
+        (await environmentImage(env, claim.environment?.profile, () => Promise.resolve(snapshot)));
+      checked = Date.now();
+      return { scm: pinned.scm, image: pinned.image };
+    }
+-- new --
+        ).get(revision.provider),
+        image,
+      };
+    }
+-- old --
+        stage = "access";
+        if (
+          digest !== claim.proposal?.digest ||
+          (await credential(revision.provider, claim.requesterId)) !== token
+        )
+          throw new Error("Access changed");
+        result.actualSha = revision.sha;
+-- new --
+        stage = "access";
+        // Withdrawn access still refuses the edit. A renewed token does not.
+        await credential(revision.provider, claim.requesterId);
+        if (digest !== claim.proposal?.digest) throw new Error("Access changed");
+        result.actualSha = revision.sha;
+-- old --
+    const { action, lease } = claim;
+    let token: string | undefined;
+    await publishDraft(
+-- new --
+    const { action, lease } = claim;
+    await publishDraft(
+-- old --
+        async authorize() {
+          const current = await credential(action.base.provider, action.actor);
+          if (token !== undefined && token !== current) throw new Error("Access changed");
+          token = current;
+          return createScmRegistry(env, current ? { gitlabToken: current } : {}).get(
+            action.base.provider,
+-- new --
+        async authorize() {
+          const token = await credential(action.base.provider, action.actor);
+          return createScmRegistry(env, token ? { gitlabToken: token } : {}).get(
+            action.base.provider,
+
+-- edit: apps/api/src/gitlab-signin.ts --
+-- old --
+ * The token says who the person is (GitLab is asked), and it is what the factory
+ * then uses on their behalf: to list the projects they can pick, and in the
+ * worker to clone, push and open merge requests for their tasks. It is kept
+ * encrypted with their account; signing in again replaces it.
+ */
+-- new --
+ * The token says who the person is (GitLab is asked), and it is what the factory
+ * then uses on their behalf: to list the projects they can pick, and in their
+ * chats to read, clone, push and open merge requests. It is kept encrypted with
+ * their account and renewed before it runs out; signing in again replaces it.
+ */
+-- old --
+  now?: () => number;
+}
+-- new --
+  now?: () => number;
+  /** Told when GitLab does not renew someone's token. */
+  onRefreshError?: (error: unknown) => void;
+}
+-- old --
+  signInWithCode(input: GitLabOAuthLoginRequest): Promise<GitLabLoginResponse>;
+  /** GitLab as this person's stored token sees it. Null when they have none that opens. */
+-- new --
+  signInWithCode(input: GitLabOAuthLoginRequest): Promise<GitLabLoginResponse>;
+  /**
+   * This person's GitLab token, refreshed when it is about to expire. Everything
+   * that acts for them goes through here. Null when they must sign in again.
+   */
+  tokenForUser: (userId: string) => Promise<string | null>;
+  /** GitLab as this person's stored token sees it. Null when they have none that opens. */
+-- old --
+
+  return {
+-- new --
+
+  const tokenForUser = (userId: string) =>
+    currentGitLabToken({
+      store,
+      secrets,
+      userId,
+      oauth: oauthClient,
+      ...(options.now && { now: options.now }),
+      ...(options.onRefreshError && { onRefreshError: options.onRefreshError }),
+    });
+
+  return {
+-- old --
+
+    async directoryForUser(userId) {
+      const token = await currentGitLabToken({
+        store,
+        secrets,
+        userId,
+        oauth: oauthClient,
+        ...(options.now && { now: options.now }),
+      });
+      return token ? directoryFor(token) : null;
+-- new --
+
+    tokenForUser,
+
+    async directoryForUser(userId) {
+      const token = await tokenForUser(userId);
+      return token ? directoryFor(token) : null;
+
+-- edit: apps/api/src/main.ts --
+-- old --
+import { readGitIdentity } from "@af/scm-git";
+import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
+import { parseAllowList } from "./allow-list";
+-- new --
+import { readGitIdentity } from "@af/scm-git";
+import { createGitLabDirectory } from "@af/scm-gitlab";
+import { parseAllowList } from "./allow-list";
+-- old --
+if (env.AF_GITLAB_SIGNIN && secrets) {
+  conversationToken = (userId) => currentGitLabToken({ store, secrets, userId });
+  gitlabSignIn = createGitLabSignIn({
+-- new --
+if (env.AF_GITLAB_SIGNIN && secrets) {
+  gitlabSignIn = createGitLabSignIn({
+-- old --
+    ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
+  });
+}
+-- new --
+    ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
+    onRefreshError: (error) =>
+      app.log.warn(
+        `GitLab did not renew a sign-in: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+  });
+  // The same source as the repository picker's. GitLab's tokens last two hours.
+  conversationToken = gitlabSignIn.tokenForUser;
+}
+
+-- file: apps/api/test/chat-work-renewal.test.ts --
+import { randomUUID } from "node:crypto";
+import { content, loadEnv, type ExecutionClaim, type ExecutionUpdate } from "@af/core";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { startChatWork } from "../src/chat-work";
+
+it("finishes an edit whose token is renewed on the way", async () => {
+  const revision = { provider: "gitlab" as const, ref: "main", sha: "a".repeat(40) };
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/tree?"))
+      return Response.json([{ id: "b".repeat(40), path: "file", mode: "100644" }]);
+    if (url.includes("/blobs/")) return new Response("one\n");
+    return Response.json({ id: revision.sha, commit: { id: revision.sha } });
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const execution: ExecutionClaim = {
+    taskId: randomUUID(),
+    id: randomUUID(),
+    requesterId: randomUUID(),
+    lease: randomUUID(),
+    toolCallId: "edit",
+    revision,
+    repo: {
+      id: randomUUID(),
+      tlaId: randomUUID(),
+      tlaKey: "DEV",
+      name: "app",
+      slug: "group/app",
+      description: "",
+      aliases: [],
+      readOnly: false,
+      scmProvider: "gitlab",
+    },
+    operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
+    edit: { edits: [{ action: "replace", path: "file", old_text: "one", new_text: "two" }] },
+    proposal: content(revision, randomUUID(), [
+      { path: "file", before: "one\n", after: "two\n", mode: "100644" },
+    ]),
+  };
+  const queue = [{ id: execution.taskId, execution }];
+  const updates: ExecutionUpdate[] = [];
+  const work = await startChatWork({
+    env: loadEnv({ AF_GITLAB_SIGNIN: "true", AF_SCM_GITLAB_URL: "https://code.test" }),
+    warn: vi.fn(),
+    personalToken: vi.fn(async () => "t2").mockResolvedValueOnce("t1"),
+    store: {
+      onTaskQueued: async () => async () => {},
+      claimWork: async () => queue.pop() ?? null,
+      executionRequester: async () => execution.requesterId,
+      executionUpdate: async (_task, _worker, _lease, update) => (updates.push(update), "ok"),
+      publicationUpdate: async () => false,
+    },
+  });
+  onTestFinished(() => work.stop());
+  await vi.waitFor(() => expect(updates.at(-1)).toMatchObject({ phase: "finish" }));
+  expect(updates.at(-1)).toMatchObject({ result: { exitCode: 0 } });
+});
+
+-- edit: docs/pi-sdk.md --
+-- old --
+For an attached repository, the [API adapter](../apps/api/src/repositories.ts) selects a reader from the requester's active catalog entry. A [narrow port](../packages/core/src/ports/repository.ts) exposes immutable directory trees and regular blobs. Each attempt rechecks access and resolves the requested branch or full SHA. A lease replacement uses the same SHA recorded atomically with `repo.resolved`. Read-only turns resolve the branch again. When execution is enabled the first resolved SHA stays pinned across turns. Existing read-only chats start from the last revision preserved in the saved answer when available. A later command compares the branch head and records drift. Select a different ref or new head in a new conversation. The model can look up another branch or commit as metadata. It cannot change the source of files or citations mid-turn. The [event contract](workspace-api.md) covers streaming, replay, source references and timings.
+
+| Provider  | API service requirements                                                                                                                                                                                                                                                                                                                                                                 |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub    | Local profile and authentication, GitHub enabled and the API's authenticated GitHub CLI account with read access. The adapter uses GETs for refs, commits, trees and blobs.                                                                                                                                                                                                              |
+| GitLab    | Enabled connector, configured instance and permission to read branches, commits, trees and blobs. With GitLab sign-in, an expired or missing personal token disables reads. The API never refreshes credentials or falls back to a shared token. In shared-token deployments the active catalog and team membership govern access. A shared token cannot prove individual GitLab rights. |
+| Plain git | A trusted catalog path or file URL to a local repository or bare object database visible to the API, plus git. Fixed read-only git calls resolve the commit and inspect its objects. Network-only git remotes need a supported hosting connector or a separately maintained local repository. Reading source does not update the local repository.                                       |
+
+Before each file tool, the service rechecks the catalog entry or personal provider access. Discovery also rechecks inspected repositories before returning an answer. Every attempt first obtains a fresh provider revision. The API keeps a least-recently-used cache of up to 128 immutable tree or blob responses within a 16 MiB payload budget. Keys include the requester, team, repository ID and slug, provider and SHA. Each API process has its own cache. It never shares pending requests between attempts or caches authorization or branch heads. Source reads require no checkout or shell commands. Errors crossing the boundary use fixed public messages.
+-- new --
+For an attached repository, the [API adapter](../apps/api/src/repositories.ts) selects a reader from the requester's active catalog entry. A [narrow port](../packages/core/src/ports/repository.ts) exposes immutable directory trees and regular blobs. Each attempt rechecks access and resolves the requested branch or full SHA. A lease replacement uses the same SHA recorded atomically with `repo.resolved`. Read-only turns resolve the branch again. When execution is enabled the first resolved SHA stays pinned across turns. Existing read-only chats start from the last revision preserved in the saved answer when available. A later command compares the branch head and records drift. Select a different ref or new head in a new conversation. The model can look up another branch or commit as metadata. It cannot change the source of files or citations mid-turn. The [event contract](workspace-api.md) covers streaming, replay, source references and timings.
+
+| Provider  | API service requirements                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub    | Local profile and authentication, GitHub enabled and the API's authenticated GitHub CLI account with read access. The adapter uses GETs for refs, commits, trees and blobs.                                                                                                                                                                                                                                                                        |
+| GitLab    | Enabled connector, configured instance and permission to read branches, commits, trees and blobs. With GitLab sign-in, the API renews the requester's token before it runs out. A missing token, or an expired one that GitLab does not renew, disables reads. The API never falls back to a shared token. In shared-token deployments the active catalog and team membership govern access. A shared token cannot prove individual GitLab rights. |
+| Plain git | A trusted catalog path or file URL to a local repository or bare object database visible to the API, plus git. Fixed read-only git calls resolve the commit and inspect its objects. Network-only git remotes need a supported hosting connector or a separately maintained local repository. Reading source does not update the local repository.                                                                                                 |
+
+Before each file tool, the service rechecks the catalog entry or personal provider access. Discovery also rechecks inspected repositories before returning an answer. Every attempt first obtains a fresh provider revision. The API keeps a least-recently-used cache of up to 128 immutable tree or blob responses within a 16 MiB payload budget. Keys include the requester, team, repository ID and slug, provider and SHA. Each API process has its own cache. It never shares pending requests between attempts or caches authorization or branch heads. Source reads require no checkout or shell commands. Errors crossing the boundary use fixed public messages.
+
+-- edit: docs/workspace-chat.md --
+-- old --
+- Plain Git and the local GitHub CLI use `AF_SCM_GIT_MODE`. GitHub also requires single-user local auth and `AF_GITHUB_ENABLED=true`.
+- GitLab uses `AF_SCM_GITLAB_MODE`. Publication requires the enabled GitLab connector without a Git URL template override. Personal sign-in uses the requester's own token.
+- Both modes default to `read-write`. Choose `read-only` for each provider where publication is not approved. A repository's own read-only setting still applies.
+-- new --
+- Plain Git and the local GitHub CLI use `AF_SCM_GIT_MODE`. GitHub also requires single-user local auth and `AF_GITHUB_ENABLED=true`.
+- GitLab uses `AF_SCM_GITLAB_MODE`. Publication requires the enabled GitLab connector without a Git URL template override. Personal sign-in uses the requester's own token, which the service renews before it runs out.
+- Both modes default to `read-write`. Choose `read-only` for each provider where publication is not approved. A repository's own read-only setting still applies.
+
+-- edit: packages/scm-gitlab/src/oauth.ts --
+-- old --
+  oauth?: GitLabOAuthClient | undefined;
+  /**
+   * Refresh when the token has less than this left. The worker asks for more than
+   * the API does, so that a task starts with a token that outlasts it.
+   */
+  minValidMs?: number;
+  now?: () => number;
+-- new --
+  oauth?: GitLabOAuthClient | undefined;
+  now?: () => number;
+-- old --
+
+/**
+-- new --
+
+/** Refresh a token that has less than this left. */
+const REFRESH_MS = 5 * 60_000;
+
+/** Refreshes under way in this process, by refresh token. GitLab accepts each one once. */
+const refreshing = new Map<string, Promise<string>>();
+
+/**
+-- old --
+
+  const minValid = options.minValidMs ?? 5 * 60_000;
+  const fresh = credentials.expiresAt === undefined || credentials.expiresAt - now() > minValid;
+  if (fresh || !credentials.refreshToken || !options.oauth) {
+-- new --
+
+  const fresh = credentials.expiresAt === undefined || credentials.expiresAt - now() > REFRESH_MS;
+  if (fresh || !credentials.refreshToken || !options.oauth) {
+-- old --
+
+  try {
+    const refreshed = await refreshGitLabCredentials(
+      options.oauth,
+      credentials.refreshToken,
+      now(),
+    );
+    await store.saveScmAccount({
+-- new --
+
+  const { oauth } = options;
+  const { refreshToken } = credentials;
+  const refresh = async () => {
+    const refreshed = await refreshGitLabCredentials(oauth, refreshToken, now());
+    await store.saveScmAccount({
+-- old --
+    return refreshed.accessToken;
+  } catch (error) {
+    options.onRefreshError?.(error);
+    // The API and the worker can refresh at the same moment, and only one of them
+    // wins: the other finds the winner's tokens stored.
+-- new --
+    return refreshed.accessToken;
+  };
+
+  try {
+    // A chat that opens several repositories asks for the token several times at once.
+    let pending = refreshing.get(refreshToken);
+    if (!pending) {
+      pending = refresh().finally(() => refreshing.delete(refreshToken));
+      refreshing.set(refreshToken, pending);
+    }
+    return await pending;
+  } catch (error) {
+    options.onRefreshError?.(error);
+    // Two processes can refresh at the same moment, and only one of them
+    // wins: the other finds the winner's tokens stored.
+
+-- file: packages/scm-gitlab/test/renewal.test.ts --
+import { createSecretBox, type ScmAccount } from "@af/core";
+import { expect, it, vi } from "vitest";
+import { currentGitLabToken, sealGitLabCredentials } from "../src/index";
+
+/** Someone whose token runs out in a minute, and a GitLab that takes each refresh token once. */
+function person() {
+  const now = Date.now();
+  const secrets = createSecretBox("renewal");
+  const old = { accessToken: "a0", refreshToken: "r0", expiresAt: now + 60_000 };
+  let account: ScmAccount = {
+    userId: "u1",
+    provider: "gitlab",
+    subject: "7",
+    login: "mina",
+    credentials: sealGitLabCredentials(secrets, old),
+    reposSyncedAt: null,
+  };
+  let issued = 0;
+  const gitlab = vi.fn<typeof fetch>(async (_url, init) => {
+    const sent = new URLSearchParams(init?.body as string).get("refresh_token");
+    if (sent !== `r${issued}`) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    issued++;
+    return Response.json({ access_token: `a${issued}`, refresh_token: `r${issued}` });
+  });
+  const failed = vi.fn();
+  const read = () =>
+    currentGitLabToken({
+      store: {
+        getScmAccountForUser: async () => account,
+        saveScmAccount: async (saved) => (account = { ...account, ...saved }),
+      },
+      secrets,
+      userId: "u1",
+      oauth: { url: "https://code.test", clientId: "app", fetch: gitlab },
+      onRefreshError: failed,
+    });
+  return { read, gitlab, failed };
+}
+
+it("asks GitLab once when several reads find the token about to run out", async () => {
+  const { read, gitlab, failed } = person();
+  expect(await Promise.all([read(), read(), read()])).toEqual(["a1", "a1", "a1"]);
+  expect(gitlab).toHaveBeenCalledOnce();
+  expect(failed).not.toHaveBeenCalled();
+});

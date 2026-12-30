@@ -1,0 +1,184 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: db05b680c1e71e0ff08202180bf00e7706a7aff9
+title: "feat(web): submit feedback with ⌘↵"
+author: Maren
+branch: feat/submit-feedback-with-keys
+description: |
+  After writing what was good or bad about a response, you had to reach for the mouse to submit it. ⌘↵ or Ctrl+↵ does it now, from anywhere in the dialog. The dialog behind "How is Boxes doing" is the same one, so it works there too.
+
+  - Enter alone does what it did: a new line in the details, or switching the reason that has the focus.
+  - The keys do nothing while there is nothing to submit, and while a submit is on its way.
+  - Once there is something to submit, the button shows the keys when you point at it.
+  - Submit keeps the focus while it saves. If that fails, the keys work again right away.
+bugs: []
+known:
+  - verdict: wrong
+    claim: The keys also choose the agent's suggestion in the chat behind the dialog.
+    because: >
+      `useSuggestionShortcut` in `next-step.tsx` listens on the document, but only acts when the event comes
+      from the body of the page, from its own button or from an empty message box. In the open dialog the
+      focus is on something of the dialog, and Submit keeps it while it saves.
+    places:
+      - path: apps/web/src/components/feedback.tsx
+        code: "title={`Submit (${suggestionKeys()})`}"
+      - path: apps/web/src/components/feedback.tsx
+        code: if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    examples:
+      - title: ⌘↵ in the feedback dialog also sends the suggestion of the agent
+        problem: >
+          `suggestionKeys` names the keys of `useSuggestionShortcut`, which listens for them on `document` in
+          the capture phase. It runs before the handler of the dialog, so its `preventDefault` comes too late,
+          and submitting feedback also sends the proposed message to the chat.
+      - title: One shortcut now has two meanings on the same page
+        problem: >
+          While the dialog is open, a proposal or a publish button on the page still has ⌘↵ registered. Pressing
+          it publishes the changes as well as saving the feedback.
+  - verdict: wrong
+    claim: The details can reach the server before the rating, which then overwrites them.
+    because: >
+      `useSaveFeedback` gives all changes of a chat the same `scope`, so TanStack Query sends them one after
+      the other. The details wait until the rating has been answered.
+    places:
+      - path: apps/web/src/components/feedback.tsx
+        code: if (save.isPending || empty) return;
+    examples:
+      - title: A quick ⌘↵ races with the rating that is still being saved
+        problem: >
+          Choosing Bad response saves the rating and opens the dialog at once. `save.isPending` only knows the
+          mutation of the dialog, not the one of the menu. With the keys one can submit before the first request
+          has arrived, and if that one arrives last, it replaces the row and the reasons and details are lost.
+  - verdict: wrong
+    claim: One press can submit twice.
+    because: >
+      The handler prevents the default of the key, so a focused Submit is not pressed by it as well. It skips
+      repeated events, and `submit` returns while a submit is on its way, whether it came from the keys or
+      from the button.
+    places:
+      - path: apps/web/src/components/feedback.tsx
+        code: if (!event.repeat && !event.nativeEvent.isComposing) submit();
+      - path: apps/web/src/components/feedback.tsx
+        code: "aria-disabled={save.isPending}"
+    examples:
+      - title: With the focus on Submit, ⌘↵ saves the feedback twice
+        problem: >
+          The `keydown` handler calls `submit()`, and the browser also activates the focused submit button on
+          Enter. The form's `onSubmit` then runs `submit()` a second time.
+      - title: Submit can be pressed again while it saves
+        problem: >
+          The button is no longer disabled while `save.isPending`. `aria-disabled` does not stop clicks, so a
+          double click sends the feedback twice and shows two notices.
+  - verdict: wrong
+    claim: Submitting feedback about the session also sends the message that is being written.
+    because: >
+      `ChatBox` shows this dialog next to the form of the message box and not inside it. React passes events
+      of a dialog to the components around it, and that form is not one of them.
+    places:
+      - path: apps/web/src/components/feedback.tsx
+        code: "onKeyDown={(event) => {"
+    examples:
+      - title: The key press bubbles through the dialog into the message box
+        problem: >
+          Events of a portal bubble along the React tree. The dialog for the session is rendered by `ChatBox`,
+          whose composer sends on Enter. Without `stopPropagation` ⌘↵ in the dialog also sends the draft of the
+          message.
+
+-- edit: apps/web/src/components/feedback.tsx --
+-- old --
+import { createContext, useContext, useId, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+-- new --
+import { createContext, useContext, useId, useRef, useState } from "react";
+import { suggestionKeys } from "@/components/next-step";
+import { Button } from "@/components/ui/button";
+-- old --
+  const cleared = !!before && (before.reasons.length > 0 || !!before.details);
+  return (
+-- new --
+  const cleared = !!before && (before.reasons.length > 0 || !!before.details);
+  const empty = !said && !cleared;
+  function submit() {
+    if (save.isPending || empty) return;
+    save.mutate(
+      { seq, rating, reasons: [...reasons], details },
+      {
+        onSuccess: () => {
+          notice.success("Thanks for the feedback");
+          onClose();
+        },
+      },
+    );
+  }
+  return (
+-- old --
+      <DialogContent
+        className="sm:max-w-lg"
+-- new --
+      <DialogContent
+        // From anywhere in the dialog, also a reason that Enter alone would switch.
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+          event.preventDefault();
+          if (!event.repeat && !event.nativeEvent.isComposing) submit();
+        }}
+        className="sm:max-w-lg"
+-- old --
+            event.preventDefault();
+            if (save.isPending) return;
+            save.mutate(
+              { seq, rating, reasons: [...reasons], details },
+              {
+                onSuccess: () => {
+                  notice.success("Thanks for the feedback");
+                  onClose();
+                },
+              },
+            );
+          }}
+-- new --
+            event.preventDefault();
+            submit();
+          }}
+-- old --
+          <DialogFooter>
+            <Button type="submit" disabled={save.isPending || (!said && !cleared)}>
+              Submit
+-- new --
+          <DialogFooter>
+            <Button
+              type="submit"
+              disabled={empty}
+              // Keeps the focus while it saves, so that the keys work again if that fails.
+              aria-disabled={save.isPending}
+              className="aria-disabled:opacity-50"
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              title={`Submit (${suggestionKeys()})`}
+            >
+              Submit
+
+-- edit: apps/web/test/feedback.test.tsx --
+-- old --
+
+it("keeps what was written when saving it fails, and drops a rating that was not saved", async () => {
+-- new --
+
+it.each(["Meta", "Control"])("submits from anywhere in the dialog with %s+Enter", async (key) => {
+  const { client, saveFeedback } = service();
+  show(answered(1, 1), client);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Rate response" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Bad response" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const press = () => user.keyboard(`{${key}>}{Enter}{/${key}}`);
+  // There is nothing to add to the rating yet.
+  await press();
+  expect(saveFeedback).toHaveBeenCalledOnce();
+  await user.type(dialog.getByRole("textbox"), "Two{Enter}lines");
+  await user.click(dialog.getByRole("button", { name: "Slow or inefficient" }));
+  await press();
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const said = { seq: 3, rating: "bad", reasons: ["speed"], details: "Two\nlines" };
+  expect(saveFeedback.mock.calls.slice(1)).toEqual([["task-id", said]]);
+});
+
+it("keeps what was written when saving it fails, and drops a rating that was not saved", async () => {
