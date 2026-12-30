@@ -1,18 +1,15 @@
 import { listAllEvents } from "@af/client/browser";
 import { chatCapabilities, createSecretBox, loadEnv } from "@af/core";
 import { ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
 import { createGitLabConnect } from "../src/gitlab";
 import { createGitLabAccounts } from "../src/gitlab-accounts";
 import { chatGitLab } from "../src/gitlab-requests";
 import { conversationRepositories } from "../src/repositories";
-import { signIn } from "./fixture";
+import { loadCatalog, serve, signIn, testDatabase } from "./fixture";
 
 const url = "https://code.test";
 const sha = "a".repeat(40);
@@ -51,34 +48,21 @@ function fakeGitLab(valid: Set<string>) {
 }
 
 async function setUp(script: (run: number, request: ScriptedRequest) => ScriptedTurn[]) {
-  const db = await createTestDatabase();
-  onTestFinished(() => db.cleanup());
-  const { store, pool } = db;
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "gitlab" },
-      users: [{ name: "Ada", email, admin: false, scm: {} }],
-      tlas: [
-        {
-          key: "PAY",
-          name: "Payments",
-          description: "",
-          members: [email],
-          submission: "members",
-          repos: ["ledger", "web"].map((name) => ({
-            name,
-            slug: "pay/" + name,
-            readOnly: false,
-            aliases: [],
-            description: "",
-          })),
-        },
-      ],
-    },
-    { scmProvider: "gitlab" },
-  );
+  const { store, pool } = await testDatabase();
+  await loadCatalog(pool, {
+    users: [{ name: "Ada", email }],
+    tlas: [
+      {
+        key: "PAY",
+        name: "Payments",
+        members: [email],
+        repos: [
+          { name: "ledger", slug: "pay/ledger" },
+          { name: "web", slug: "pay/web" },
+        ],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_AUTH_PROVIDER: "token",
@@ -104,17 +88,13 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
     catalogPath: null,
     plugin: true,
   });
-  const app = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     privateRepositories: repositories,
     chat: chatCapabilities(env),
     gitlabEnabled: true,
     gitlab,
     plugins: { jira: undefined, gitlab: accounts },
   });
-  onTestFinished(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   const client = await signIn(store, baseUrl, email);
   const models = new ScriptedModel(script);
   const warn = vi.fn();

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { createScmRegistry } from "@af/adapters";
-import { createClient, listAllEvents } from "@af/client/browser";
+import { listAllEvents } from "@af/client/browser";
 import {
   content,
   loadEnv,
@@ -11,19 +11,12 @@ import {
   type ExecutionResult,
   type SavedDrafts,
 } from "@af/core";
-import {
-  commitToFixture,
-  createGitFixture,
-  ScriptedModel,
-  type ScriptedTurn,
-} from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { commitToFixture, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
+import { loadCatalog, serve, signIn, testDatabase, testRepository } from "./fixture";
 
 const newId = () => crypto.randomUUID();
 const cited = (repo: string) => ({ path: "index.ts", folder: repo, repository: "DEV/" + repo });
@@ -52,66 +45,44 @@ const command = (command: string, cwd: string): ScriptedTurn => [
 const check = command("npm test", "app");
 const line = { path: "app/index.ts", startLine: 1, endLine: 1 };
 
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
-
 /** A chat with `app`, `lib` and `docs`, which its requester cannot push to. It starts in `app`. */
 async function setup() {
-  const db = await createTestDatabase();
-  cleanup.push(() => db.cleanup());
+  const db = await testDatabase();
   const { store, pool } = db;
   const fixtures = {
-    app: await createGitFixture({ "index.ts": "export const app = 1;\n" }),
-    lib: await createGitFixture({ "index.ts": "export const lib = 1;\n" }),
-    docs: await createGitFixture({ "index.ts": "export const docs = 1;\n" }),
+    app: await testRepository({ "index.ts": "export const app = 1;\n" }),
+    lib: await testRepository({ "index.ts": "export const lib = 1;\n" }),
+    docs: await testRepository({ "index.ts": "export const docs = 1;\n" }),
   };
-  for (const fixture of Object.values(fixtures)) cleanup.push(() => fixture.cleanup());
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "git" },
-      users: [{ name: "owner", email: "owner@example.com", admin: false, scm: {} }],
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          members: ["owner@example.com"],
-          submission: "members",
-          repos: Object.entries(fixtures).map(([name, fixture]) => ({
-            name,
-            slug: fixture.path,
-            aliases: [],
-            description: "",
-            readOnly: name === "docs",
-          })),
-        },
-      ],
-    },
-    { scmProvider: "git" },
-  );
+  await loadCatalog(pool, {
+    defaults: { scmProvider: "git" },
+    users: [{ name: "owner", email: "owner@example.com" }],
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members: ["owner@example.com"],
+        repos: [
+          { name: "app", slug: fixtures.app.path },
+          { name: "lib", slug: fixtures.lib.path },
+          { name: "docs", slug: fixtures.docs.path, readOnly: true },
+        ],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_GITLAB_ENABLED: "false",
     AF_GITHUB_ENABLED: "false",
   });
   const repositories = conversationRepositories(store, env);
-  const server = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: ["git"] },
     privateRepositories: repositories,
     gitlabEnabled: false,
   });
-  cleanup.push(() => server.close());
-  const baseUrl = await server.listen({ host: "127.0.0.1", port: 0 });
-  const token = generateToken();
   const user = (await store.findUserByEmail("owner@example.com"))!;
-  await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name: "owner" });
-  const owner = createClient({ token, baseUrl });
+  const owner = await signIn(store, baseUrl, "owner@example.com");
 
   /** What the model does next, whatever it is asked. The edit check passes on the way. */
   const script: ScriptedTurn[] = [];
@@ -139,7 +110,7 @@ async function setup() {
   const warn = vi.fn();
   const start = () => startConversations(store, models, env, warn, { repositories });
   let stop = await start();
-  cleanup.push(() => stop());
+  onTestFinished(() => stop());
   /** As another process would find the chat: what the model had in mind is gone. */
   const restart = async () => {
     await stop();
