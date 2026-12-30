@@ -107,7 +107,6 @@ import {
   jiraResultSchema,
   type JiraBoard,
   type JiraChange,
-  API_PREFIX,
   ROUTES,
   catalogResponseSchema,
   repositoryBranchesSchema,
@@ -120,7 +119,6 @@ import {
   type Project,
   type SaveProjectRequest,
   type setChatRepositoriesSchema,
-  errorResponseSchema,
   eventSchema,
   taskUpdateSchema,
   type TaskUpdate,
@@ -157,15 +155,11 @@ import {
   type DraftAction,
   type TaskDetailDto,
 } from "@af/core/api-contract";
-import { ApiError, isAbortError } from "./errors";
+import { connect, type ConnectionOptions } from "./connection";
+import { ApiError } from "./errors";
 import { openDictation, type Dictation, type DictationHandlers } from "./transcription";
 
-export interface ClientOptions {
-  baseUrl: string;
-  /** Not needed when the API runs with local auth. */
-  token?: string | undefined;
-  /** Injectable for tests and proxies. Defaults to the global `fetch`. */
-  fetch?: typeof fetch;
+export interface ClientOptions extends ConnectionOptions {
   /** Reconnect backoff for `streamEvents`. */
   stream?: Partial<StreamTuning>;
 }
@@ -364,41 +358,8 @@ const DEFAULT_TUNING: StreamTuning = {
 };
 
 export function createClient(options: ClientOptions): AgentFactoryClient {
-  const baseUrl = options.baseUrl.replace(/\/+$/, "");
-  const doFetch = options.fetch ?? fetch;
+  const { url, send } = connect(options);
   const tuning = { ...DEFAULT_TUNING, ...options.stream };
-
-  const url = (route: string, query?: Record<string, string | number | undefined>): string => {
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined) search.set(key, String(value));
-    }
-    const qs = search.toString();
-    return `${baseUrl}${API_PREFIX}${route}${qs ? `?${qs}` : ""}`;
-  };
-
-  const headers = (extra?: Record<string, string>): Record<string, string> => ({
-    ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-    ...extra,
-  });
-
-  const send = async (target: string, init: RequestInit): Promise<Response> => {
-    let response: Response;
-    try {
-      response = await doFetch(target, init);
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      const reason = error instanceof Error ? error.message : String(error);
-      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
-      throw new ApiError(
-        0,
-        "network_error",
-        `Cannot reach the Agent Factory API at ${baseUrl}: ${cause?.message ?? reason}`,
-      );
-    }
-    if (!response.ok) throw await toApiError(response);
-    return response;
-  };
 
   async function request<S extends z.ZodType>(
     method: "GET" | "POST" | "PUT" | "DELETE",
@@ -413,10 +374,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     const hasBody = extra.body !== undefined;
     const response = await send(url(route, extra.query), {
       method,
-      headers: headers({
+      headers: {
         accept: "application/json",
         ...(hasBody ? { "content-type": "application/json" } : {}),
-      }),
+      },
       ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
       ...(extra.signal && { signal: extra.signal }),
     });
@@ -466,7 +427,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         armIdle();
         const response = await send(target(), {
           method: "GET",
-          headers: headers({ accept: "text/event-stream" }),
+          headers: { accept: "text/event-stream" },
           signal: attempt.signal,
         });
         if (!response.body) throw new Error("empty stream body");
@@ -549,18 +510,14 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     projects: () => request("GET", ROUTES.projects, z.array(projectSchema)),
     saveProject: (body) => request("POST", ROUTES.projects, projectSchema, { body }),
     deleteProject: async (id, version) => {
-      await request("DELETE", ROUTES.project(id), z.object({ ok: z.literal(true) }), {
+      await request("DELETE", ROUTES.project(id), okResponseSchema, {
         query: { version },
       });
     },
     projectSuggestions: (id) =>
       request("GET", ROUTES.projectSuggestions(id), projectSuggestionsSchema),
     dismissSuggestion: async (projectId, id) => {
-      await request(
-        "DELETE",
-        ROUTES.projectSuggestion(projectId, id),
-        z.object({ ok: z.literal(true) }),
-      );
+      await request("DELETE", ROUTES.projectSuggestion(projectId, id), okResponseSchema);
     },
     startSuggestion: (projectId, id, body) =>
       request("POST", ROUTES.startSuggestion(projectId, id), taskDetailSchema, { body }),
@@ -622,7 +579,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     uploadChatFile: (file, signal) =>
       request("POST", ROUTES.chatUploads, chatUploadSchema, { body: file, signal }),
     discardChatUpload: async (id) => {
-      await request("DELETE", ROUTES.chatUpload(id), z.object({ ok: z.literal(true) }));
+      await request("DELETE", ROUTES.chatUpload(id), okResponseSchema);
     },
     listEvents: (taskId, opts = {}) =>
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
@@ -660,7 +617,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     renameTask: (taskId, title) =>
       request("POST", ROUTES.title(taskId), taskDetailSchema, { body: { title } }),
     deleteTask: async (taskId) => {
-      await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
+      await request("DELETE", ROUTES.task(taskId), okResponseSchema);
     },
     githubStatus: () => request("GET", ROUTES.github, githubStatusSchema),
     addGitHubRepo: (slug) =>
@@ -668,7 +625,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     gitlabStatus: (opts = {}) =>
       request("GET", ROUTES.gitlab, gitlabStatusSchema, { query: { search: opts.search } }),
     setGitLabRepo: async (slug, added) => {
-      await request("PUT", ROUTES.gitlabRepos, z.object({ ok: z.literal(true) }), {
+      await request("PUT", ROUTES.gitlabRepos, okResponseSchema, {
         body: { slug, added },
       });
     },
@@ -688,24 +645,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       }
     },
   };
-}
-
-export async function toApiError(response: Response): Promise<ApiError> {
-  const text = await response.text().catch(() => "");
-  try {
-    const parsed = errorResponseSchema.safeParse(JSON.parse(text));
-    if (parsed.success) {
-      return new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
-    }
-  } catch {
-    // Not JSON (a proxy's HTML error page, for instance); fall through.
-  }
-  const snippet = text.trim().slice(0, 200);
-  return new ApiError(
-    response.status,
-    "http_error",
-    `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}${snippet ? `: ${snippet}` : ""}`,
-  );
 }
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {

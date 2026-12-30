@@ -1,6 +1,7 @@
 import {
   eventRenderer,
   followTask,
+  isAbortError,
   listAllEvents,
   renderOutcome,
   shortId,
@@ -68,7 +69,7 @@ export async function watchTask(
     for (const line of renderOutcome(task, ctx)) term.out(line);
     term.out(ctx.style.dim(followUpHint(task)));
   } catch (error) {
-    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+    if (!isAbortError(error)) throw error;
     term.out("");
     term.out(
       `Detached. The task keeps running on the server; rejoin with: af watch ${shortId(taskId)}`,
