@@ -1,7 +1,7 @@
 import { generateText } from "ai";
 import type { LanguageModel } from "../ports/model";
 import { traced } from "../ports/tracing";
-import type { SpokenFiles } from "./spoken-files";
+import { wordsOf, type SpokenFiles } from "./spoken-files";
 
 /** Text goes to the cleanup model in pieces about this long, each ending with a sentence. */
 const PIECE = 800;
@@ -53,7 +53,7 @@ export function dictationPieces(text: string): string[] {
 }
 
 /** Transcribers revise punctuation as they finish. The same words need no second request. */
-const spoken = (text: string) => (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).join(" ");
+const spoken = (text: string) => wordsOf(text).join(" ");
 
 /** Removes what people say but would not type. Any piece that cannot be cleaned stays as spoken. */
 export function dictationCleanUp(model: LanguageModel): CleanUp {
