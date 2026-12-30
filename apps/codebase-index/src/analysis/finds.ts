@@ -114,7 +114,7 @@ export function createFinds() {
     return next === text ? text : settle(next, path, depth + 1);
   }
 
-  /** Its own packages, tables and paths tie a repository to no other. Of topics it is both ends. */
+  /** A repository that uses its own packages, tables and paths only provides them. Of topics it is both ends. */
   function isOwn({ kind, key, role }: Link) {
     if (role === "provides" || kind === "topic") return false;
     const own = (part: string) => links.has(["provides", kind, part].join(" "));
