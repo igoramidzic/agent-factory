@@ -283,7 +283,7 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
         <Head>
           <Row>
             {columns.map(({ label, number }, index) => (
-              <Column key={index} className={cn("print:whitespace-normal", number && NUMBER)}>
+              <Column key={index} className={cn("whitespace-normal", number && NUMBER)}>
                 {label}
               </Column>
             ))}
