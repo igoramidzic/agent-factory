@@ -12,7 +12,7 @@ import type {
 } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Panel } from "@/components/page";
-import { Hint } from "@/components/state";
+import { Explained } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { Written } from "@/components/written";
@@ -158,9 +158,7 @@ export const Emoji = ({ name, count }: { name: string; count: number }) => (
 );
 
 export const Reason = ({ reason }: { reason: ReviewReason }) => (
-  <Hint text={REASONS[reason].text}>
-    <span className="underline decoration-dotted underline-offset-4">{REASONS[reason].label}</span>
-  </Hint>
+  <Explained text={REASONS[reason].text}>{REASONS[reason].label}</Explained>
 );
 
 /** Nothing on the page moves while no process looks after it. */

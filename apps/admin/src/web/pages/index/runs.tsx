@@ -29,7 +29,7 @@ import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { count, formatDuration, formatNumber } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { FOLLOW_MS, JOB, useJob } from "@/lib/job";
+import { FOLLOW_MS, goesOn, JOB, useJob } from "@/lib/job";
 import { to } from "@/lib/links";
 import { RUN_WORDS } from "@/lib/words";
 import { ResetDialog, ResetIcon } from "./reset-dialog";
@@ -40,7 +40,7 @@ export function RunsPage() {
   const { deployed, startsRuns } = useApp();
   const { data: job } = useJob();
   const starting = useStarting();
-  const mine = job?.state === "running" || job?.state === "stopping";
+  const mine = goesOn(job);
   const state = useApi<IndexState | null>(
     "/index",
     {},
@@ -70,7 +70,11 @@ export function RunsPage() {
             <>
               {!!index?.repositories && <Numbers index={index} />}
               {run || mine ? (
-                <InProgress run={run} working={index?.workingOn ?? []} job={job} />
+                <InProgress
+                  run={run}
+                  working={index?.workingOn ?? []}
+                  job={mine ? job : undefined}
+                />
               ) : (
                 <>
                   {!!job?.endedAt && <Ended job={job} followed={followed} />}
@@ -137,11 +141,11 @@ function InProgress({
 }: {
   run: Json<IndexRun> | null;
   working: Json<WorkingOn>[];
+  /** Its process, if this app started it. */
   job: Json<JobView> | undefined;
 }) {
   const client = useQueryClient();
   const { deployed } = useApp();
-  const mine = job?.state === "running" || job?.state === "stopping";
   const stop = useMutation({
     mutationFn: () => post<JobView>("/index/job/stop"),
     onSettled: () => client.invalidateQueries({ queryKey: JOB }),
@@ -156,14 +160,14 @@ function InProgress({
     <Section
       title="A run is in progress"
       description={
-        mine
+        job
           ? "It was started here. Closing this page does not stop it, and ending the admin app does."
           : deployed
             ? "The job runs by itself. Closing this page does not stop it."
             : "It was started elsewhere, so it can only be stopped there."
       }
       actions={
-        mine && (
+        job && (
           <Button
             variant="outline"
             disabled={stopping || stop.isPending}
@@ -243,7 +247,7 @@ function InProgress({
           </div>
         )}
       </Panel>
-      {mine && <JobLog lines={job.lines} live />}
+      {job && <JobLog lines={job.lines} live />}
     </Section>
   );
 }

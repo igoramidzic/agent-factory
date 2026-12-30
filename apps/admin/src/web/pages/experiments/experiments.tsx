@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { ExperimentRow, Listed } from "@af/admin-api";
+import { ROW_LINK } from "@/components/code";
 import { Progress } from "@/components/experiment-bits";
 import { Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -8,7 +9,7 @@ import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { handledIn, namesOf, sizeOf, titleOf } from "@/lib/experiments";
+import { countsOf, handledIn, namesOf, sizeOf, titleOf } from "@/lib/experiments";
 import { useFilters } from "@/lib/filters";
 import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -53,7 +54,7 @@ export function ExperimentsPage() {
                       <Link
                         to={to.experiment(row.id)}
                         data-row
-                        className="font-medium [overflow-wrap:anywhere] underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
+                        className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
                       >
                         {titleOf(row)}
                       </Link>
@@ -86,8 +87,7 @@ export function ExperimentsPage() {
 }
 
 function Done({ experiment: { trials, state } }: { experiment: Json<ExperimentRow> }) {
-  const over = trials.done + trials.failed;
-  const all = over + trials.running + trials.waiting;
+  const { over, all } = countsOf(trials);
   return (
     <div className="mt-1 grid max-w-36 gap-1 text-muted-foreground">
       <Progress trials={trials} state={state} label="How far it is" />

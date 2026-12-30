@@ -3,18 +3,18 @@ import { Bars, Durations, type Part } from "@/components/bars";
 import { Breakdown } from "@/components/breakdown";
 import { Change } from "@/components/change";
 import { Model } from "@/components/chat-bits";
-import { HostIcon, Slug } from "@/components/code";
-import { Choice, FilterRow } from "@/components/filters";
+import { Project } from "@/components/code";
+import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Columns, Nothing, Page, PageHeader, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import type { Series } from "@/components/timeline";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatMinutes, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
-import { calendar, MONTH, timeOf, TIMES } from "@/lib/periods";
+import { calendar, MONTH, timeOf } from "@/lib/periods";
 import { coveredWords } from "@/lib/words";
 
 type Data = Json<ReviewUsage>;
@@ -32,13 +32,7 @@ export function ReviewUsagePage() {
       />
       <OfArea area="reviews">
         <FilterRow>
-          <Choice
-            filters={filters}
-            name="time"
-            label="How far back"
-            options={TIMES}
-            standard={MONTH}
-          />
+          <TimeChoice filters={filters} standard={MONTH} />
         </FilterRow>
         <Loaded query={query}>
           {(usage) =>
@@ -101,7 +95,7 @@ function Report({ usage }: { usage: Data }) {
     <>
       <Numbers totals={totals} before={before} />
       <Bars title="Reviews" rows={periods} parts={REVIEWS} {...during} />
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <Bars
           title="Findings"
           description="What it wrote on requests, by how grave it is."
@@ -116,8 +110,8 @@ function Report({ usage }: { usage: Data }) {
           parts={TIME}
           {...during}
         />
-      </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      </Columns>
+      <Columns>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <Breakdown
             title="Requests that got a review"
@@ -172,12 +166,7 @@ function Report({ usage }: { usage: Data }) {
           none="No review was done in this time."
           rows={repositories.rows.map(({ provider, project, requests, reviews, findings }) => ({
             key: `${provider} ${project}`,
-            label: (
-              <span className="flex min-w-0 items-start gap-2">
-                <HostIcon provider={provider} className="mt-0.5" />
-                <Slug>{project}</Slug>
-              </span>
-            ),
+            label: <Project provider={provider} project={project} />,
             hint: `${count(requests, "request")}, ${count(findings, "finding")}`,
             share: reviews / busiest,
             value: count(reviews, "review"),
@@ -187,7 +176,7 @@ function Report({ usage }: { usage: Data }) {
             `The busiest ${formatNumber(repositories.rows.length)} of ${formatNumber(repositories.total)}.`
           }
         />
-      </div>
+      </Columns>
       {totals.tokens && (
         <Bars
           title="Tokens"

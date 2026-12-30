@@ -2,11 +2,11 @@ import type { ReviewFailures, ReviewOutcomes } from "@af/admin-api";
 import { Bars, type Part } from "@/components/bars";
 import { Breakdown, Causes } from "@/components/breakdown";
 import { Change, ShareChange } from "@/components/change";
-import { HostIcon, RequestLink, Slug } from "@/components/code";
-import { Choice, FilterRow } from "@/components/filters";
+import { Project, RequestLink } from "@/components/code";
+import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Columns, Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -14,7 +14,7 @@ import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { calendar, MONTH, timeOf, TIMES } from "@/lib/periods";
+import { calendar, MONTH, timeOf } from "@/lib/periods";
 import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
 
 type Data = Json<ReviewFailures>;
@@ -34,13 +34,7 @@ export function ReviewFailuresPage() {
       />
       <OfArea area="reviews">
         <FilterRow>
-          <Choice
-            filters={filters}
-            name="time"
-            label="How far back"
-            options={TIMES}
-            standard={MONTH}
-          />
+          <TimeChoice filters={filters} standard={MONTH} />
         </FilterRow>
         <Loaded query={query}>
           {(data) =>
@@ -115,7 +109,7 @@ function Report({ data }: { data: Data }) {
         {...calendar(unit)}
         more={[{ label: "Done at once", value: ({ done }) => formatNumber(done) }]}
       />
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <Causes
           title="Why tries failed"
           none="No try failed in this time."
@@ -139,12 +133,7 @@ function Report({ data }: { data: Data }) {
           none="It did not give up on any review in this time."
           rows={repositories.rows.map(({ provider, project, failed, reviews }) => ({
             key: `${provider} ${project}`,
-            label: (
-              <span className="flex min-w-0 items-start gap-2">
-                <HostIcon provider={provider} className="mt-0.5" />
-                <Slug>{project}</Slug>
-              </span>
-            ),
+            label: <Project provider={provider} project={project} />,
             hint: `${formatShare(failed, failed + reviews)} of ${count(failed + reviews, "review")}`,
             share: failed / worst,
             value: formatNumber(failed),
@@ -155,7 +144,7 @@ function Report({ data }: { data: Data }) {
             `The first ${formatNumber(repositories.rows.length)} of ${formatNumber(repositories.total)}.`
           }
         />
-      </div>
+      </Columns>
       {latest.length > 0 && (
         <Section title="The last ones it gave up on">
           <Panel>

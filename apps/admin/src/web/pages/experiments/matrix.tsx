@@ -14,7 +14,7 @@ import { shadeOf } from "@/components/experiment-bits";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, namesOf } from "@/lib/experiments";
+import { contenderKey, grouped, namesOf } from "@/lib/experiments";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -39,11 +39,7 @@ export function Matrix({
 }) {
   const name = namesOf(models);
   const several = new Set(cases.map(({ codebase }) => codebase)).size > 1;
-  const tries = new Map<string, Trial[]>();
-  for (const cell of cells) {
-    const key = `${cell.caseId} ${contenderKey(cell)}`;
-    tries.set(key, [...(tries.get(key) ?? []), cell]);
-  }
+  const tries = grouped(cells, (cell) => `${cell.caseId} ${contenderKey(cell)}`);
   return (
     <Section
       title={title}

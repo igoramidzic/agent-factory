@@ -5,7 +5,7 @@ import { LINK } from "@/components/code";
 import { ContenderName, formatRate, Promised, shadeOf } from "@/components/experiment-bits";
 import { Loaded } from "@/components/loaded";
 import { Page, PageHeader, Panel, Section } from "@/components/page";
-import { Prose } from "@/components/prose";
+import { PARAGRAPH, Prose } from "@/components/prose";
 import { SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -21,7 +21,6 @@ import { Change } from "./change";
 type Detail = Json<TestCaseDetail>;
 
 const ABOVE = { label: "Test pull requests", to: to.tests() };
-const TEXT = "max-w-3xl leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 export function TestPage() {
   const [params] = useSearchParams();
@@ -68,7 +67,7 @@ function Test({ test }: { test: Detail }) {
                   <h3 className="font-medium [overflow-wrap:anywhere]">
                     <Prose>{bug.title}</Prose>
                   </h3>
-                  <p className={TEXT}>
+                  <p className={PARAGRAPH}>
                     <Prose>{bug.problem}</Prose>
                   </p>
                   {bug.promise && <Promised>{bug.promise}</Promised>}
@@ -123,7 +122,7 @@ function Test({ test }: { test: Detail }) {
       )}
       <Section title="The request" description={`By ${request.author}, from ${request.branch}.`}>
         <Panel className="p-4">
-          <p className={TEXT}>
+          <p className={PARAGRAPH}>
             <Words
               text={request.description.trim() || "It has no description."}
               planted={planted}
@@ -147,7 +146,7 @@ function Test({ test }: { test: Detail }) {
                   <p className="max-w-3xl font-medium [overflow-wrap:anywhere]">
                     <Prose>{claim}</Prose>
                   </p>
-                  <p className={cn(TEXT, "text-muted-foreground")}>
+                  <p className={cn(PARAGRAPH, "text-muted-foreground")}>
                     <Prose>{because}</Prose>
                   </p>
                 </li>
@@ -181,7 +180,7 @@ function Test({ test }: { test: Detail }) {
                     <Written>{`${finding.path}:${finding.line}`}</Written>
                   </p>
                   {finding.because && (
-                    <p className={cn(TEXT, "text-muted-foreground")}>
+                    <p className={cn(PARAGRAPH, "text-muted-foreground")}>
                       <Prose>{finding.because}</Prose>
                     </p>
                   )}

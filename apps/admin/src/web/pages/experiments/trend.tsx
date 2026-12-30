@@ -6,7 +6,16 @@ import { ContenderName } from "@/components/experiment-bits";
 import { Plot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, differenceOf, listOf, namesOf, runsOf, shortName } from "@/lib/experiments";
+import {
+  contenderKey,
+  differenceOf,
+  grouped,
+  listOf,
+  namesOf,
+  runsOf,
+  shortName,
+  tokensOf,
+} from "@/lib/experiments";
 import { formatDate, formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { overTime, scores } from "@/lib/scale";
@@ -18,11 +27,10 @@ const dayOf = ({ at }: Past) => formatDate(at, { year: "numeric" });
 
 /** The scores of each model, one for each experiment. */
 export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }) {
-  const models = new Map<string, Past[]>();
-  for (const score of past)
-    models.set(contenderKey(score), [...(models.get(contenderKey(score)) ?? []), score]);
   const last = (scores: Past[]) => scores.at(-1)!;
-  const rows = [...models.values()].sort((a, b) => last(b).at.localeCompare(last(a).at));
+  const rows = [...grouped(past, contenderKey).values()].sort((a, b) =>
+    last(b).at.localeCompare(last(a).at),
+  );
   // A single score is in the ranking. There is nothing to see of it over time.
   const several = rows.filter((mine) => mine.length > 1);
   const name = namesOf(rows.map(last));
@@ -66,9 +74,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                   </span>
                 </Cell>
                 <Cell className={NUMBER}>{score.cases}</Cell>
-                <Cell className={NUMBER}>
-                  {formatShort(score.tokens.input + score.tokens.output)}
-                </Cell>
+                <Cell className={NUMBER}>{formatShort(tokensOf(score))}</Cell>
                 <Cell className="text-muted-foreground">
                   {score.judge && shortName(score.judge)}
                 </Cell>
@@ -111,7 +117,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                           label: `or between ${Math.round(past.score.low)} and ${Math.round(past.score.high)}`,
                         },
                         {
-                          value: formatShort(past.tokens.input + past.tokens.output),
+                          value: formatShort(tokensOf(past)),
                           label: "tokens a review",
                         },
                         { value: formatNumber(past.cases), label: "pull requests" },

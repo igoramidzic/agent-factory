@@ -4,6 +4,7 @@ import type { Setup } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { Json } from "@/lib/api";
+import { grouped } from "@/lib/experiments";
 import { count, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -12,14 +13,12 @@ type Test = Json<Setup>["cases"][number];
 const SIZES = "The same bugs in ever larger changes";
 
 /** The pull requests by codebase. Those that only differ in their size stand apart, at the end. */
-function groupsOf(cases: Test[]) {
-  const groups = new Map<string, Test[]>();
-  for (const test of cases.toSorted((a, b) => Number(a.size !== null) - Number(b.size !== null))) {
-    const name = test.size === null ? test.codebase : SIZES;
-    groups.set(name, [...(groups.get(name) ?? []), test]);
-  }
-  return [...groups];
-}
+const groupsOf = (cases: Test[]) => [
+  ...grouped(
+    cases.toSorted((a, b) => Number(a.size !== null) - Number(b.size !== null)),
+    ({ size, codebase }) => (size === null ? codebase : SIZES),
+  ),
+];
 
 export function CaseChoice({
   cases,

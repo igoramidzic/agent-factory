@@ -6,7 +6,15 @@ import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { conclusionOf, leftOf, modelsOf, shortName, sizeOf, titleOf } from "@/lib/experiments";
+import {
+  conclusionOf,
+  countsOf,
+  leftOf,
+  modelsOf,
+  shortName,
+  sizeOf,
+  titleOf,
+} from "@/lib/experiments";
 import { formatMinutes, formatNumber, formatShort } from "@/lib/format";
 import { experimentWord } from "@/lib/words";
 import { Continue, ExperimentActions } from "./actions";
@@ -139,8 +147,7 @@ function Status({ experiment }: { experiment: Detail }) {
   const { trials, state, stopped, kind, used, tokenLimit } = experiment;
   const { data: runner } = useRunner();
   const { text, ...word } = experimentWord(experiment);
-  const over = trials.done + trials.failed;
-  const all = over + trials.running + trials.waiting;
+  const { over, all } = countsOf(trials);
   const left = state === "running" && !stopped && runner ? leftOf(experiment, runner.atOnce) : null;
   return (
     <Panel className="grid gap-3 p-4">

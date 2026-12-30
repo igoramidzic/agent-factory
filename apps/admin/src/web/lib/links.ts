@@ -33,38 +33,36 @@ export const HOSTS = { github: "GitHub", gitlab: "GitLab" } as const;
 
 export type RepositoryTab = "names" | "answers";
 
+/** A page whose filters can be in its address. */
+const list = (path: string) => (query?: Record<string, string | undefined>) => address(path, query);
+
 export const to = {
   overview: "/",
-  repositories: (query?: Record<string, string | undefined>) =>
-    address("/index/repositories", query),
+  repositories: list("/index/repositories"),
   repository: (id: string, tab?: RepositoryTab) => address(`/index/repositories/${id}`, { tab }),
-  names: (query?: Record<string, string | undefined>) => address("/index/names", query),
+  names: list("/index/names"),
   name: ({ kind, key }: { kind: SharedKind; key: string }) => address("/index/name", { kind, key }),
-  answers: (query?: Record<string, string | undefined>) => address("/index/answers", query),
+  answers: list("/index/answers"),
   runs: "/index/runs",
   indexSettings: "/index/settings",
   queue: "/reviews",
-  reviews: (query?: Record<string, string | undefined>) => address("/reviews/all", query),
+  reviews: list("/reviews/all"),
   review: (id: string) => `/reviews/request/${id}`,
-  findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
+  findings: list("/reviews/findings"),
   feedback: "/reviews/feedback",
   reviewUsage: "/reviews/usage",
   reviewFailures: "/reviews/failures",
   watchedRepositories: "/reviews/repositories",
   reviewSettings: "/reviews/settings",
-  experiments: (query?: Record<string, string | undefined>) =>
-    address("/reviews/experiments", query),
-  newExperiment: (query?: Record<string, string | undefined>) =>
-    address("/reviews/experiments/new", query),
+  experiments: list("/reviews/experiments"),
+  newExperiment: list("/reviews/experiments/new"),
   experiment: (id: string) => `/reviews/experiments/${id}`,
   trial: (id: string) => `/reviews/experiments/trial/${id}`,
   models: "/reviews/experiments/models",
-  tests: (query?: Record<string, string | undefined>) =>
-    address("/reviews/experiments/tests", query),
+  tests: list("/reviews/experiments/tests"),
   /** Its ID has a slash in it. */
   test: (id: string) => address("/reviews/experiments/test", { id }),
-  grading: (query?: Record<string, string | undefined>) =>
-    address("/reviews/experiments/grading", query),
+  grading: list("/reviews/experiments/grading"),
   chats: "/chats",
   usage: "/chats/usage",
   chatFailures: "/chats/failures",

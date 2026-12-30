@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { formatNumber } from "@/lib/format";
 import { PAGE, type Filters } from "@/lib/filters";
+import { TIMES } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 
 export const FilterRow = ({ children }: { children: ReactNode }) => (
@@ -94,6 +95,10 @@ export interface Option {
   count?: number;
 }
 
+/** Those that have a word each, in the order of the words. */
+export const optionsOf = (words: Record<string, { label: string }>): Option[] =>
+  Object.entries(words).map(([value, { label }]) => ({ value, label }));
+
 /** One of several, or all of them. */
 export function Pick({
   filters,
@@ -161,6 +166,11 @@ export function Choice({
     />
   );
 }
+
+/** The time that a report is about. */
+export const TimeChoice = (given: { filters: Pick<Filters, "get" | "set">; standard: string }) => (
+  <Choice {...given} name="time" label="How far back" options={TIMES} />
+);
 
 /** The same where the address does not keep what was chosen, as in a form. */
 export function Segments({

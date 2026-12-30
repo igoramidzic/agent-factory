@@ -3,10 +3,10 @@ import { Bars, Durations, type Part } from "@/components/bars";
 import { Breakdown, Causes } from "@/components/breakdown";
 import { Change, ShareChange } from "@/components/change";
 import { Model } from "@/components/chat-bits";
-import { Choice, FilterRow } from "@/components/filters";
+import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Columns, Nothing, Page, PageHeader, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import type { Series } from "@/components/timeline";
 import { Ago } from "@/components/time";
@@ -14,7 +14,7 @@ import { address, useApi, type Json } from "@/lib/api";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
-import { calendar, MONTH, timeOf, TIMES } from "@/lib/periods";
+import { calendar, MONTH, timeOf } from "@/lib/periods";
 import { COMMAND_FAILURES, FAILURES } from "@/lib/words";
 
 type Data = Json<Failures>;
@@ -32,13 +32,7 @@ export function ChatFailuresPage() {
       />
       <OfArea area="chats">
         <FilterRow>
-          <Choice
-            filters={filters}
-            name="time"
-            label="How far back"
-            options={TIMES}
-            standard={MONTH}
-          />
+          <TimeChoice filters={filters} standard={MONTH} />
         </FilterRow>
         <Loaded query={query}>
           {(data) =>
@@ -136,7 +130,7 @@ function Report({ data }: { data: Data }) {
           },
         ]}
       />
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <Causes
             title="Why answers failed"
@@ -197,8 +191,8 @@ function Report({ data }: { data: Data }) {
           />
           <Pushes pushes={pushes} />
         </div>
-      </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      </Columns>
+      <Columns>
         <Durations
           title="Until the first words"
           description="From the message to the first words of the answer."
@@ -213,7 +207,7 @@ function Report({ data }: { data: Data }) {
           parts={WHOLE}
           {...during}
         />
-      </div>
+      </Columns>
     </>
   );
 }

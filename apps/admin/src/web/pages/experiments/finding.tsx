@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import type { Ruling, TestedBug, TrialFinding } from "@af/admin-api";
-import { Prose } from "@/components/prose";
+import { PARAGRAPH, Prose } from "@/components/prose";
 import { Refusal } from "@/components/refusal";
 import { SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
@@ -15,8 +15,6 @@ import { useChange } from "./actions";
 
 type Finding = Json<TrialFinding>;
 type Bug = Pick<TestedBug, "id" | "title">;
-
-const TEXT = "max-w-3xl leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** What a model found in a test, what the judge made of it, and what a person says to that. */
 export function GradedFindingCard({
@@ -47,11 +45,11 @@ export function GradedFindingCard({
         <Written>{`${path}:${line}`}</Written>
         {children}
       </p>
-      <p className={TEXT}>
+      <p className={PARAGRAPH}>
         <Prose>{problem}</Prose>
       </p>
       {fix && (
-        <p className={TEXT}>
+        <p className={PARAGRAPH}>
           <span className="text-muted-foreground">What to do: </span>
           <Prose>{fix}</Prose>
         </p>

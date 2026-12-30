@@ -1,13 +1,12 @@
 /** Parts that several pages about experiments show. */
 
 import type { Contender, ExperimentState, Runner, Score, Share, TrialStatus } from "@af/admin-api";
-import type { ReactNode } from "react";
 import { Model } from "@/components/chat-bits";
 import { Panel } from "@/components/page";
 import { Prose } from "@/components/prose";
-import { Hint } from "@/components/state";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
+import { countsOf } from "@/lib/experiments";
 import { formatNumber, formatShare } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -108,8 +107,7 @@ export function Progress({
   label: string;
   className?: string;
 }) {
-  const over = trials.done + trials.failed;
-  const all = over + trials.running + trials.waiting;
+  const { over, all } = countsOf(trials);
   return (
     <div
       role="progressbar"
@@ -126,13 +124,6 @@ export function Progress({
     </div>
   );
 }
-
-/** What a name of a column means, on hover and for a screen reader. */
-export const Explained = ({ text, children }: { text: ReactNode; children: ReactNode }) => (
-  <Hint text={text}>
-    <span className="underline decoration-dotted underline-offset-4">{children}</span>
-  </Hint>
-);
 
 export const useRunner = () => useApi<Runner>("/experiments/runner", {}, { every: 10_000 });
 

@@ -14,6 +14,25 @@ const Title = ({ title, description }: { title: string; description?: ReactNode 
   </div>
 );
 
+/** What else there is to say, under the rows. */
+export const Below = ({ children }: { children: ReactNode }) =>
+  children && <p className="border-t px-4 py-2.5 text-muted-foreground">{children}</p>;
+
+/** The first rows of a long list, and what brings the others. */
+export function useFirst<T>(rows: T[], first: number): { shown: T[]; more: ReactNode } {
+  const [all, setAll] = useState(false);
+  return {
+    shown: all ? rows : rows.slice(0, first),
+    more: rows.length > first && (
+      <div className="border-t px-4 py-2">
+        <Button variant="link" className="px-0" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${formatNumber(rows.length)}`}
+        </Button>
+      </div>
+    ),
+  };
+}
+
 /** What went wrong, how often, and whether it still does. */
 export function Causes({
   title,
@@ -59,7 +78,7 @@ export function Causes({
       ) : (
         <Nothing>{none}</Nothing>
       )}
-      {below && <p className="border-t px-4 py-2.5 text-muted-foreground">{below}</p>}
+      <Below>{below}</Below>
     </Panel>
   );
 }
@@ -89,39 +108,31 @@ export function Breakdown({
   none?: string;
   below?: ReactNode;
 }) {
-  const [all, setAll] = useState(false);
+  const { shown, more } = useFirst(rows, FIRST);
   return (
     <Panel>
       <Title title={title} description={description} />
       {rows.length ? (
         <ul className="divide-y">
-          {(all ? rows : rows.slice(0, FIRST)).map(
-            ({ key, label, hint, share, value, className }) => (
-              <li
-                key={key}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(3rem,25%)_5.5rem] items-center gap-3 px-4 py-2.5"
-              >
-                <span className="grid min-w-0 gap-0.5">
-                  <span className="[overflow-wrap:anywhere]">{label}</span>
-                  {hint && <span className="text-muted-foreground">{hint}</span>}
-                </span>
-                <ShareBar share={share} className={className} />
-                <span className={NUMBER}>{value}</span>
-              </li>
-            ),
-          )}
+          {shown.map(({ key, label, hint, share, value, className }) => (
+            <li
+              key={key}
+              className="grid grid-cols-[minmax(0,1fr)_minmax(3rem,25%)_5.5rem] items-center gap-3 px-4 py-2.5"
+            >
+              <span className="grid min-w-0 gap-0.5">
+                <span className="[overflow-wrap:anywhere]">{label}</span>
+                {hint && <span className="text-muted-foreground">{hint}</span>}
+              </span>
+              <ShareBar share={share} className={className} />
+              <span className={NUMBER}>{value}</span>
+            </li>
+          ))}
         </ul>
       ) : (
         <Nothing>{none}</Nothing>
       )}
-      {rows.length > FIRST && (
-        <div className="border-t px-4 py-2">
-          <Button variant="link" className="px-0" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${formatNumber(rows.length)}`}
-          </Button>
-        </div>
-      )}
-      {below && <p className="border-t px-4 py-2.5 text-muted-foreground">{below}</p>}
+      {more}
+      <Below>{below}</Below>
     </Panel>
   );
 }
