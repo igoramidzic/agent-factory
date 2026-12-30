@@ -308,6 +308,16 @@ it("goes when the chat goes on, but not while the person is writing more", async
   expect(question()).toBeNull();
 });
 
+it("never asks where the browser cannot remember that it did", async () => {
+  const off = () => {
+    throw new Error("Storage is off");
+  };
+  vi.stubGlobal("localStorage", { getItem: off, setItem: off, removeItem: off, clear: () => {} });
+  await openChat();
+  await wait();
+  expect(question()).toBeNull();
+});
+
 it("does not ask someone who is writing, or who has rated a response", async () => {
   const { user, page } = await openChat();
   await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "And");
