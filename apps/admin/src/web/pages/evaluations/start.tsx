@@ -1,7 +1,7 @@
 import { PlayIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Contender, Setup } from "@af/admin-api";
-import { useRunner } from "@/components/evaluation-bits";
+import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
@@ -60,6 +60,14 @@ export function Start({
         )}
       </div>
       <dl className="grid gap-1.5 border-t pt-4 max-xl:hidden">
+        {judge && setup.instructions && (
+          <Line label="Instructions">
+            <InstructionsLink version={setup.instructions.version} />
+            {!setup.instructions.evaluations && (
+              <span className="block text-warning">not tried yet</span>
+            )}
+          </Line>
+        )}
         {judge && <Line label="Judge">{shortName(judge)}</Line>}
         <Line label="Token limit">
           {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}

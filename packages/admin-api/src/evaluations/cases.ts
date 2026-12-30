@@ -3,6 +3,7 @@
 import { reviewDiff, type ReviewDiff } from "@af/core";
 import {
   reviewCases,
+  type CaseGroup,
   type Codebase,
   type KnownClaim,
   type PlantedBug,
@@ -25,6 +26,7 @@ import {
 
 export interface TestCase {
   id: string;
+  group: CaseGroup;
   codebase: Codebase;
   title: string;
   lines: { added: number; removed: number };
@@ -86,6 +88,7 @@ const foundIn = (trials: Trial[], bug: string): Share => ({
 function caseWith(test: ReviewCase, trials: Trial[]): TestCase {
   return {
     id: test.id,
+    group: test.group,
     codebase: test.codebase,
     title: test.request.title,
     lines: test.lines,

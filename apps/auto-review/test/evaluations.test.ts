@@ -16,7 +16,9 @@ import {
   workOff,
   type EvaluationsInput,
 } from "../src/evaluations/run";
+import { JUDGE } from "../src/evaluations/judge";
 import { TrialStore, type TrialRun } from "../src/evaluations/store";
+import { REVIEWER } from "../src/reviewer";
 import { reviewDatabase } from "./database";
 import { CASE, CLEAN, finding, players, type Script } from "./shop";
 
@@ -616,8 +618,24 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
     const { store, pool } = await setup();
     await store.tell({ model: "one", effort: "low", evaluations: 0 });
     await store.tell({ model: "two", effort: "high", evaluations: 3 });
-    const { rows } = await pool.query("SELECT model,effort,evaluations FROM settings");
-    expect(rows).toEqual([{ model: "two", effort: "high", evaluations: 3 }]);
+    const { rows } = await pool.query(
+      `SELECT model,effort,evaluations,reviewer_version,judge_version FROM settings`,
+    );
+    expect(rows).toEqual([
+      {
+        model: "two",
+        effort: "high",
+        evaluations: 3,
+        reviewer_version: REVIEWER.version,
+        judge_version: JUDGE.version,
+      },
+    ]);
+    // The text stays, for whoever wants to know later what a version was.
+    const told = await pool.query("SELECT version,kind,parts FROM instructions ORDER BY kind DESC");
+    expect(told.rows).toEqual([
+      { ...REVIEWER, kind: "reviewer" },
+      { ...JUDGE, kind: "judge" },
+    ]);
   });
 });
 

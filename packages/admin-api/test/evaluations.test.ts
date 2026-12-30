@@ -64,6 +64,7 @@ function worker(look: Partial<ReturnType<EvaluationWorker["look"]>> = {}) {
     look: () => state,
     prepare: vi.fn(async () => undefined),
     wake: vi.fn(() => void (state.running = true)),
+    tell: vi.fn(async () => undefined),
   };
 }
 
@@ -281,7 +282,6 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       state: "running",
       trials: { waiting: 1, running: 1, done: 5, failed: 1 },
       tokenLimit: 90_000,
-      mixed: false,
       judges: [],
       misjudged: [],
       // Four with 1,000 and 100, one with 3,000 and 500, and the judge of each.
@@ -335,8 +335,8 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       { found: 1 },
       { test: CLEAN, version: "older", reviewer_version: "r2" },
     ]);
-    const { mixed, cases } = await detail(id);
-    expect(mixed).toBe(true);
+    const { instructions, cases } = await detail(id);
+    expect(instructions).toEqual({ reviewer: ["r1", "r2"], judge: ["j1"] });
     expect(cases.map(({ id, changed }) => [id, changed]).sort()).toEqual(
       [
         [FIRST.id, false],

@@ -13,11 +13,13 @@ import {
   allTokens,
   contenderKey,
   hasTrials,
+  TOLD,
   trialRows,
   trialsWhere,
   TRIAL_STATUS,
   type Contender,
   type EvaluationKind,
+  type InstructionsFor,
   type Obstacle,
   type Shortfall,
   type Trial,
@@ -41,6 +43,8 @@ export interface Evaluation {
   id: string;
   name: string;
   kind: EvaluationKind;
+  /** The versions of what its models were told. With more than one, that changed while it ran. */
+  instructions: Record<InstructionsFor, string[]>;
   /** The model that grades. Null when models are tried as judges. */
   judge: string | null;
   startedBy: string | null;
@@ -100,8 +104,6 @@ export interface EvaluationDetail extends Evaluation {
   misjudged: Misjudged[];
   /** What the judge used, which no model that was tried did. */
   judgeTokens: Tokens;
-  /** What the reviewer was told changed while it ran, so that its trials are not all alike. */
-  mixed: boolean;
 }
 
 const LIST = 20;
@@ -115,6 +117,7 @@ const EVALUATIONS = `evaluations e CROSS JOIN LATERAL (
   SELECT jsonb_build_object(${(["waiting", "running", "done", "failed"] as const)
     .map((status) => `'${status}',count(*) FILTER (WHERE ${TRIAL_STATUS}='${status}')`)
     .join(",")}) AS trials,max(t.finished_at) AS "lastAt",
+    ${TOLD} AS instructions,
     coalesce(sum(t.input_tokens+t.output_tokens+t.judge_input_tokens+t.judge_output_tokens
       +t.lost_tokens),0)::float8 AS used
   FROM trials t WHERE t.evaluation_id=e.id) c`;
@@ -200,24 +203,32 @@ function casesOf(trials: Trial[]): EvaluationCase[] {
     .sort((a, b) => (a.size ?? -1) - (b.size ?? -1) || (a.id < b.id ? -1 : 1));
 }
 
+const GONE = "There is no such evaluation. Somebody may have deleted it.";
+
+/** An evaluation as it is now, with its trials. */
+export async function evaluationIn(
+  db: Query,
+  { id, works }: { id: string; works: boolean },
+): Promise<{ evaluation: Evaluation; trials: Trial[] }> {
+  const [evaluation] = await trialRows<Evaluation>(
+    db,
+    `SELECT ${EVALUATION} FROM ${EVALUATIONS} WHERE e.id=$1`,
+    [id],
+  );
+  if (!evaluation) throw new NotFound(GONE);
+  return { evaluation: asItIs(evaluation, works), trials: await trialsWhere(db, "e.id=$1", [id]) };
+}
+
 export async function describeEvaluation(
   database: Database,
-  { id, works }: { id: string; works: boolean },
+  one: { id: string; works: boolean },
 ): Promise<EvaluationDetail> {
   return database.read("reviews", async (db) => {
-    const [evaluation] = await trialRows<Evaluation>(
-      db,
-      `SELECT ${EVALUATION} FROM ${EVALUATIONS} WHERE e.id=$1`,
-      [id],
-    );
-    if (!evaluation)
-      throw new NotFound("There is no such evaluation. Somebody may have deleted it.");
-    const trials = await trialsWhere(db, "e.id=$1", [id]);
+    const { evaluation, trials } = await evaluationIn(db, one);
     const judging = evaluation.kind === "judges";
     const known = judging ? await knownIn(db, trials) : [];
-    const versions = trials.flatMap(({ reviewer }) => (reviewer ? [reviewer] : []));
     return {
-      ...asItIs(evaluation, works),
+      ...evaluation,
       results: judging ? [] : resultsOf(trials),
       cases: casesOf(trials),
       cells: trials.map(
@@ -237,7 +248,6 @@ export async function describeEvaluation(
       judges: judging ? judgesOf(trials, known) : [],
       misjudged: misjudgedOf(known),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),
-      mixed: new Set(versions).size > 1,
     };
   });
 }
@@ -294,8 +304,8 @@ export async function createEvaluation(
   return database.change("reviews", async (db) => {
     if (!works) await leave(db);
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO evaluations(name,kind,judge,started_by,token_limit) VALUES($1,$2,$3,$4,$5)
-       RETURNING id`,
+      `INSERT INTO evaluations(name,kind,judge,started_by,token_limit)
+       VALUES($1,$2,$3,$4,$5) RETURNING id`,
       [name, kind, judging ? null : judge, by, tokenLimit],
     );
     const { id } = rows[0]!;
@@ -337,7 +347,7 @@ async function held(db: Query, id: string) {
     `SELECT ${EVALUATION} FROM ${EVALUATIONS} WHERE e.id=$1`,
     [id],
   );
-  if (!rows[0]) throw new NotFound("There is no such evaluation. Somebody may have deleted it.");
+  if (!rows[0]) throw new NotFound(GONE);
   return rows[0];
 }
 

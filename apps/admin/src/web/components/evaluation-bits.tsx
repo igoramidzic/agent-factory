@@ -1,13 +1,17 @@
 /** Parts that several pages about evaluations show. */
 
+import { Link } from "react-router";
 import type { Contender, EvaluationState, Runner, Score, Share, TrialStatus } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
+import { LINK, ROW_LINK } from "@/components/code";
 import { Panel } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
 import { countsOf } from "@/lib/evaluations";
 import { formatNumber, formatShare } from "@/lib/format";
+import { useVersionNames } from "@/lib/instructions";
+import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 
 /** A model that takes part, with how much it thinks. */
@@ -31,6 +35,38 @@ export function ContenderName({
     </span>
   );
 }
+
+/** What a model was told, by the day on which that was new. */
+export function InstructionsLink({
+  version,
+  row,
+  exact,
+}: {
+  version: string;
+  row?: boolean;
+  /** Shows its ID as well. */
+  exact?: boolean;
+}) {
+  const nameOf = useVersionNames();
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-2">
+      <Link
+        to={to.instructionsVersion(version)}
+        title={version}
+        data-row={row || undefined}
+        className={cn("whitespace-nowrap", row ? cn("font-medium", ROW_LINK) : LINK)}
+      >
+        {nameOf ? nameOf(version) : "…"}
+      </Link>
+      {exact && <VersionId>{version}</VersionId>}
+    </span>
+  );
+}
+
+/** Changes with anything that a model is told and given. */
+export const VersionId = ({ children }: { children: string }) => (
+  <span className="font-mono text-[0.8125rem] text-muted-foreground">{children}</span>
+);
 
 /** What the author of a change says of it, and what is not so. */
 export const Promised = ({ children }: { children: string }) => (

@@ -82,6 +82,8 @@ ALTER TABLE auto_review.choice OWNER TO "<new user>";
 ALTER TABLE auto_review.evaluations OWNER TO "<new user>";
 ALTER TABLE auto_review.trials OWNER TO "<new user>";
 ALTER TABLE auto_review.trial_findings OWNER TO "<new user>";
+ALTER TABLE auto_review.instructions OWNER TO "<new user>";
+ALTER TABLE auto_review.targets OWNER TO "<new user>";
 ALTER TABLE auto_review.settings OWNER TO "<new user>";
 ALTER TABLE auto_review.schema_migrations OWNER TO "<new user>";
 ```

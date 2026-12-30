@@ -5,13 +5,19 @@ import type {
   Evaluation,
   EvaluationCase,
   EvaluationDetail,
+  EvaluationRef,
   EvaluationRow,
   GradedFinding,
   Grading,
+  GroupResult,
+  InstructionsDetail,
+  InstructionsVersion,
   JudgeResult,
+  KnownVersion,
   Misjudged,
   ModelResult,
   PastScore,
+  Report,
   Runner,
   Setup,
   SizeResult,
@@ -29,8 +35,23 @@ export const HAIKU: Contender = { model: "anthropic:claude-haiku-5-5", effort: "
 export const SONNET: Contender = { model: "anthropic:claude-sonnet-5-6", effort: "low" };
 export const OPUS: Contender = { model: "anthropic:claude-opus-5-6", effort: "low" };
 
-const share = (count: number, of: number) => ({ count, of });
+export const share = (count: number, of: number) => ({ count, of });
 const none = share(0, 0);
+
+export const group = (
+  name: GroupResult["group"],
+  more: Partial<Json<GroupResult>> = {},
+): Json<GroupResult> => ({
+  group: name,
+  reviews: 10,
+  cases: 10,
+  score: { value: 80, low: 70, high: 90 },
+  bugs: share(12, 15),
+  falseAlarms: 0.2,
+  unfinished: 0,
+  tokens: { input: 30_000, cached: 20_000, output: 2000 },
+  ...more,
+});
 
 export const result = (
   contender: Contender,
@@ -64,6 +85,7 @@ export const result = (
   unfinished: 0,
   tokens: { input: 30_000, cached: 20_000, output: 2000 },
   seconds: 24,
+  groups: [group("standard")],
   sizes: [],
   handles: null,
   replaced: [],
@@ -122,6 +144,7 @@ const evaluation: Json<Evaluation> = {
   id: "e1",
   name: "Which one?",
   kind: "reviews",
+  instructions: { reviewer: ["r2"], judge: ["j1"] },
   judge: OPUS.model,
   startedBy: "Ada",
   createdAt: ago(3.5 * HOUR),
@@ -163,7 +186,6 @@ export const evaluationDetail = (
   judges: [],
   misjudged: [],
   judgeTokens: { input: 90_000, cached: 0, output: 10_000 },
-  mixed: false,
   ...more,
 });
 
@@ -274,6 +296,7 @@ export const testCase = (id: string, more: Partial<Json<TestCase>> = {}): Json<T
   lines: { added: 30, removed: 10 },
   files: 3,
   size: null,
+  group: "standard",
   codebase: { id: "shop", name: "Shop", language: "TypeScript", about: "Sells things" },
   bugs: BUGS.map((bug, index) => ({ ...bug, found: share(4 - 4 * index, 4) })),
   reviews: 4,
@@ -390,13 +413,14 @@ export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
   efforts: ["low", "medium", "high"],
   most: 100,
   inUse: SONNET,
+  instructions: { version: "r2", evaluations: 1 },
   judge: OPUS.model,
   cases: [
     ...[
       { id: "shop/a", codebase: "Shop", title: "Add the tax", lines: 40, bugs: 2, labelled: 4 },
       { id: "shop/b", codebase: "Shop", title: "Drop the tax", lines: 20, bugs: 0, labelled: 0 },
       { id: "bank/a", codebase: "Bank", title: "Pay", lines: 60, bugs: 1, labelled: 2 },
-    ].map((test) => ({ ...test, size: null })),
+    ].map((test) => ({ ...test, size: null, group: "standard" as const })),
     ...[0, 1].map((step) => ({
       id: `change-size/shop-${step}`,
       codebase: "Change size",
@@ -404,6 +428,7 @@ export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
       lines: 100 + 1000 * step,
       bugs: 8,
       size: step,
+      group: "standard" as const,
       labelled: 0,
     })),
   ],
@@ -422,3 +447,176 @@ export const runner = (more: Partial<Json<Runner>> = {}): Json<Runner> => ({
   said: [],
   ...more,
 });
+
+export const evaluationRef = (more: Partial<Json<EvaluationRef>> = {}): Json<EvaluationRef> => ({
+  id: "e1",
+  name: "Which one?",
+  kind: "reviews",
+  instructions: { reviewer: ["r2"], judge: ["j1"] },
+  createdAt: ago(3.5 * HOUR),
+  finished: true,
+  models: [OPUS, SONNET],
+  ...more,
+});
+
+/** Two of them are of the same day. */
+export const versions: Json<KnownVersion>[] = [
+  { version: "r0", for: "reviewer", since: "2026-12-18T12:00:00.000Z" },
+  { version: "j1", for: "judge", since: "2026-12-20T12:00:00.000Z" },
+  { version: "r1", for: "reviewer", since: "2026-12-20T12:00:00.000Z" },
+  { version: "r2", for: "reviewer", since: "2026-12-28T11:00:00.000Z" },
+  { version: "r3", for: "reviewer", since: "2026-12-28T13:00:00.000Z" },
+];
+
+export const instructionsVersion = (
+  more: Partial<Json<InstructionsVersion>> = {},
+): Json<InstructionsVersion> => ({
+  version: "r2",
+  for: "reviewer",
+  since: ago(4.5 * HOUR),
+  inUse: true,
+  lost: false,
+  evaluations: [],
+  changes: [
+    {
+      kind: "prompt",
+      name: "Finding problems",
+      change: "changed",
+      lines: { added: 1, removed: 1 },
+    },
+    { kind: "tool", name: "search", change: "added", lines: { added: 9, removed: 0 } },
+  ],
+  ...more,
+});
+
+/** The second version of three, compared with the first. */
+export const instructionsDetail = (
+  more: Partial<Json<InstructionsDetail>> = {},
+): Json<InstructionsDetail> => ({
+  ...instructionsVersion(),
+  parts: [
+    { kind: "prompt", name: "Finding problems", text: "Read all of it.\nLook for defects." },
+    { kind: "tool", name: "search", text: "Finds a text." },
+    { kind: "limit", name: "Limits", text: "Steps of each run: 48" },
+  ],
+  against: {
+    version: "r1",
+    since: ago(30 * HOUR),
+    changes: [
+      {
+        kind: "prompt",
+        name: "Finding problems",
+        change: "changed",
+        lines: { added: 1, removed: 1 },
+        diff: [
+          { old: null, new: null, text: "@@ -1,2 +1,2 @@", marks: [] },
+          { old: 1, new: 1, text: " Read all of it.", marks: [] },
+          { old: 2, new: null, text: "-Look for problems.", marks: [[10, 18]] },
+          { old: null, new: 2, text: "+Look for defects.", marks: [[10, 17]] },
+        ],
+      },
+      {
+        kind: "tool",
+        name: "search",
+        change: "added",
+        lines: { added: 1, removed: 0 },
+        diff: [{ old: null, new: 1, text: "+Finds a text.", marks: [] }],
+      },
+    ],
+  },
+  others: [
+    { version: "r3", since: ago(HOUR), inUse: false },
+    { version: "r1", since: ago(30 * HOUR), inUse: false },
+  ],
+  ...more,
+});
+
+const { startedBy: _, trials: __, stopped: ___, ...told } = evaluation;
+export const reported = (more: Partial<Json<Report["next"]>> = {}): Json<Report["next"]> => ({
+  ...told,
+  createdAt: "2026-12-28T10:00:00.000Z",
+  lastAt: "2026-12-28T11:00:00.000Z",
+  models: [OPUS, SONNET],
+  cases: 10,
+  repeats: 3,
+  ...more,
+});
+
+/** A new version that is ready, and a model that should stay. */
+export const report = (more: Partial<Json<Report>> = {}): Json<Report> => {
+  const [now, before] = [
+    result(SONNET, { bugs: share(41, 45), reviews: 30 }),
+    result(SONNET, { bugs: share(40, 45), reviews: 30 }),
+  ];
+  return {
+    next: reported(),
+    current: reported({
+      id: "e0",
+      name: "",
+      createdAt: "2026-12-20T10:00:00.000Z",
+      instructions: { reviewer: ["r1"], judge: ["j1"] },
+    }),
+    targets: { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10, usual: true },
+    release: {
+      verdict: "ready",
+      unknown: null,
+      contender: SONNET,
+      cases: 10,
+      checks: [
+        { measure: "bugs", current: 88.9, next: 91.1, chance: 4.2, target: 88.9, state: "met" },
+        { measure: "falseAlarms", current: 2.4, next: 2, chance: 0.6, target: 2.4, state: "met" },
+        { measure: "failed", current: 0, next: 0, chance: null, target: 2, state: "met" },
+        {
+          measure: "tokens",
+          current: 31_000,
+          next: 32_000,
+          chance: 1500.4,
+          target: 34_100,
+          state: "met",
+        },
+      ],
+      lost: [],
+    },
+    choice: { verdict: "keep", why: "frugal", model: SONNET, inUse: SONNET, level: [OPUS, SONNET] },
+    changes: {
+      reviewer: [
+        {
+          kind: "prompt",
+          name: "Finding problems",
+          change: "changed",
+          lines: { added: 2, removed: 1 },
+        },
+        { kind: "limit", name: "Limits", change: "changed", lines: { added: 1, removed: 1 } },
+      ],
+      judge: [],
+    },
+    results: [result(OPUS, { bugs: share(43, 45), reviews: 30 }), now],
+    pair: { current: before, next: now },
+    subject: SONNET,
+    missed: [
+      {
+        caseId: "shop/a",
+        bug: { ...BUGS[0], title: "The tax counts twice." },
+        tries: 3,
+        title: "Add the tax",
+        group: "standard",
+        foundByOthers: true,
+      },
+    ],
+    shortfalls: [],
+    obstacles: [],
+    judge: {
+      model: OPUS.model,
+      contestant: true,
+      tested: judgeResult(OPUS.model),
+      sample: { size: 20, of: 10, count: 9 },
+    },
+    people: null,
+    covered: [
+      { group: "standard", cases: 10, of: 59, bugs: 15, clean: 2 },
+      { group: "infrastructure", cases: 0, of: 12, bugs: 0, clean: 0 },
+    ],
+    languages: ["Go", "TypeScript"],
+    ...more,
+  };
+};

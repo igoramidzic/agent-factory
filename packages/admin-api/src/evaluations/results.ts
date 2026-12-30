@@ -1,10 +1,11 @@
 /** What the trials say about each model that took part. */
 
-import { BUG_KINDS, CASE_SEVERITIES, REACHES } from "@af/review-cases";
+import { BUG_KINDS, CASE_GROUPS, CASE_SEVERITIES, REACHES, type CaseGroup } from "@af/review-cases";
 import type { Tokens } from "../chats";
 import { grouped, leadOf, scoreOf, sum, type Lead, type Score } from "./score";
 import {
   contenderKey,
+  groupOf,
   outcomeOf,
   statusesOf,
   type Contender,
@@ -16,6 +17,21 @@ import {
 export interface Share {
   count: number;
   of: number;
+}
+
+/** What a model made of one group of the pull requests. */
+export interface GroupResult {
+  group: CaseGroup;
+  reviews: number;
+  cases: number;
+  score: Score | null;
+  bugs: Share;
+  /** Wrong findings per review. */
+  falseAlarms: number;
+  /** Reviews that came to no result. */
+  unfinished: number;
+  /** Per review, on average. */
+  tokens: Tokens;
 }
 
 /** One size of the changes that differ in nothing else. */
@@ -58,6 +74,8 @@ export interface ModelResult extends Contender {
   severity: Record<TestedBug["severity"], Share>;
   kind: Record<TestedBug["kind"], Share>;
   reach: Record<TestedBug["reach"], Share>;
+  /** The same by group, for those that it had. */
+  groups: GroupResult[];
   /** Wrong findings per review. */
   falseAlarms: number;
   /** Findings that are right about something that nobody planted, and those without a grade. */
@@ -191,6 +209,19 @@ export function handles(sizes: SizeResult[]): Handled | null {
   return { lines: sizes.at(less < 0 ? -1 : less - 1)!.lines, all: less < 0 };
 }
 
+/** What is told of any set of reviews. */
+function summaryOf(trials: Trial[]): Omit<GroupResult, "group"> {
+  return {
+    reviews: trials.length,
+    cases: new Set(trials.map(({ caseId }) => caseId)).size,
+    score: scoreOf(trials.map(outcomeOf)),
+    bugs: share(looksAt(trials).map(({ found }) => found)),
+    falseAlarms: mean(trials.map(({ verdicts }) => verdicts.false)),
+    unfinished: trials.filter(({ reason }) => reason).length,
+    tokens: meanTokens(trials),
+  };
+}
+
 function resultOf(
   contender: Contender,
   trials: Trial[],
@@ -224,14 +255,14 @@ function resultOf(
   return {
     ...contender,
     trials: statusesOf(trials),
-    reviews: usual.length,
-    cases: new Set(usual.map(({ caseId }) => caseId)).size,
-    score: scoreOf(usual.map(outcomeOf)),
-    bugs: share(looks.map(({ found }) => found)),
+    ...summaryOf(usual),
     severity: by("severity", CASE_SEVERITIES),
     kind: by("kind", BUG_KINDS),
     reach: by("reach", REACHES),
-    falseAlarms: mean(usual.map(({ verdicts }) => verdicts.false)),
+    groups: CASE_GROUPS.flatMap((group) => {
+      const mine = usual.filter((trial) => groupOf(trial) === group);
+      return mine.length ? [{ group, ...summaryOf(mine) }] : [];
+    }),
     real: sum(usual.map(({ verdicts }) => verdicts.real)),
     unclear: sum(usual.map(({ verdicts }) => verdicts.unclear)),
     clean: share(
@@ -240,8 +271,6 @@ function resultOf(
         .map(({ verdicts }) => !verdicts.false),
     ),
     steady: again.length ? share(ever) : null,
-    unfinished: usual.filter(({ reason }) => reason).length,
-    tokens: meanTokens(usual),
     seconds: median(usual.map(({ seconds }) => seconds ?? 0)),
     sizes,
     handles: handles(sizes),

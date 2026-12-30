@@ -4,21 +4,25 @@ import type { Setup } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { Json } from "@/lib/api";
-import { grouped } from "@/lib/evaluations";
 import { count, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/words";
 
 type Test = Json<Setup>["cases"][number];
 
-const SIZES = "The same bugs in ever larger changes";
-
-/** The pull requests by codebase. Those that only differ in their size stand apart, at the end. */
-const groupsOf = (cases: Test[]) => [
-  ...grouped(
-    cases.toSorted((a, b) => Number(a.size !== null) - Number(b.size !== null)),
-    ({ size, codebase }) => (size === null ? codebase : SIZES),
-  ),
-];
+/** The pull requests by what they stand for. Those that only differ in their size stand apart. */
+const groupsOf = (cases: Test[]) =>
+  [
+    ...ALL_CASE_GROUPS.map((name) => ({
+      ...CASE_GROUPS[name],
+      tests: cases.filter(({ group, size }) => size === null && group === name),
+    })),
+    {
+      label: "The same bugs in ever larger changes",
+      text: "Shows how big a change a model can handle. They do not count in the score, and the largest ones take many tokens.",
+      tests: cases.filter(({ size }) => size !== null),
+    },
+  ].filter(({ tests }) => tests.length);
 
 export function CaseChoice({
   cases,
@@ -40,40 +44,36 @@ export function CaseChoice({
   return (
     <Panel>
       <ul className="divide-y">
-        {groupsOf(cases).map(([name, tests]) => {
+        {groupsOf(cases).map(({ label, text, tests }) => {
           const taken = tests.filter(({ id }) => chosen.has(id));
-          const shown = open.has(name);
-          const bugs = tests.reduce((sum, test) => sum + test.bugs, 0);
+          const shown = open.has(label);
           return (
-            <li key={name}>
+            <li key={label}>
               <div className="flex items-start">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-4">
                   <Checkbox
                     className="mt-0.5"
+                    aria-label={label}
                     checked={taken.length === tests.length || (taken.length > 0 && "indeterminate")}
                     onCheckedChange={(on) => choose(tests, on === true)}
                   />
                   <span className="min-w-0">
-                    <span className="font-medium">{name}</span>
-                    <span className="block text-muted-foreground">
-                      {name === SIZES
-                        ? "Shows how big a change a model can handle. The largest ones take many tokens."
-                        : `${count(tests.length, "pull request")} with ${count(bugs, "bug")}`}
-                    </span>
+                    <span className="font-medium">{label}</span>
+                    <span className="block text-muted-foreground">{text}</span>
                   </span>
                 </label>
                 <button
                   type="button"
                   aria-expanded={shown}
-                  aria-label={`The pull requests of ${name}`}
+                  aria-label={`The pull requests of ${label}`}
                   onClick={() =>
                     setOpen((before) => {
                       const after = new Set(before);
-                      if (!after.delete(name)) after.add(name);
+                      if (!after.delete(label)) after.add(label);
                       return after;
                     })
                   }
-                  className="flex cursor-pointer items-center gap-1.5 self-stretch px-4 text-muted-foreground tabular-nums outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                  className="flex cursor-pointer items-center gap-1.5 self-stretch px-4 whitespace-nowrap text-muted-foreground tabular-nums outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                 >
                   {taken.length} of {tests.length}
                   <ChevronRightIcon
@@ -94,6 +94,7 @@ export function CaseChoice({
                         />
                         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                           {test.title}
+                          <span className="block text-muted-foreground">{test.codebase}</span>
                         </span>
                         <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums">
                           {formatNumber(test.lines)} lines,{" "}

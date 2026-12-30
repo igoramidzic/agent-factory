@@ -1,3 +1,4 @@
+export type { CaseGroup } from "@af/review-cases";
 export type { ChangedFileOfTest, OtherFinding, TestCase, TestCaseDetail } from "./cases";
 export type {
   Evaluation,
@@ -9,9 +10,20 @@ export type {
   StopReason,
   TrialCell,
 } from "./evaluations";
+export type {
+  EvaluationRef,
+  Instruction,
+  InstructionChange,
+  InstructionLine,
+  InstructionsDetail,
+  InstructionsVersion,
+  KnownVersion,
+} from "./instructions";
 export type { JudgeResult, Misjudged } from "./judges";
-export type { Handled, ModelResult, Share, SizeResult } from "./results";
-export type { EvaluationWorker, Runner } from "./runner";
+export type { Check, CheckState, Choice, Measure, MissedBug, Release, Targets } from "./release";
+export type { JudgeTrust, Report, ReportAnswer, Reported, ReportedBug } from "./report";
+export type { GroupResult, Handled, ModelResult, Share, SizeResult } from "./results";
+export type { EvaluationWorker, Runner, TrialWorker } from "./runner";
 export type { Lead, Score } from "./score";
 export type {
   Difference,
@@ -27,6 +39,7 @@ export type { PlantedInTrial, TrialDetail, TrialFinding } from "./trial";
 export type {
   Contender,
   EvaluationKind,
+  InstructionsFor,
   Obstacle,
   Ruling,
   Shortfall,

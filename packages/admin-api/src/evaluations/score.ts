@@ -32,11 +32,19 @@ export interface Lead {
   tied: boolean;
 }
 
-/** With fewer, a few lucky trials would look like a result. */
-const ENOUGH = 5;
+/** Pull requests that two have to share. With fewer, a few lucky reviews would look like a result. */
+export const ENOUGH = 5;
 
 /** What a case adds to both sides of the fraction. */
-type Part = { won: number; all: number };
+export type Part = { won: number; all: number };
+
+/** How far one fraction is above another one, over the cases that both have. */
+export interface Gap {
+  by: number;
+  /** So far apart they can be by chance alone, on as many cases like these. */
+  chance: number;
+  tied: boolean;
+}
 
 export const sum = (values: number[]): number => values.reduce((total, value) => total + value, 0);
 
@@ -51,19 +59,26 @@ export function grouped<T>(rows: T[], key: (row: T) => string): Map<string, T[]>
   return groups;
 }
 
-function partsOf(outcomes: Outcome[]): Map<string, Part> {
+/** What each case adds, however often it was tried. */
+export function partsBy<T extends { caseId: string }>(
+  rows: T[],
+  part: (row: T) => Part,
+): Map<string, Part> {
   return new Map(
-    [...grouped(outcomes, ({ caseId }) => caseId)].map(([id, tries]) => [
-      id,
-      {
-        won: sum(tries.map(({ found }) => 2 * found)) / tries.length,
-        all:
-          sum(tries.map(({ found, planted, falseAlarms }) => found + planted + falseAlarms)) /
-          tries.length,
-      },
-    ]),
+    [...grouped(rows, ({ caseId }) => caseId)].map(([id, tries]) => {
+      const parts = tries.map(part);
+      const mean = (side: keyof Part) => sum(parts.map((one) => one[side])) / tries.length;
+      return [id, { won: mean("won"), all: mean("all") }];
+    }),
   );
 }
+
+/** The F1 of the bugs: those found count twice, for they are on both of its sides. */
+const partsOf = (outcomes: Outcome[]) =>
+  partsBy(outcomes, ({ found, planted, falseAlarms }) => ({
+    won: 2 * found,
+    all: found + planted + falseAlarms,
+  }));
 
 /**
  * The fraction, and what each case does to it. One more case that is half right stands for those that
@@ -102,8 +117,7 @@ export function scoreOf(outcomes: Outcome[]): Score | null {
  * Compares two on the cases that both have. Whether a case is hard cancels out, so this tells more
  * than two ranges side by side. Null: there are too few such cases.
  */
-export function leadOf(one: Outcome[], other: Outcome[]): Lead | null {
-  const [mine, theirs] = [partsOf(one), partsOf(other)];
+export function gapOf(mine: Map<string, Part>, theirs: Map<string, Part>): Gap | null {
   const shared = [...mine.keys()].filter((id) => theirs.has(id));
   if (shared.length < ENOUGH) return null;
   const [a, b] = [mine, theirs].map((parts) => shared.map((id) => parts.get(id)!)) as [
@@ -112,11 +126,17 @@ export function leadOf(one: Outcome[], other: Outcome[]): Lead | null {
   ];
   const plain = (parts: Part[]) =>
     sum(parts.map(({ won }) => won)) / sum(parts.map(({ all }) => all));
-  const by = 100 * (plain(a) - plain(b));
+  const by = plain(a) - plain(b);
   if (Number.isNaN(by)) return null;
   const [first, second] = [fraction(a), fraction(b)];
-  const off = margin(first.pulls.map((pull, index) => pull - second.pulls[index]!));
-  return { by, tied: Math.abs(first.value - second.value) <= off };
+  const chance = margin(first.pulls.map((pull, index) => pull - second.pulls[index]!));
+  return { by, chance, tied: Math.abs(first.value - second.value) <= chance };
+}
+
+/** How far the score of one is ahead of that of another. */
+export function leadOf(one: Outcome[], other: Outcome[]): Lead | null {
+  const gap = gapOf(partsOf(one), partsOf(other));
+  return gap && { by: 100 * gap.by, tied: gap.tied };
 }
 
 /** The value that Student's t stays below 39 times out of 40, by its degrees of freedom. */

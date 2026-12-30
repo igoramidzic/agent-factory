@@ -28,6 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type {
+  CaseGroup,
   ChatState,
   Doing,
   Covered,
@@ -35,6 +36,8 @@ import type {
   FailureKind,
   Feature,
   FindingOutcome,
+  Instruction,
+  InstructionsFor,
   ModelResult,
   Objection,
   Obstacle,
@@ -443,6 +446,42 @@ export const VERDICT_WORDS: Record<Verdict, Word> = {
     tone: "warn",
     text: "The judge could not tell, so it does not count. A person can settle it.",
   },
+};
+
+/** What a test pull request stands for. */
+export const CASE_GROUPS: Record<CaseGroup, { label: string; text: string }> = {
+  standard: {
+    label: "Standard",
+    text: "Less than 500 lines, in a small codebase that was written for these tests.",
+  },
+  large: { label: "Large", text: "500 lines or more, with several bugs in different places." },
+  infrastructure: {
+    label: "Infrastructure",
+    text: "Terraform, Kubernetes and pipelines of a made-up company.",
+  },
+  repository: {
+    label: "Large repository",
+    text: "Small to large changes to a real project with hundreds of files.",
+  },
+};
+export const ALL_CASE_GROUPS = Object.keys(CASE_GROUPS) as CaseGroup[];
+
+/** Who is told something, and what. */
+export const TOLD: Record<InstructionsFor, { label: string; text: string }> = {
+  reviewer: { label: "Reviewer", text: "The model that reviews pull requests." },
+  judge: { label: "Judge", text: "The model that grades what reviewers find in an evaluation." },
+};
+/** Of instructions that are in use. */
+export const UNTRIED: Word = {
+  label: "Not tried yet",
+  icon: CircleAlertIcon,
+  tone: "warn",
+  text: "No evaluation has tried what auto review is told now. What older ones say may no longer hold.",
+};
+export const INSTRUCTION_KINDS: Record<Instruction["kind"], string> = {
+  prompt: "Prompt",
+  tool: "Tool",
+  limit: "Limits",
 };
 
 /** The planted bugs by what they are, how grave they are, and where one has to look to see them. */

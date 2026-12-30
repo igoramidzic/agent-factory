@@ -3,8 +3,8 @@
 import type { Database } from "../database";
 import { reviewerSettings } from "./standing";
 
-/** What the admin app has on one machine to run evaluations with. */
-export interface EvaluationWorker {
+/** What the admin app has on one machine to work off what waits. */
+export interface TrialWorker {
   look(): {
     running: boolean;
     /** Trials at once. */
@@ -16,6 +16,14 @@ export interface EvaluationWorker {
   prepare(): Promise<void>;
   /** Runs what waits, until nothing does. */
   wake(): void;
+}
+
+export interface EvaluationWorker extends TrialWorker {
+  /**
+   * Has auto review write down which model it uses and what that is told. Where it runs, it does so by
+   * itself. On one machine the code and the settings can have changed since.
+   */
+  tell(): Promise<void>;
 }
 
 export interface Runner {

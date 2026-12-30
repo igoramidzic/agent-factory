@@ -15,6 +15,7 @@ import { evidence, investigate, joined, parent, priority, section } from "@af/co
 import type { ReviewDiff } from "@af/core/api-contract";
 import { z } from "zod";
 import type { DiffLine } from "./host";
+import { instructionsOf } from "./instructions";
 import {
   canReplace,
   commentLine,
@@ -343,20 +344,39 @@ const verdictSchema = z.strictObject({
     .max(MAX_FINDINGS),
 });
 
-/** Changes with whatever a model is told, so that reviews from before and after can be told apart. */
-export const REVIEWER_VERSION = createHash("sha256")
-  .update(
-    JSON.stringify([
-      reviewPolicy,
-      checkPolicy,
-      LIMITS,
-      [WRITTEN_BY_A_TOOL.source, INFRASTRUCTURE.source],
-      z.toJSONSchema(reviewSchema),
-      z.toJSONSchema(verdictSchema),
-    ]),
-  )
-  .digest("hex")
-  .slice(0, 12);
+const SUBMIT_REVIEW = {
+  name: "submit_review",
+  description: "Hand in the review. Once, when you are done.",
+  schema: reviewSchema,
+};
+const SUBMIT_VERDICTS = {
+  name: "submit_verdicts",
+  description: "Hand in a verdict for every finding. Once, when you are done.",
+  schema: verdictSchema,
+};
+
+/** What a model is told and given for a review. */
+export const REVIEWER = instructionsOf({
+  prompts: {
+    "Finding problems": reviewPolicy,
+    "Finding problems, when it knows the request": againPolicy,
+    "Checking what it found": checkPolicy,
+    "Checking what it found, when it knows the request": repeatPolicy,
+  },
+  submits: [SUBMIT_REVIEW, SUBMIT_VERDICTS],
+  limits: {
+    "Characters of the change": LIMITS.change,
+    "Characters of the description": LIMITS.description,
+    "Earlier findings": LIMITS.earlier,
+    "Characters of an earlier finding": LIMITS.problem,
+    "Answers to an earlier finding": LIMITS.answers,
+    "Characters of an answer": LIMITS.answer,
+    "Files that are left out": WRITTEN_BY_A_TOOL.source,
+    "Files that come after the source": INFRASTRUCTURE.source,
+  },
+});
+/** Changes with any of it, so that reviews from before and after can be told apart. */
+export const REVIEWER_VERSION = REVIEWER.version;
 
 /** Somebody's words, as far as a model is given them. */
 export const clip = (text: string, limit: number) =>
@@ -483,26 +503,19 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
       ),
     );
 
-  const review = submission(
-    {
-      name: "submit_review",
-      description: "Hand in the review. Once, when you are done.",
-      schema: reviewSchema,
-    },
-    ({ findings, earlier: states }) => [
-      ...findings.flatMap(({ path, side, line, title, problem, fix }, index) => [
-        ...(place(commentable, path, side, line)
-          ? []
-          : [
-              `findings.${index}: ${path}:${line} is not a ${side} line of the change. Name one that is.`,
-            ]),
-        ...(cleaned({ title, problem, fix }) ? [] : [`findings.${index}: say it in plain words.`]),
-      ]),
-      ...open.flatMap(({ label }) =>
-        states.some((entry) => entry.label === label) ? [] : [`earlier: ${label} is missing.`],
-      ),
-    ],
-  );
+  const review = submission(SUBMIT_REVIEW, ({ findings, earlier: states }) => [
+    ...findings.flatMap(({ path, side, line, title, problem, fix }, index) => [
+      ...(place(commentable, path, side, line)
+        ? []
+        : [
+            `findings.${index}: ${path}:${line} is not a ${side} line of the change. Name one that is.`,
+          ]),
+      ...(cleaned({ title, problem, fix }) ? [] : [`findings.${index}: say it in plain words.`]),
+    ]),
+    ...open.flatMap(({ label }) =>
+      states.some((entry) => entry.label === label) ? [] : [`earlier: ${label} is missing.`],
+    ),
+  ]);
   await traced({ name: "Look for defects", type: "function" }, () =>
     investigate({
       ...run,
@@ -555,16 +568,10 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
   if (!found.length) return { ...outcome, findings: [], refuted: 0 };
 
   const labelled = found.map((finding, index) => ({ ...finding, label: "F" + (index + 1) }));
-  const check = submission(
-    {
-      name: "submit_verdicts",
-      description: "Hand in a verdict for every finding. Once, when you are done.",
-      schema: verdictSchema,
-    },
-    ({ verdicts }) =>
-      labelled.flatMap(({ label }) =>
-        verdicts.some((entry) => entry.finding === label) ? [] : [`${label} has no verdict.`],
-      ),
+  const check = submission(SUBMIT_VERDICTS, ({ verdicts }) =>
+    labelled.flatMap(({ label }) =>
+      verdicts.some((entry) => entry.finding === label) ? [] : [`${label} has no verdict.`],
+    ),
   );
   await traced({ name: "Check each finding", type: "function" }, () =>
     investigate({

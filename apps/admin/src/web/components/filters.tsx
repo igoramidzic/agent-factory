@@ -22,7 +22,7 @@ import { TIMES } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 
 export const FilterRow = ({ children }: { children: ReactNode }) => (
-  <div className="flex flex-wrap items-center gap-2">{children}</div>
+  <div className="flex flex-wrap items-center gap-2 print:hidden">{children}</div>
 );
 
 const TYPING_MS = 250;

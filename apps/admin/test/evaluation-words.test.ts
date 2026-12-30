@@ -165,6 +165,45 @@ describe("what came out of an evaluation", () => {
   });
 });
 
+describe("a quick selection", () => {
+  const some = (
+    group: ReturnType<typeof setup>["cases"][number]["group"],
+    count: number,
+    bugs: (index: number) => number,
+  ) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...setup().cases[0]!,
+      id: `${group}/${index}`,
+      group,
+      bugs: bugs(index),
+    }));
+
+  it("has some of each kind, from all over the list, and some without a bug", () => {
+    const cases = [
+      ...some("standard", 40, (index) => (index % 4 ? 2 : 0)),
+      ...some("infrastructure", 12, (index) => (index % 4 ? 2 : 0)),
+      // A size says how much a model can handle, and nothing about how well it reviews.
+      ...some("large", 1, () => 8).map((test) => ({ ...test, size: 3 })),
+    ];
+    const quick = evaluations.quickOf(cases);
+    expect(quick.map(({ group }) => group).join(" ")).toBe(
+      `${"standard ".repeat(10)}${"infrastructure ".repeat(4)}`.trim(),
+    );
+    expect(quick.filter(({ bugs }) => !bugs)).toHaveLength(4);
+    const places = quick.slice(0, 10).map(({ id }) => Number(id.split("/")[1]));
+    expect(Math.min(...places)).toBeLessThan(6);
+    expect(Math.max(...places)).toBeGreaterThan(33);
+    // Whoever picks it again gets the same, so that two evaluations can be compared.
+    expect(evaluations.quickOf(cases)).toEqual(quick);
+  });
+
+  it("takes all there are of a small group", () => {
+    const cases = some("standard", 3, () => 1);
+    expect(evaluations.quickOf(cases)).toEqual(cases);
+    expect(evaluations.quickOf([])).toEqual([]);
+  });
+});
+
 describe("what an evaluation will take", () => {
   const usual = [
     { ...SONNET, caseId: "a", tokens: 40_000, seconds: 30 },

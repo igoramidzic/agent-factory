@@ -6,7 +6,7 @@
  */
 
 import { EFFORTS, type Effort } from "@af/core";
-import { reviewCases } from "@af/review-cases";
+import { reviewCases, type CaseGroup } from "@af/review-cases";
 import type { Tokens } from "../chats";
 import type { Database, Query } from "../database";
 import { listOf, PAGE, type Listed } from "../http";
@@ -196,8 +196,18 @@ export interface Grading {
 
 /** What a person should look at. The judge says of `real` ones that the author of the case missed them. */
 const TO_RULE = "f.known IS NULL AND f.ruling IS NULL AND f.verdict IN ('unclear','real')";
-const SAME = `f.ruling=f.verdict AND (f.ruling<>'found'
+/** Null where no person has said anything. */
+export const AGREES = `f.ruling=f.verdict AND (f.ruling<>'found'
   OR f.ruled_bugs @> f.bugs AND f.bugs @> f.ruled_bugs)`;
+
+/**
+ * Those that a person should look at to tell how often the judge is right. Chance picks them, or they
+ * would only say how it does with the hard ones. They stay the same while an evaluation does.
+ */
+const SAMPLE = 20;
+export const SAMPLED = (evaluation: string) => `SELECT f.* FROM trial_findings f
+  JOIN trials t ON t.id=f.trial_id WHERE t.evaluation_id=${evaluation} AND f.known IS NULL
+    AND f.verdict<>'unclear' ORDER BY md5(f.id::text) LIMIT ${SAMPLE}`;
 
 export function grading(database: Database): Promise<Grading> {
   return database.read("reviews", async (db) => {
@@ -222,7 +232,7 @@ export function grading(database: Database): Promise<Grading> {
     }>(
       `SELECT (SELECT judge FROM evaluations WHERE kind='reviews' ORDER BY created_at DESC LIMIT 1)
            AS "inUse",
-         (count(*) FILTER (WHERE f.ruling IS NOT NULL AND ${SAME}))::int AS same,
+         (count(*) FILTER (WHERE ${AGREES}))::int AS same,
          (count(*) FILTER (WHERE f.ruling IS NOT NULL AND f.verdict<>'unclear'))::int AS ruled,
          (count(*) FILTER (WHERE ${TO_RULE}))::int AS open
        FROM trial_findings f`,
@@ -238,15 +248,36 @@ export function grading(database: Database): Promise<Grading> {
   });
 }
 
-export const GRADED_FILTERS = ["open", "ruled"] as const;
+export const GRADED_FILTERS = ["open", "ruled", "sample"] as const;
 
-/** The findings that wait for a person, or those that one has ruled on, the newest first. */
+/**
+ * The findings that wait for a person, or those that one has ruled on, the newest first. `sample`:
+ * those of one evaluation that chance picked, or of the newest one.
+ */
 export function gradedFindings(
   database: Database,
-  { filter = "open", skip }: { filter?: (typeof GRADED_FILTERS)[number]; skip: number },
+  {
+    filter = "open",
+    evaluation,
+    skip,
+  }: {
+    filter?: (typeof GRADED_FILTERS)[number];
+    evaluation?: string;
+    skip: number;
+  },
 ): Promise<Listed<GradedFinding>> {
   return database.read("reviews", async (db) => {
     if (!(await hasTrials(db))) return { total: 0, rows: [] };
+    if (filter === "sample" && !evaluation) {
+      const [newest] = await trialRows<{ id: string }>(
+        db,
+        `SELECT id FROM evaluations e WHERE kind='reviews' AND EXISTS (SELECT FROM trials t
+           JOIN trial_findings f ON f.trial_id=t.id WHERE t.evaluation_id=e.id AND f.verdict IS NOT NULL)
+         ORDER BY created_at DESC LIMIT 1`,
+      );
+      evaluation = newest?.id;
+    }
+    const sampled = filter === "sample";
     const { rows } = await db.query<GradedFinding & { total: number }>(
       `SELECT f.id,f.trial_id AS trial,t.model,t.case_id AS "caseId",f.title,f.problem,f.path,f.line,
          ARRAY(SELECT jsonb_build_object('id',bug->'id','title',bug->'title')
@@ -254,11 +285,11 @@ export function gradedFindings(
          f.verdict,f.bugs,f.because,f.ruling,f.ruled_bugs AS "ruledBugs",
          f.ruled_because AS "ruledBecause",f.ruled_by AS "ruledBy",f.ruled_at AS "ruledAt",
          count(*) OVER ()::int AS total
-       FROM trial_findings f JOIN trials t ON t.id=f.trial_id
-       WHERE ${filter === "open" ? TO_RULE : "f.ruling IS NOT NULL"}
-       ORDER BY ${filter === "open" ? "f.verdict='real'," : "f.ruled_at DESC,"}
+       FROM ${sampled ? `(${SAMPLED("$2::uuid")})` : "trial_findings"} f JOIN trials t ON t.id=f.trial_id
+       WHERE ${sampled ? "true" : filter === "open" ? TO_RULE : "f.ruling IS NOT NULL"}
+       ORDER BY ${sampled ? "md5(f.id::text)," : filter === "open" ? "f.verdict='real'," : "f.ruled_at DESC,"}
          t.finished_at DESC,f.trial_id,f.position LIMIT ${PAGE} OFFSET $1`,
-      [skip],
+      [skip, ...(sampled ? [evaluation ?? null] : [])],
     );
     return listOf(rows);
   });
@@ -293,8 +324,15 @@ export interface Setup {
   inUse: Contender | null;
   /** The judge of the last evaluation, or else the model for authors. */
   judge: string;
+  /** What the reviewer is told now. Null: auto review has not said so yet. */
+  instructions: {
+    version: string;
+    /** Evaluations that tried it. */
+    evaluations: number;
+  } | null;
   cases: {
     id: string;
+    group: CaseGroup;
     codebase: string;
     title: string;
     lines: number;
@@ -319,6 +357,12 @@ export function setup(database: Database, given: Models): Promise<Setup> {
            +t.judge_input_tokens+t.judge_output_tokens)::int AS tokens,avg(t.seconds)::float8 AS seconds
        FROM trials t WHERE ${FINISHED} GROUP BY 1,2,3 ORDER BY 1,2,3`,
     );
+    const [instructions] = await trialRows<NonNullable<Setup["instructions"]>>(
+      db,
+      `SELECT s.reviewer_version AS version,(SELECT count(DISTINCT t.evaluation_id)::int FROM trials t
+         WHERE t.reviewer_version=s.reviewer_version) AS evaluations
+       FROM settings s WHERE s.reviewer_version IS NOT NULL`,
+    );
     const models = offered(given, settings);
     return {
       models,
@@ -326,8 +370,10 @@ export function setup(database: Database, given: Models): Promise<Setup> {
       most: MOST_TRIALS,
       inUse: settings && { model: settings.model, effort: settings.effort },
       judge: last && models.includes(last.judge) ? last.judge : given.author,
-      cases: reviewCases().map(({ id, codebase, request, lines, bugs, size, labelled }) => ({
+      instructions: instructions ?? null,
+      cases: reviewCases().map(({ id, group, codebase, request, lines, bugs, size, labelled }) => ({
         id,
+        group,
         codebase: codebase.name,
         title: request.title,
         size,

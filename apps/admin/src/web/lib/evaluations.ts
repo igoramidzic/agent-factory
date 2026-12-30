@@ -7,6 +7,7 @@ import type {
   EvaluationRow,
   ModelResult,
   PastScore,
+  Setup,
   Standing,
   TrialStatus,
   Usual,
@@ -198,6 +199,44 @@ const DIFFERENT: Record<Difference, string> = {
 /** Why a score cannot be compared with the one before: "other pull requests and another way of grading". */
 export const differenceOf = ({ differs }: Pick<Past, "differs">) =>
   listOf(differs.map((what) => DIFFERENT[what]));
+
+type Test = Json<Setup>["cases"][number];
+/** Of each kind so many. They take about a tenth of the tokens that all of them do. */
+const QUICK: Record<Test["group"], number> = {
+  standard: 10,
+  large: 2,
+  infrastructure: 4,
+  repository: 2,
+};
+/** One in four has no bug, as among all of them. */
+const CLEAN = 0.25;
+
+/** Pull requests for a first impression. They are the same ones each time, so that it can be compared. */
+export function quickOf(cases: Test[]): Test[] {
+  /** They are taken from all over the list, which goes by codebase. */
+  const some = (tests: Test[], most: number) => {
+    const wanted = Math.min(most, tests.length);
+    return Array.from(
+      { length: wanted },
+      (_, index) => tests[Math.floor(((index + 0.5) * tests.length) / wanted)]!,
+    );
+  };
+  const chosen = Object.entries(QUICK).flatMap(([name, most]) => {
+    const mine = cases.filter(({ group, size }) => group === name && size === null);
+    const clean = some(
+      mine.filter(({ bugs }) => !bugs),
+      Math.round(most * CLEAN),
+    );
+    return [
+      ...some(
+        mine.filter(({ bugs }) => bugs),
+        most - clean.length,
+      ),
+      ...clean,
+    ];
+  });
+  return cases.filter((test) => chosen.includes(test));
+}
 
 export interface Estimate {
   tokens: number;

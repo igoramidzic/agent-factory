@@ -46,7 +46,7 @@ export function Loaded<T>({
     <div
       aria-busy={isPlaceholderData}
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)] gap-6 transition-opacity",
+        "grid grid-cols-[minmax(0,1fr)] gap-6 transition-opacity print:block",
         isPlaceholderData && "opacity-60",
       )}
     >

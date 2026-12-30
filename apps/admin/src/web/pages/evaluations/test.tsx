@@ -15,7 +15,7 @@ import { contenderKey, shortName } from "@/lib/evaluations";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { BUG_GROUPS, VERDICT_WORDS } from "@/lib/words";
+import { BUG_GROUPS, CASE_GROUPS, VERDICT_WORDS } from "@/lib/words";
 import { Change } from "./change";
 
 type Detail = Json<TestCaseDetail>;
@@ -42,7 +42,7 @@ function Test({ test }: { test: Detail }) {
       <PageHeader
         above={ABOVE}
         title={title}
-        description={`${codebase.name}, ${codebase.language}. ${formatNumber(lines.added)} lines added and ${formatNumber(lines.removed)} removed in ${count(files, "file")}.`}
+        description={`${CASE_GROUPS[test.group].label}: ${codebase.name}, ${codebase.language}. ${formatNumber(lines.added)} lines added and ${formatNumber(lines.removed)} removed in ${count(files, "file")}.`}
       />
       <Section
         title={planted.length ? count(planted.length, "planted bug") : "No bug was planted"}

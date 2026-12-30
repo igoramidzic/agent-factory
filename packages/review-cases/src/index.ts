@@ -9,6 +9,7 @@ import { casesIn, readSources } from "./sources";
 
 export * from "./cases";
 export type { Files } from "./bundle";
+export { changesOf, linesOf } from "./change";
 export { repositoryOf } from "./repository";
 
 let all: ReviewCase[] | undefined;

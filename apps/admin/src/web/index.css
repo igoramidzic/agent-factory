@@ -49,37 +49,56 @@
   color-scheme: light;
 }
 
-.dark {
-  --background: oklch(0.17 0 0);
-  --foreground: oklch(0.94 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.94 0 0);
-  --popover: oklch(0.225 0 0);
-  --popover-foreground: oklch(0.94 0 0);
-  --primary: oklch(0.92 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.26 0 0);
-  --secondary-foreground: oklch(0.94 0 0);
-  --muted: oklch(0.26 0 0);
-  --muted-foreground: oklch(0.7 0 0);
-  --accent: oklch(0.27 0 0);
-  --accent-foreground: oklch(0.94 0 0);
-  --destructive: oklch(0.7 0.14 25);
-  --border: oklch(0.29 0 0);
-  --input: oklch(0.33 0 0);
-  --ring: oklch(0.62 0 0);
+/* Paper is white, whatever the screen is. */
+@media screen {
+  .dark {
+    --background: oklch(0.17 0 0);
+    --foreground: oklch(0.94 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.94 0 0);
+    --popover: oklch(0.225 0 0);
+    --popover-foreground: oklch(0.94 0 0);
+    --primary: oklch(0.92 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.26 0 0);
+    --secondary-foreground: oklch(0.94 0 0);
+    --muted: oklch(0.26 0 0);
+    --muted-foreground: oklch(0.7 0 0);
+    --accent: oklch(0.27 0 0);
+    --accent-foreground: oklch(0.94 0 0);
+    --destructive: oklch(0.7 0.14 25);
+    --border: oklch(0.29 0 0);
+    --input: oklch(0.33 0 0);
+    --ring: oklch(0.62 0 0);
 
-  --positive: oklch(0.75 0.12 152);
-  --negative: oklch(0.7 0.14 25);
-  --warning: oklch(0.78 0.12 75);
-  --info: oklch(0.7 0.11 252);
-  --selection: oklch(0.4 0.09 255);
+    --positive: oklch(0.75 0.12 152);
+    --negative: oklch(0.7 0.14 25);
+    --warning: oklch(0.78 0.12 75);
+    --info: oklch(0.7 0.11 252);
+    --selection: oklch(0.4 0.09 255);
 
-  --chart-1: oklch(0.9 0 0);
-  --chart-2: oklch(0.63 0 0);
-  --chart-3: oklch(0.42 0 0);
+    --chart-1: oklch(0.9 0 0);
+    --chart-2: oklch(0.63 0 0);
+    --chart-3: oklch(0.42 0 0);
 
-  color-scheme: dark;
+    color-scheme: dark;
+  }
+}
+
+@page {
+  margin: 15mm 14mm;
+
+  @bottom-right {
+    content: counter(page) " of " counter(pages);
+    font: 8pt sans-serif;
+  }
+}
+
+@media print {
+  :root {
+    --background: white;
+    font-size: 87.5%;
+  }
 }
 
 @theme inline {
@@ -169,6 +188,12 @@
   }
   [data-scrolling] {
     scrollbar-color: color-mix(in oklab, var(--foreground) 35%, transparent) transparent;
+  }
+
+  @media print {
+    html {
+      overflow: visible;
+    }
   }
 
   html body[data-scroll-locked] {

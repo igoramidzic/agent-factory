@@ -89,22 +89,37 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
   );
 }
 
+const FINDINGS = {
+  open: {
+    title: "Findings for a person to look at",
+    text: "The judge was not sure about these, or says that they are right although nobody planted such a bug. What a person says counts in place of its grade.",
+    none: "There is nothing to look at right now.",
+  },
+  sample: {
+    title: "Is the judge right?",
+    text: "Chance picked these from what the judge has graded in one evaluation. Say of each whether its grade is right. The report then tells how often people agreed with it.",
+    none: "The judge has not graded a finding yet.",
+  },
+  ruled: {
+    title: "Findings that people have graded",
+    text: "What a person says counts in place of the judge’s grade.",
+    none: "Nobody has graded a finding yet.",
+  },
+};
+
 function Findings({ open }: { open: number }) {
   const filters = useFilters();
   const { get, skip } = filters;
-  const ruled = get("filter") === "ruled";
+  const chosen = FINDINGS[get("filter") as keyof typeof FINDINGS] ?? FINDINGS.open;
   const query = useApi<Listed<GradedFinding>>("/evaluations/findings", {
     filter: get("filter"),
+    evaluation: get("evaluation"),
     skip,
   });
   return (
     <Section
-      title={ruled ? "Findings that people have graded" : "Findings for a person to look at"}
-      description={
-        ruled
-          ? "What a person says counts in place of the judge’s grade."
-          : "The judge was not sure about these, or says that they are right although nobody planted such a bug. What a person says counts in place of its grade."
-      }
+      title={chosen.title}
+      description={chosen.text}
       actions={
         <Choice
           filters={filters}
@@ -112,6 +127,7 @@ function Findings({ open }: { open: number }) {
           label="Which findings"
           options={[
             { value: "open", label: "To look at", count: open },
+            { value: "sample", label: "Random sample" },
             { value: "ruled", label: "Graded by people" },
           ]}
         />
@@ -123,17 +139,16 @@ function Findings({ open }: { open: number }) {
             filters={filters}
             total={total}
             shown={rows.length}
-            none={
-              <Nothing>
-                {ruled
-                  ? "Nobody has graded a finding yet."
-                  : "There is nothing to look at right now."}
-              </Nothing>
-            }
+            none={<Nothing>{chosen.none}</Nothing>}
           >
             <ul className="divide-y">
               {rows.map((row) => (
-                <GradedFindingCard key={row.id} finding={findingOf(row)} planted={row.planted}>
+                <GradedFindingCard
+                  key={row.id}
+                  finding={findingOf(row)}
+                  planted={row.planted}
+                  asked
+                >
                   {" "}
                   in{" "}
                   <Link to={to.test(row.caseId)} className={LINK}>

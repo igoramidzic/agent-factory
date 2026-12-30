@@ -56,7 +56,7 @@ function Foot() {
 function Silence() {
   const { error, dataUpdatedAt } = useOverview().query;
   return (
-    <div role="alert">
+    <div role="alert" className="print:hidden">
       {isSilence(error) && (
         <p className="flex items-start gap-2 border-b border-negative bg-background px-4 py-2.5 md:px-8">
           <UnplugIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-negative" />
@@ -95,14 +95,14 @@ export function Shell() {
     return () => window.removeEventListener("keydown", open);
   }, []);
   return (
-    <div className="flex h-dvh flex-col lg:flex-row">
+    <div className="flex h-dvh flex-col lg:flex-row print:block print:h-auto">
       <a
         href="#content"
         className="sr-only z-50 border border-ring bg-background font-medium focus:not-sr-only focus:absolute focus:m-2 focus:px-3 focus:py-2"
       >
         Skip to the page
       </a>
-      <aside className={cn("hidden w-64 shrink-0 flex-col border-r lg:flex", SURFACE)}>
+      <aside className={cn("hidden w-64 shrink-0 flex-col border-r lg:flex print:hidden", SURFACE)}>
         <div className="flex h-14 items-center px-4">
           <Brand />
         </div>
@@ -112,7 +112,10 @@ export function Shell() {
         <Foot />
       </aside>
       <header
-        className={cn("flex h-12 shrink-0 items-center gap-2 border-b px-2 lg:hidden", SURFACE)}
+        className={cn(
+          "flex h-12 shrink-0 items-center gap-2 border-b px-2 lg:hidden print:hidden",
+          SURFACE,
+        )}
       >
         <Button
           variant="ghost"
@@ -139,14 +142,14 @@ export function Shell() {
           <Foot />
         </DialogContent>
       </Dialog>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col print:block">
         <Silence />
         <main
           ref={main}
           id="content"
           tabIndex={-1}
           // Text that is only for a screen reader is placed by it, and would lengthen the window.
-          className="relative min-h-0 flex-1 overflow-y-auto outline-none [scrollbar-gutter:stable]"
+          className="relative min-h-0 flex-1 overflow-y-auto outline-none [scrollbar-gutter:stable] print:overflow-visible print:[scrollbar-gutter:auto]"
         >
           <Outlet />
         </main>

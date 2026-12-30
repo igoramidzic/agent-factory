@@ -15,7 +15,7 @@ import { joined } from "../section";
 import { estimateContext, makeRoom, outputRoom } from "./context";
 import { request, UNUSABLE } from "./model";
 import { MAX_DISCARDED, runSteps, SizedRequests, toolMessage } from "./steps";
-import { declareTool } from "./tools";
+import { declareTool, inputOf } from "./tools";
 
 const STEPS = 48;
 /** What the model can do instead of a step whose tool calls cannot be run. */
@@ -25,6 +25,21 @@ const INSTEAD: Record<keyof typeof UNUSABLE, string> = {
   // A large change has more files than that, and a model may want to open all of them at once.
   too_many_tool_calls: "Start with what tells you most, and read on after that.",
 };
+const lastStep = (submit: string) =>
+  `Nothing more can be read. Call ${submit} now with what you were able to check.`;
+
+/**
+ * What a model gets in `investigate` besides the words of its caller: the tools as it sees them, and
+ * how far it can go. It is for those who have to tell one version of all that from another.
+ */
+export const investigation = (submits: Pick<AgentTool, "name" | "description" | "schema">[]) => ({
+  steps: STEPS,
+  lastStep: submits.map(({ name }) => lastStep(name)).join("\n"),
+  tools: [
+    ...Object.entries(readers).map(([name, reader]) => ({ name, ...reader })),
+    ...submits,
+  ].map(({ name, description, schema }) => ({ name, description, input: inputOf(schema) })),
+});
 
 /**
  * Has a model read a repository until it hands in its result with `submit`, the only tool that
@@ -91,9 +106,7 @@ export async function investigate(input: {
       throw new AgentError("max_turns", "The review took too many steps.", "incomplete_answer");
     const last = steps === STEPS || repo.exhausted();
     const available = last ? ending : declarations;
-    const instructions = last
-      ? `${system}\n\nNothing more can be read. Call ${submit.name} now with what you were able to check.`
-      : system;
+    const instructions = last ? `${system}\n\n${lastStep(submit.name)}` : system;
     const fit = () => {
       const context = makeRoom(messages, () =>
         estimateContext(options, instructions, available, messages, requests.density),

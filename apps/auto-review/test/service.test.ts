@@ -66,11 +66,13 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
       "choice",
       "evaluations",
       "findings",
+      "instructions",
       "reviews",
       "runs",
       "schema_migrations",
       "scopes",
       "settings",
+      "targets",
       "trial_findings",
       "trials",
     ]);

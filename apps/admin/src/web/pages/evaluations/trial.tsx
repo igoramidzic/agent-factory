@@ -1,7 +1,7 @@
 import { CircleCheckIcon, CircleDashedIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
 import type { TrialDetail } from "@af/admin-api";
-import { ContenderName, Promised, ShareOf } from "@/components/evaluation-bits";
+import { ContenderName, InstructionsLink, Promised, ShareOf } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
@@ -114,6 +114,11 @@ function Trial({ trial }: { trial: Detail }) {
               <span className="block text-muted-foreground">
                 {formatNumber(judgeTokens.input + judgeTokens.output)} tokens
               </span>
+            </Fact>
+          )}
+          {trial[kind === "judges" ? "judge" : "reviewer"] && (
+            <Fact label="Instructions">
+              <InstructionsLink version={trial[kind === "judges" ? "judge" : "reviewer"]!} exact />
             </Fact>
           )}
           {shown !== null && shown < 1 && (

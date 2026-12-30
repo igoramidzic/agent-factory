@@ -5,9 +5,9 @@ import { LEASE_SECONDS, type Effort, type ModelUsage } from "@af/core";
 import { type Db, transaction } from "@af/db/connection";
 import type { ReviewCase } from "@af/review-cases";
 import type pg from "pg";
-import { JUDGE_VERSION, type Grade, type Graded } from "./judge";
+import { JUDGE, JUDGE_VERSION, type Grade, type Graded } from "./judge";
 import type { TrialReview } from "./trial";
-import { REVIEWER_VERSION } from "../reviewer";
+import { REVIEWER, REVIEWER_VERSION } from "../reviewer";
 
 export interface TrialRun {
   id: string;
@@ -47,8 +47,9 @@ export interface Work {
 const EVERY_TOKEN = `t.input_tokens+t.output_tokens+t.judge_input_tokens+t.judge_output_tokens+t.lost_tokens`;
 const WAITING = `e.stopped_at IS NULL AND (t.status='queued' OR t.status='running' AND t.lease_until<=now())`;
 
-const testedAs = ({ version, lines, size, bugs }: ReviewCase) => ({
+const testedAs = ({ version, group, lines, size, bugs }: ReviewCase) => ({
   version,
+  group,
   lines,
   size,
   bugs: bugs.map(({ id, severity, kind, reach, title }) => ({ id, severity, kind, reach, title })),
@@ -92,12 +93,24 @@ export class TrialStore {
     return rows[0]!.open;
   }
 
-  /** Tells whoever shows the evaluations what this process does. */
+  /** Tells whoever shows the evaluations what this process does, and what its models are told. */
   async tell(settings: { model: string; effort: Effort; evaluations: number }) {
     await this.pool.query(
-      `INSERT INTO settings(model,effort,evaluations) VALUES($1,$2,$3)
-       ON CONFLICT (one) DO UPDATE SET model=$1,effort=$2,evaluations=$3,seen_at=now()`,
-      [settings.model, settings.effort, settings.evaluations],
+      `INSERT INTO instructions(version,kind,parts) SELECT * FROM jsonb_to_recordset($1::jsonb)
+         AS i(version text,kind text,parts jsonb) ON CONFLICT (version) DO NOTHING`,
+      [
+        JSON.stringify([
+          { ...REVIEWER, kind: "reviewer" },
+          { ...JUDGE, kind: "judge" },
+        ]),
+      ],
+    );
+    await this.pool.query(
+      `INSERT INTO settings(model,effort,evaluations,reviewer_version,judge_version)
+         VALUES($1,$2,$3,$4,$5)
+       ON CONFLICT (one) DO UPDATE SET model=$1,effort=$2,evaluations=$3,reviewer_version=$4,
+         judge_version=$5,seen_at=now()`,
+      [settings.model, settings.effort, settings.evaluations, REVIEWER_VERSION, JUDGE_VERSION],
     );
   }
 

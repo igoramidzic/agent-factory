@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { post, useApi, type Json } from "@/lib/api";
-import { modelsOf, titleOf } from "@/lib/evaluations";
+import { modelsOf, quickOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -152,6 +152,7 @@ function Form({
   const grader = judging ? null : judge;
   const tokenLimit = limitOf(limit);
   const trials = models.length * cases.size * repeats;
+  const possible = setup.cases.filter((test) => !judging || canJudge(test));
 
   const create = useMutation({
     mutationFn: (input: NewEvaluation) => post<{ id: string }>("/evaluations", input),
@@ -202,13 +203,10 @@ function Form({
         </Section>
         <Section
           title="Pull requests"
-          description="Small codebases that were written for this. Their pull requests have planted bugs, or none, so that false alarms show as well."
+          description="All of their bugs are known. Some have none, so that false alarms show as well."
+          actions={<Presets cases={possible} chosen={cases} onChange={setCases} />}
         >
-          <CaseChoice
-            cases={setup.cases.filter((test) => !judging || canJudge(test))}
-            chosen={cases}
-            onChange={setCases}
-          />
+          <CaseChoice cases={possible} chosen={cases} onChange={setCases} />
         </Section>
         <Section title="How to run it">
           <Panel className="grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
@@ -240,6 +238,12 @@ function Form({
                     ))}
                   </SelectContent>
                 </Select>
+                {models.some(({ model }) => model === judge) && (
+                  <p className="text-warning">
+                    This model also reviews here, so it grades its own findings among the others.
+                    With another judge nobody can say that this favours it.
+                  </p>
+                )}
               </Field>
             )}
             <Field
@@ -281,5 +285,37 @@ function Form({
         error={create.error}
       />
     </form>
+  );
+}
+
+/** Common choices of pull requests, for whoever does not want to go through all of them. */
+function Presets({
+  cases,
+  chosen,
+  onChange,
+}: {
+  cases: Json<Setup>["cases"];
+  chosen: Set<string>;
+  onChange: (chosen: Set<string>) => void;
+}) {
+  const presets = {
+    all: cases.filter(({ size }) => size === null),
+    quick: quickOf(cases),
+  };
+  const isChosen = (tests: typeof cases) =>
+    tests.length === chosen.size && tests.every(({ id }) => chosen.has(id));
+  const current = (["all", "quick"] as const).find((name) => isChosen(presets[name]));
+  return (
+    <Segments
+      label="Common choices"
+      options={[
+        { value: "all", label: "All", count: presets.all.length },
+        { value: "quick", label: "A quick selection", count: presets.quick.length },
+      ]}
+      value={current}
+      onChange={(name) =>
+        onChange(new Set(presets[name as keyof typeof presets].map(({ id }) => id)))
+      }
+    />
   );
 }

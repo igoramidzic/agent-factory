@@ -4,13 +4,16 @@ import { z } from "zod";
 import { traced } from "../../ports/tracing";
 import { toStrictSchema, type AgentTool } from "../loop";
 
+/** The input of a tool as the model is told of it. */
+export const inputOf = (schema: z.ZodType) => toStrictSchema(z.toJSONSchema(schema)) as JSONSchema7;
+
 /** Offers a tool to the model, and to Pi as what carries out its calls. */
 export function declareTool(declarations: ToolSet, definition: AgentTool): PiTool {
   const { name, description, schema, strict = false } = definition;
   declarations[name] = tool({
     description,
     strict,
-    inputSchema: jsonSchema(toStrictSchema(z.toJSONSchema(schema)) as JSONSchema7),
+    inputSchema: jsonSchema(inputOf(schema)),
   });
   return {
     name,

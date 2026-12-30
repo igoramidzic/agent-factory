@@ -1,12 +1,12 @@
 /** A process of this machine that works off what waits in the database, and ends when nothing does. */
 
-import { Failed, type EvaluationWorker } from "@af/admin-api";
+import { Failed, type TrialWorker } from "@af/admin-api";
 import type { Env, Process } from "./process";
 
 /** Errors that a person gets to see. The last ones say what ended the process. */
 const SAID = 5;
 
-export class Worker implements EvaluationWorker {
+export class Worker implements TrialWorker {
   /** Something was added while it ran, which it may not have seen before its end. */
   private again = false;
 

@@ -1,3 +1,4 @@
+import { CheckIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import type { Ruling, TestedBug, TrialFinding } from "@af/admin-api";
 import { PARAGRAPH, Prose } from "@/components/prose";
@@ -20,11 +21,14 @@ type Bug = Pick<TestedBug, "id" | "title">;
 export function GradedFindingCard({
   finding,
   planted,
+  asked = false,
   children,
 }: {
   finding: Finding;
   /** The bugs that are in the change. */
   planted: Bug[];
+  /** A person should say something about it, if only that the judge is right. */
+  asked?: boolean;
   /** Where it was found, on a page with more than one review. */
   children?: ReactNode;
 }) {
@@ -98,7 +102,7 @@ export function GradedFindingCard({
           </p>
         )}
       </div>
-      {judged && !known && <Overrule finding={finding} planted={planted} />}
+      {judged && !known && <Overrule finding={finding} planted={planted} asked={asked} />}
     </li>
   );
 }
@@ -115,11 +119,13 @@ const CHOICES: { value: Ruling; label: string; text: string }[] = [
 
 /** What a person says of a finding counts in place of the judge's grade. */
 function Overrule({
-  finding: { id, verdict, bugs, ruling },
+  finding: { id, verdict, bugs, judged, ruling },
   planted,
+  asked,
 }: {
   finding: Finding;
   planted: Bug[];
+  asked: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<Ruling>();
@@ -142,6 +148,20 @@ function Overrule({
   if (!open)
     return (
       <div className="flex flex-wrap items-center gap-2">
+        {asked && !ruling && judged && judged.verdict !== "unclear" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={rule.isPending}
+            onClick={() =>
+              rule.mutate({ verdict: judged.verdict as Ruling, bugs: judged.bugs, because: "" })
+            }
+          >
+            <CheckIcon />
+            The judge is right
+          </Button>
+        )}
         <Button type="button" variant="outline" size="sm" onClick={begin}>
           {ruling ? "Change the grade" : verdict === "unclear" ? "Grade it" : "Correct the grade"}
         </Button>

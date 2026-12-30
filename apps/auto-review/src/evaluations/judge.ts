@@ -7,7 +7,6 @@
  * that work in the code with opposite aims: one follows the finding, the other one tries to refute it.
  */
 
-import { createHash } from "node:crypto";
 import {
   reviewDiff,
   type Effort,
@@ -18,6 +17,7 @@ import {
 import { evidence, investigate, joined, section } from "@af/core/agent-kit";
 import { repositoryOf, type ReviewCase } from "@af/review-cases";
 import { z } from "zod";
+import { instructionsOf } from "../instructions";
 import { reviewableChange } from "../reviewer";
 import { submission } from "../submission";
 
@@ -129,20 +129,29 @@ const checks = z.strictObject({
   ),
 });
 
-/** Changes with whatever the judge is told, so that grades from before and after can be told apart. */
-export const JUDGE_VERSION = createHash("sha256")
-  .update(
-    JSON.stringify([
-      EFFORT,
-      matchPolicy,
-      checkPolicy("follow"),
-      checkPolicy("refute"),
-      z.toJSONSchema(matches),
-      z.toJSONSchema(checks),
-    ]),
-  )
-  .digest("hex")
-  .slice(0, 12);
+const SUBMIT_MATCHES = {
+  name: "submit_matches",
+  description: "Hand in what each finding reports. Once, when you are done.",
+  schema: matches,
+};
+const SUBMIT_CHECKS = {
+  name: "submit_checks",
+  description: "Hand in what you found out about each finding. Once, when you are done.",
+  schema: checks,
+};
+
+/** What a model is told and given to grade a review. */
+export const JUDGE = instructionsOf({
+  prompts: {
+    "Comparing findings with the known bugs": matchPolicy,
+    "Checking the others, by following them": checkPolicy("follow"),
+    "Checking the others, by refuting them": checkPolicy("refute"),
+  },
+  submits: [SUBMIT_MATCHES, SUBMIT_CHECKS],
+  limits: { "How much it thinks": EFFORT, "Characters of the change": CHANGE },
+});
+/** Changes with any of it, so that grades from before and after can be told apart. */
+export const JUDGE_VERSION = JUDGE.version;
 
 /** Grades findings of one review, in their order. */
 export async function gradeFindings({
@@ -261,21 +270,14 @@ const missing = (findings: Labelled[], given: { finding: string }[]) =>
 
 async function match(run: Run, test: ReviewCase, findings: Labelled[], known: Known[]) {
   const labels = known.map(({ label }) => label);
-  const submit = submission(
-    {
-      name: "submit_matches",
-      description: "Hand in what each finding reports. Once, when you are done.",
-      schema: matches,
-    },
-    ({ matches }) => [
-      ...missing(findings, matches),
-      ...matches.flatMap(({ finding, reports }) =>
-        reports
-          .filter((label) => !labels.includes(label))
-          .map((label) => `${finding}: nothing has the label ${label}.`),
-      ),
-    ],
-  );
+  const submit = submission(SUBMIT_MATCHES, ({ matches }) => [
+    ...missing(findings, matches),
+    ...matches.flatMap(({ finding, reports }) =>
+      reports
+        .filter((label) => !labels.includes(label))
+        .map((label) => `${finding}: nothing has the label ${label}.`),
+    ),
+  ]);
   await investigate({
     ...run,
     system: matchPolicy,
@@ -304,14 +306,7 @@ async function match(run: Run, test: ReviewCase, findings: Labelled[], known: Kn
 }
 
 async function check(run: Run, test: ReviewCase, findings: Labelled[], aim: Aim) {
-  const submit = submission(
-    {
-      name: "submit_checks",
-      description: "Hand in what you found out about each finding. Once, when you are done.",
-      schema: checks,
-    },
-    ({ checks }) => missing(findings, checks),
-  );
+  const submit = submission(SUBMIT_CHECKS, ({ checks }) => missing(findings, checks));
   await investigate({
     ...run,
     system: checkPolicy(aim),

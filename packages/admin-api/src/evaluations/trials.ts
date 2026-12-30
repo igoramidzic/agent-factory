@@ -1,9 +1,9 @@
 /** The trials of evaluations, as auto review keeps them: one model on one test case, once. */
 
 import type { Effort } from "@af/core";
-import type { BugKind, CaseSeverity, Reach } from "@af/review-cases";
+import type { BugKind, CaseGroup, CaseSeverity, Reach } from "@af/review-cases";
 import type { Tokens } from "../chats";
-import type { Query } from "../database";
+import { AreaError, type Query } from "../database";
 import { sum, type Outcome } from "./score";
 
 /** `reviews`: models review, and a judge grades that. `judges`: models grade what has a grade. */
@@ -40,6 +40,8 @@ export interface TestedBug {
 /** A test case as it was when it was tried. */
 export interface TestedCase {
   version: string;
+  /** Left out where there were no groups yet. All pull requests were everyday ones then. */
+  group?: CaseGroup;
   lines: { added: number; removed: number };
   /** Set when it is one of several that only differ in their size. */
   size: number | null;
@@ -96,6 +98,14 @@ const TRIAL = `t.id,t.evaluation_id AS evaluation,t.model,t.effort,t.case_id AS 
   (SELECT jsonb_build_object(${(["found", "real", "false", "unclear"] as const).map(count).join(",")})
     FROM trial_findings f WHERE f.trial_id=t.id) AS verdicts`;
 
+/** Those that a model gets instructions for. */
+export type InstructionsFor = "reviewer" | "judge";
+const versions = (whom: InstructionsFor) =>
+  `'${whom}',coalesce(jsonb_agg(DISTINCT t.${whom}_version)
+    FILTER (WHERE t.${whom}_version IS NOT NULL),'[]')`;
+/** The versions of what the models were told in several trials. */
+export const TOLD = `jsonb_build_object(${versions("reviewer")},${versions("judge")})`;
+
 /** Whether the tables for this are there. Auto review makes them when it starts. */
 export async function hasTrials(db: Query): Promise<boolean> {
   const { rows } = await db.query<{ there: boolean; hidden: boolean }>(
@@ -109,6 +119,8 @@ export async function hasTrials(db: Query): Promise<boolean> {
   return there;
 }
 
+const UNDEFINED_TABLE = "42P01";
+
 /** What a query finds in the tables of auto review for this. Without them there is nothing. */
 export async function trialRows<T extends object>(
   db: Query,
@@ -116,8 +128,14 @@ export async function trialRows<T extends object>(
   values: unknown[] = [],
 ): Promise<T[]> {
   if (!(await hasTrials(db))) return [];
-  const { rows } = await db.query<T>(query, values);
-  return rows;
+  try {
+    return (await db.query<T>(query, values)).rows;
+  } catch (error) {
+    // The first tables are there, so those of a later version are what is missing.
+    if (error instanceof Error && (error as { code?: string }).code === UNDEFINED_TABLE)
+      throw new AreaError("reviews", "outdated", error.message, error);
+    throw error;
+  }
 }
 
 /** The trials that meet a condition on `t` and `e`, in the order in which they run. */
@@ -141,6 +159,9 @@ export const allTokens = (parts: Tokens[]): Tokens => ({
   cached: sum(parts.map(({ cached }) => cached)),
   output: sum(parts.map(({ output }) => output)),
 });
+
+export const groupOf = ({ tested }: Pick<Trial, "tested">): CaseGroup =>
+  tested?.group ?? "standard";
 
 /** What a trial that is over says about its model. */
 export const outcomeOf = ({ caseId, tested, found, verdicts }: Trial): Outcome => ({

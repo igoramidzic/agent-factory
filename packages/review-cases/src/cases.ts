@@ -20,6 +20,13 @@ export const BUG_KINDS = [
 /** Where the proof of a bug is: in the change, elsewhere in a changed file, or in another file. */
 export const REACHES = ["change", "file", "repository"] as const;
 export const CASE_SEVERITIES = ["high", "medium", "low"] as const;
+/**
+ * What a change tries a reviewer with. `standard`: an everyday change to a small codebase. `large`: one
+ * of 500 lines or more. `infrastructure`: Terraform, Kubernetes and pipelines. `repository`: a change to
+ * a real repository, with hundreds of files to look around in.
+ */
+export const CASE_GROUPS = ["standard", "large", "infrastructure", "repository"] as const;
+const LARGE = 500;
 
 const words = z.string().trim().min(1);
 /** A line of the change, named by a piece of its text that is nowhere else in the file. */
@@ -36,6 +43,11 @@ const caseHeader = z.strictObject({
   title: words,
   author: words,
   branch: words,
+  /** For a change to a real repository: the commit that it was made on. */
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
   description: z.string().default(""),
   bugs: z
     .array(
@@ -76,6 +88,7 @@ const caseHeader = z.strictObject({
 export type BugKind = (typeof BUG_KINDS)[number];
 export type Reach = (typeof REACHES)[number];
 export type CaseSeverity = (typeof CASE_SEVERITIES)[number];
+export type CaseGroup = (typeof CASE_GROUPS)[number];
 
 export interface Place {
   path: string;
@@ -120,12 +133,15 @@ export interface Codebase {
   name: string;
   language: string;
   about: string;
+  /** Set where all changes are of one group, whatever their size. */
+  group?: CaseGroup | undefined;
 }
 
 export interface ReviewCase {
   /** The codebase and the name of the change, such as `orders-api/charge-retries`. */
   id: string;
   codebase: Codebase;
+  group: CaseGroup;
   /** Set for a change that others share their bugs with: how many times it was made bigger. */
   size: number | null;
   request: { title: string; description: string; author: string; branch: string };
@@ -159,7 +175,7 @@ export function caseOf(
     size?: number | null;
   },
 ): ReviewCase {
-  const { bugs, known, ...request } = header;
+  const { bugs, known, commit, ...request } = header;
   const find = ({ path, code, removed }: z.output<typeof place>): Place => {
     const lines = ((removed ? before : after)[path] ?? "").split("\n");
     const found = lines.flatMap((line, index) => (line.includes(code) ? [index + 1] : []));
@@ -192,15 +208,21 @@ export function caseOf(
       places: claim.places.map(find),
     })),
   };
+  const lines = linesOf(changes);
+  // The name of a commit stands for all of its files, so only those that change are left to look at.
+  const content = commit
+    ? [commit, changes.map(({ newPath }) => [newPath, after[newPath] ?? null])]
+    : [before, after];
   return {
     id: `${codebase.id}/${name}`,
     codebase,
+    group: codebase.group ?? (lines.added + lines.removed < LARGE ? "standard" : "large"),
     size,
     request,
     before,
     after,
     changes,
-    lines: linesOf(changes),
+    lines,
     ...placed,
     labelled: [
       ...bugs.flatMap(({ id, right, wrong }, index) => {
@@ -219,7 +241,7 @@ export function caseOf(
       ),
     ],
     version: createHash("sha256")
-      .update(JSON.stringify([request, before, after, placed]))
+      .update(JSON.stringify([request, ...content, placed]))
       .digest("hex")
       .slice(0, 12),
   };

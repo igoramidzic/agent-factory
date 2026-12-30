@@ -4,14 +4,21 @@ import { join } from "node:path";
 import { hasTestDatabase } from "@af/db/testing";
 import { reviewCases } from "@af/review-cases";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { EvaluationDetail, Listed, EvaluationRow, Runner } from "@af/admin-api";
+import type {
+  EvaluationDetail,
+  EvaluationRow,
+  InstructionsVersion,
+  Listed,
+  Runner,
+  Setup,
+} from "@af/admin-api";
 import { databaseWith } from "@af/admin-api/testing";
 import { Evaluations } from "../src/server/evaluations";
 import { loadSettings } from "../src/server/settings";
 import { adminOn, emptyFolder } from "./server";
 
 /** The process, which runs this script in place of the evaluations. */
-function setup(script: string, env: Record<string, string> = {}) {
+function setup(script: string, patience?: number) {
   const cwd = emptyFolder();
   const said = join(cwd, "said.txt");
   const command = [
@@ -21,9 +28,11 @@ function setup(script: string, env: Record<string, string> = {}) {
     `import { appendFileSync } from "node:fs";
      const say = (text) => appendFileSync(${JSON.stringify(said)}, text + "\\n");
      ${script}`,
+    // What follows is for the script.
+    "--",
   ];
   const settings = loadSettings({ DATABASE_URL: "postgres://af:hidden-password@db/x" });
-  const evaluations = new Evaluations(settings, { env, command, cwd });
+  const evaluations = new Evaluations(settings, { env: {}, command, cwd }, patience);
   onTestFinished(() => evaluations.stop());
   return {
     evaluations,
@@ -83,6 +92,28 @@ describe("the process that runs evaluations on one machine", () => {
     );
   });
 
+  it("has auto review say what it uses, whatever the other process does", async () => {
+    const { evaluations, said } = setup(
+      `if (process.argv.includes("--tell")) setTimeout(() => say("told"), 200);
+       else { say("runs"); setInterval(() => {}, 1000); }`,
+    );
+    evaluations.wake();
+    await expect.poll(said, { timeout: 10_000 }).toEqual(["runs"]);
+    // Two pages at once wait for the same answer.
+    await Promise.all([evaluations.tell(), evaluations.tell()]);
+    expect(await said()).toEqual(["runs", "told"]);
+    expect(evaluations.look()).toMatchObject({ running: true, said: null });
+
+    // A page can do without. It says itself what is wrong with the tables.
+    const broken = setup("throw new Error('There are no tables');");
+    await broken.evaluations.tell();
+    expect(broken.evaluations.look()).toMatchObject({ running: false, said: null });
+    const slow = setup("setInterval(() => {}, 1000);", 50);
+    const asked = Date.now();
+    await slow.evaluations.tell();
+    expect(Date.now() - asked).toBeLessThan(2000);
+  });
+
   it("offers the models that `.env` names now", () => {
     const { evaluations, cwd } = setup("");
     expect(evaluations.models()).toEqual({ available: [], author: "gemini-3-pro" });
@@ -138,6 +169,13 @@ describe.skipIf(!hasTestDatabase)("evaluations on one machine", () => {
     });
     // It ends when nothing is left, and starts again for what failed.
     await expect.poll(async () => (await runner()).works, { timeout: 10_000 }).toBe(false);
+    // The pages know what the next one would try. This one came to nothing, so it does not count.
+    const { inUse, instructions } = await admin.get<Setup>("/evaluations/setup");
+    expect(inUse).toEqual({ model: "anthropic:two", effort: "medium" });
+    expect(instructions).toMatchObject({ evaluations: 0 });
+    const versions = await admin.get<InstructionsVersion[]>("/evaluations/instructions");
+    expect(versions.map(({ inUse, lost }) => [inUse, lost])).toEqual(Array(2).fill([true, false]));
+    expect(versions.map(({ version }) => version)).toContain(instructions!.version);
     expect((await admin.ask(`/evaluations/${id}/continue`, { tokenLimit: null })).status).toBe(200);
     expect(await runner()).toMatchObject({ works: true, state: "ready", said: [] });
     expect((await admin.get<Listed<EvaluationRow>>("/evaluations")).rows).toMatchObject([

@@ -58,7 +58,11 @@ export const to = {
   newEvaluation: list("/reviews/evaluations/new"),
   evaluation: (id: string) => `/reviews/evaluations/${id}`,
   trial: (id: string) => `/reviews/evaluations/trial/${id}`,
+  report: list("/reviews/evaluations/report"),
   models: "/reviews/evaluations/models",
+  instructions: list("/reviews/evaluations/instructions"),
+  instructionsVersion: (version: string, against?: string) =>
+    address(`/reviews/evaluations/instructions/${version}`, { against }),
   tests: list("/reviews/evaluations/tests"),
   /** Its ID has a slash in it. */
   test: (id: string) => address("/reviews/evaluations/test", { id }),

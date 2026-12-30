@@ -15,6 +15,9 @@ import {
   NEW_EVALUATION,
   stopEvaluation,
 } from "./evaluations";
+import { describeInstructions, knownVersions, listInstructions } from "./instructions";
+import { TARGETS } from "./release";
+import { reportOn, setTargets } from "./report";
 import { runnerOf, type EvaluationWorker } from "./runner";
 import {
   GRADED_FILTERS,
@@ -39,6 +42,8 @@ export interface EvaluationParts {
 }
 
 const one = z.object({ id: z.uuid() });
+/** The version of some instructions. */
+const hash = z.string().regex(/^[0-9a-z]{1,64}$/);
 
 export function evaluationsApi(
   app: FastifyInstance,
@@ -62,7 +67,10 @@ export function evaluationsApi(
     listEvaluations(database, { ...z.object({ skip }).parse(query), works: await works() }),
   );
   app.get("/evaluations/runner", () => runnerOf(database, worker));
-  app.get("/evaluations/setup", () => setup(database, models()));
+  app.get("/evaluations/setup", async () => {
+    await worker?.tell();
+    return setup(database, models());
+  });
   app.get("/evaluations/models", () => standing(database));
   app.get("/evaluations/cases", () => listCases(database));
   // Its ID has a slash in it.
@@ -71,8 +79,34 @@ export function evaluationsApi(
   );
   app.get("/evaluations/grading", () => grading(database));
   app.get("/evaluations/findings", ({ query }) =>
-    gradedFindings(database, z.object({ filter: oneOf(GRADED_FILTERS), skip }).parse(query)),
+    gradedFindings(
+      database,
+      z
+        .object({ filter: oneOf(GRADED_FILTERS), evaluation: z.uuid().optional(), skip })
+        .parse(query),
+    ),
   );
+  app.get("/evaluations/versions", () => knownVersions(database));
+  app.get("/evaluations/instructions", async () => {
+    await worker?.tell();
+    return listInstructions(database);
+  });
+  app.get("/evaluations/instructions/:version", ({ params, query }) =>
+    describeInstructions(database, {
+      ...z.object({ version: hash }).parse(params),
+      ...z.object({ against: hash.optional() }).parse(query),
+    }),
+  );
+  app.get("/evaluations/report", async ({ query }) => {
+    const { of: id, with: other } = z
+      .object({ of: z.uuid().optional(), with: z.union([z.uuid(), z.literal("none")]).optional() })
+      .parse(query);
+    return reportOn(database, {
+      id,
+      against: other === "none" ? null : other,
+      works: await works(),
+    });
+  });
   app.get("/evaluations/trials/:id", ({ params }) => describeTrial(database, one.parse(params).id));
   app.get("/evaluations/:id", async ({ params }) =>
     describeEvaluation(database, { ...one.parse(params), works: await works() }),
@@ -107,6 +141,12 @@ export function evaluationsApi(
     const { id } = one.parse(request.params);
     await deleteEvaluation(database, id);
     changed(request, "Deleted an evaluation", { evaluation: id });
+    return {};
+  });
+  app.post("/evaluations/targets", async (request) => {
+    const { targets } = z.strictObject({ targets: TARGETS.nullable() }).parse(request.body);
+    await setTargets(database, targets, who?.(request).name ?? null);
+    changed(request, "Changed the targets for a release", { targets });
     return {};
   });
   app.post("/evaluations/findings/:id", async (request) => {

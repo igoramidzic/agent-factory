@@ -1,6 +1,9 @@
 /**
  * Works off the evaluations that wait, and ends. The admin app starts it on one machine, where the
  * service need not run. In a deployment the service does this itself.
+ *
+ * With `--tell` it only writes down which model reviews now and what that is told, into tables that
+ * are there. Nothing that waits starts to run.
  */
 
 import { loadDotEnvAtStart } from "@af/core";
@@ -23,16 +26,18 @@ async function main(stopped: AbortSignal) {
   loadDotEnvAtStart();
   const settings = readSettings();
   const { pool, prepare } = openDatabase(settings);
+  const store = new TrialStore(pool);
+  const [model, effort] = [reviewModel(settings), settings.AF_MODEL_EFFORT];
+  // Whether the service runs some, it says itself, if it is there.
+  const tell = () => store.tell({ model, effort, evaluations: 0 });
+  if (process.argv.includes("--tell")) return tell().finally(() => pool.end());
   const tracing = startTracing(settings, "auto-review", log);
   tracing.check();
   try {
     await prepare();
-    const store = new TrialStore(pool);
+    await tell();
     // Without the setting the service runs none. This process is there for nothing else.
     const atOnce = settings.AF_AUTO_REVIEW_EVALUATIONS || 1;
-    const [model, effort] = [reviewModel(settings), settings.AF_MODEL_EFFORT];
-    // Whether the service runs some, it says itself, if it is there.
-    await store.tell({ model, effort, evaluations: 0 });
     const models = createModelRegistry(settings);
     log("info", { atOnce }, "Running evaluations");
     await workOff(

@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { EvaluationRow, Listed } from "@af/admin-api";
 import { ROW_LINK } from "@/components/code";
-import { Progress } from "@/components/evaluation-bits";
+import { InstructionsLink, Progress } from "@/components/evaluation-bits";
 import { Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { State } from "@/components/state";
@@ -15,6 +15,7 @@ import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { evaluationWord } from "@/lib/words";
+import { InUse } from "./in-use";
 
 /** Evaluations on one page. Each has many trials, so the server hands out fewer than of other rows. */
 const LIST = 20;
@@ -33,6 +34,7 @@ export function EvaluationsPage() {
   );
   return (
     <>
+      <InUse />
       <Loaded query={query}>
         {({ total, rows }) => (
           <Paged filters={filters} total={total} size={LIST} shown={rows.length} none={<First />}>
@@ -42,6 +44,7 @@ export function EvaluationsPage() {
                   <Column>Evaluation</Column>
                   <Column>State</Column>
                   <Column className="max-md:hidden">Score</Column>
+                  <Column className="max-xl:hidden">Instructions</Column>
                   <Column className={cn(NUMBER, "max-lg:hidden")}>Tokens</Column>
                   <Column className="max-sm:hidden">Started</Column>
                 </Row>
@@ -69,6 +72,9 @@ export function EvaluationsPage() {
                     <Cell className="max-md:hidden">
                       <Scores evaluation={row} />
                     </Cell>
+                    <Cell className="max-xl:hidden">
+                      <Told evaluation={row} />
+                    </Cell>
                     <Cell className={cn(NUMBER, "max-lg:hidden")}>{formatShort(row.used)}</Cell>
                     <Cell className="text-muted-foreground max-sm:hidden">
                       <Ago at={row.createdAt} />
@@ -82,6 +88,21 @@ export function EvaluationsPage() {
         )}
       </Loaded>
     </>
+  );
+}
+
+/** The version of what its models were told. */
+function Told({ evaluation: { kind, instructions } }: { evaluation: Json<EvaluationRow> }) {
+  const versions = instructions[kind === "judges" ? "judge" : "reviewer"];
+  if (!versions.length) return <span className="text-muted-foreground">–</span>;
+  return (
+    <ul className="grid gap-0.5">
+      {versions.map((version) => (
+        <li key={version}>
+          <InstructionsLink version={version} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -103,9 +124,9 @@ function Scores({ evaluation: { models } }: { evaluation: Json<EvaluationRow> })
   return (
     <ul className="grid max-w-72 gap-0.5">
       {models.slice(0, NAMED).map((model) => (
-        <li key={name(model)} className="flex items-baseline justify-between gap-4">
+        <li key={name(model)} className="flex flex-wrap items-baseline gap-x-4">
           <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{name(model)}</span>
-          <span className="whitespace-nowrap tabular-nums">
+          <span className="ml-auto whitespace-nowrap tabular-nums">
             {model.score !== null ? (
               Math.round(model.score)
             ) : model.handles ? (

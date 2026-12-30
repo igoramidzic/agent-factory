@@ -8,6 +8,7 @@
   },
   "scripts": {
     "lint": "eslint .",
+    "pack-commits": "node --import tsx scripts/pack-commits.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

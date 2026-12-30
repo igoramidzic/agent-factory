@@ -9,7 +9,7 @@ export function Page({ title, children }: { title: string; children: ReactNode }
     document.title = `${title} · Agent Factory admin`;
   }, [title]);
   return (
-    <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 motion-reduce:animate-none md:px-8 md:py-8">
+    <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 motion-reduce:animate-none md:px-8 md:py-8 print:block print:animate-none print:p-0">
       {children}
     </div>
   );

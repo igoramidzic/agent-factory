@@ -21,7 +21,7 @@ export function openDatabase(settings: Settings) {
     await letRead(pool, readers);
     await letChoose(pool, readers);
     if (settings.AF_AUTO_REVIEW_EVALUATIONS)
-      await letWrite(pool, readers, ["evaluations", "trials", "trial_findings"]);
+      await letWrite(pool, readers, ["evaluations", "trials", "trial_findings", "targets"]);
     return applied;
   }
   return { pool, prepare };
