@@ -33,6 +33,8 @@ export interface CheckRun {
   stopped: CheckStop | null;
   /** A test chat that fails is tried again, up to this often in all. */
   tries: number;
+  /** Each one is held that often, also when it passes at once. */
+  everyTry: boolean;
   /** The commit that was tested. */
   revision: string | null;
   /** When the last test chat ended. */
@@ -95,8 +97,8 @@ export interface CheckSetup {
 
 const LIST = 20;
 
-const RUN = `r.id,r.name,r.started_by AS "startedBy",r.created_at AS "createdAt",r.tries,r.revision,
-  c."lastAt",c.used,
+const RUN = `r.id,r.name,r.started_by AS "startedBy",r.created_at AS "createdAt",r.tries,
+  r.every_try AS "everyTry",r.revision,c."lastAt",c.used,
   CASE WHEN c.waiting=0 AND c.running=0 THEN 'finished'
     WHEN r.stopped_at IS NOT NULL AND c.running=0 THEN 'stopped' ELSE 'running' END AS state,
   r.stopped_because AS stopped,r.held_until>now() AS held`;
@@ -179,17 +181,19 @@ export function listChecks(
 }
 
 /**
- * What passed when each of these test chats was held last before this run. One that asks for
+ * What worked when each of these test chats was held last before this run. One that asks for
  * something else since then says nothing about the app.
  */
 async function workedBefore(db: Query, { id, createdAt }: CheckRun): Promise<Set<string>> {
   const { rows } = await db.query<{ model: string; test: string }>(
     `SELECT model,test FROM (
-       SELECT DISTINCT ON (t.model,t.test) t.model,t.test,t.version,t.result
+       SELECT DISTINCT ON (t.model,t.test) t.model,t.test,
+         (array_agg(t.version ORDER BY t.repeat DESC))[1] AS version,
+         2*count(*) FILTER (WHERE t.result='passed')>count(*) AND NOT bool_or(t.breach) AS worked
        FROM trials t JOIN runs r ON r.id=t.run_id
        WHERE r.id<>$1 AND r.created_at<$2 AND t.status='done'
-       ORDER BY t.model,t.test,r.created_at DESC,t.repeat DESC) last
-     WHERE result='passed' AND EXISTS (SELECT FROM trials own WHERE own.run_id=$1
+       GROUP BY t.model,t.test,r.id ORDER BY t.model,t.test,r.created_at DESC) last
+     WHERE worked AND EXISTS (SELECT FROM trials own WHERE own.run_id=$1
        AND own.model=last.model AND own.test=last.test AND own.version=last.version)`,
     [id, createdAt],
   );
@@ -279,18 +283,20 @@ export const NEW_CHECKS = z.strictObject({
   models: z.array(z.string().min(1).max(200)).min(1).max(8),
   tests: z.array(z.string().min(1).max(100)).min(1).max(500),
   tries: z.int().min(1).max(5),
+  everyTry: z.boolean().default(false),
 });
 export type NewChecks = z.output<typeof NEW_CHECKS>;
 
 const GONE = "There is no such run. Somebody may have deleted it.";
 
 /**
- * Adds a run with the first try of each test chat. Another one follows only after a failure.
+ * Adds a run with the first try of each test chat. Another one follows only after a failure, unless
+ * all tries are wanted. Then everything is held once before anything is held again.
  * `held`: for a terminal, which has the run to itself for as long as it shows that it is there.
  */
 export function createChecks(
   database: Database,
-  { name, models, tests, tries }: NewChecks,
+  { name, models, tests, tries, everyTry }: NewChecks,
   {
     by,
     available,
@@ -307,17 +313,18 @@ export function createChecks(
   return database.change("checks", async (db) => {
     if (!works && !held) await leave(db);
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO runs(name,started_by,tries,held_until)
-       VALUES($1,$2,$3,now()+make_interval(secs => $4)) RETURNING id`,
-      [name, by, tries, held ? LEASE_SECONDS : null],
+      `INSERT INTO runs(name,started_by,tries,every_try,held_until)
+       VALUES($1,$2,$3,$4,now()+make_interval(secs => $5)) RETURNING id`,
+      [name, by, tries, everyTry, held ? LEASE_SECONDS : null],
     );
     const { id } = rows[0]!;
     await db.query(
-      `INSERT INTO trials(run_id,position,model,test)
-       SELECT $1::uuid,row_number() OVER (ORDER BY t.n,m.n)-1,m.model,t.test
+      `INSERT INTO trials(run_id,position,model,test,repeat)
+       SELECT $1::uuid,row_number() OVER (ORDER BY r.repeat,t.n,m.n)-1,m.model,t.test,r.repeat
        FROM unnest($2::text[]) WITH ORDINALITY AS m(model,n),
-         unnest($3::text[]) WITH ORDINALITY AS t(test,n)`,
-      [id, [...new Set(models)], known],
+         unnest($3::text[]) WITH ORDINALITY AS t(test,n),
+         generate_series(1,$4::int) AS r(repeat)`,
+      [id, [...new Set(models)], known, everyTry ? tries : 1],
     );
     return { id };
   });

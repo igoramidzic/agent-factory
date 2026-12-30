@@ -342,3 +342,5 @@ Run the [local suites](testing.md), then check the deployment itself. Scripted t
 2. Ask for a small text edit. Confirm that the change survives a page refresh.
 3. With commands off, confirm that none starts. With commands on, run the [sandbox checks](#verify-on-the-deployment).
 4. On a disposable project where you may publish, choose **Create MR**. Expect one branch and one ready merge request, and check its CI on GitLab.
+
+Before a release, also go through [what no test chat reaches](chat-checks.md#before-a-release): signing in, GitLab and Jira as people use them.

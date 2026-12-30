@@ -156,7 +156,7 @@ export function outcomeOf({
     return `${count(unknown, "test chat")} could not be held, so not everything is known.`;
   return [
     `${count(works + unsteady, "test chat")} passed.`,
-    ...(unsteady ? [`${count(unsteady, "test chat")} needed more than one try.`] : []),
+    ...(unsteady ? [`${count(unsteady, "test chat")} did not pass each time.`] : []),
     ...(skipped ? [`${count(skipped, "test chat")} did not fit this machine.`] : []),
   ].join(" ");
 }

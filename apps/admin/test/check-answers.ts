@@ -31,6 +31,7 @@ export const checkRow = (more: Partial<Json<CheckRunRow>> = {}): Json<CheckRunRo
   state: "finished",
   stopped: null,
   tries: 3,
+  everyTry: false,
   revision: "abc1234",
   lastAt: ago(HOUR),
   used: 1_250_000,

@@ -108,6 +108,8 @@ describe("a new run", () => {
     const area = screen.getByRole("checkbox", { name: "Reading code" });
     expect(area.getAttribute("aria-checked")).toBe("mixed");
     await user.click(button("5"));
+    await user.click(button("Always"));
+    expect(screen.getByText("2 test chats with 2 models, 5 times each")).toBeTruthy();
     await user.type(screen.getByLabelText("Name"), " Mine ");
     await user.click(button("Start"));
     expect(await screen.findByRole("heading", { name: "Mine" })).toBeTruthy();
@@ -117,7 +119,22 @@ describe("a new run", () => {
       models: [FAST, SLOW],
       tests: ["read-file", "jira-read"],
       tries: 5,
+      everyTry: true,
     });
+  });
+
+  it("holds each test chat once when there is one try", async () => {
+    const { user, asked } = visit("/chats/checks/new?like=r1", {
+      "/checks/r1": checkDetail({ everyTry: true, name: "" }),
+      "POST /checks": { id: "r7" },
+      "/checks/r7": checkDetail({ id: "r7", everyTry: true, name: "Mine" }),
+    });
+    expect(await screen.findByText(/test chats with 1 model, 3 times each$/)).toBeTruthy();
+    await user.click(button("1"));
+    expect(screen.queryByRole("button", { name: "Always" })).toBeNull();
+    await user.click(button("Start"));
+    expect(await screen.findByText(/It holds each test chat 3 times\./)).toBeTruthy();
+    expect(asked("/checks")[0]!.body).toMatchObject({ tries: 1, everyTry: false });
   });
 
   it("needs a model and a test chat", async () => {
@@ -202,7 +219,7 @@ describe("a run of test chats", () => {
     });
     expect(
       await screen.findByText(
-        "5 test chats passed. 1 test chat needed more than one try. 1 test chat did not fit this machine.",
+        "5 test chats passed. 1 test chat did not pass each time. 1 test chat did not fit this machine.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "What needs a look" })).toBeNull();

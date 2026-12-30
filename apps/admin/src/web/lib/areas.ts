@@ -9,7 +9,14 @@ export interface Notice {
   command?: string;
 }
 
-const AREAS: Record<Area, { name: string; missing: Notice & { command: string } }> = {
+interface Words {
+  name: string;
+  missing: Notice & { command: string };
+  /** What brings older tables up to date, if that is not what makes them. */
+  update?: string;
+}
+
+const AREAS: Record<Area, Words> = {
   index: {
     name: "the codebase index",
     missing: {
@@ -41,6 +48,8 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
       text: "The first run makes the tables. Start one here, or with this command.",
       command: "pnpm chat-checks",
     },
+    // Without anything that waits, it only sees to the tables.
+    update: "pnpm chat-checks --waiting",
   },
 };
 
@@ -69,7 +78,7 @@ export function noticeOf(
   problem: AreaProblem,
   { schema = "<schema>", deployed = false }: { schema?: string; deployed?: boolean } = {},
 ): Notice {
-  const { name, missing } = AREAS[area];
+  const { name, missing, update } = AREAS[area];
   if (deployed && DEPLOYED[problem])
     return { title: noticeOf(area, problem, { schema }).title, ...DEPLOYED[problem] };
   switch (problem) {
@@ -85,7 +94,7 @@ export function noticeOf(
       return {
         title: `The tables of ${name} are of another version`,
         text: "If they are older, this command brings them up to date. If they are newer, update the checkout.",
-        command: missing.command,
+        command: update ?? missing.command,
       };
     case "unreachable":
       return {

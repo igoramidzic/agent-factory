@@ -28,6 +28,7 @@ const USAGE = `Holds test chats with the real chat service and says what works.
   pnpm chat-checks jira search-code      only an area, or a single test chat
   pnpm chat-checks --model google:<name> with another model. Repeat it for several
   pnpm chat-checks --tries 5             up to so many tries for one that fails. 3 unless you say so
+  pnpm chat-checks --every-try           all tries, also for what passes. Do this before a release
   pnpm chat-checks --list                what there is
 
 Areas: ${Object.keys(AREAS).join(", ")}
@@ -70,6 +71,7 @@ const { values, positionals } = parseArgs({
   options: {
     model: { type: "string", multiple: true },
     tries: { type: "string", default: "3" },
+    "every-try": { type: "boolean", default: false },
     name: { type: "string", default: "" },
     list: { type: "boolean", default: false },
     /** Holds what others have started, and says it in lines for a program. */
@@ -139,14 +141,15 @@ async function hold(
     const available = modelsOf(settings);
     const tests = chosen(positionals);
     const tries = z.coerce.number().int().min(1).max(5).parse(values.tries);
+    const everyTry = values["every-try"];
     const models = values.model ?? available.slice(0, 1);
     const { id } = await createChecks(
       database,
-      { name: values.name, models, tests, tries },
+      { name: values.name, models, tests, tries, everyTry },
       { by: null, available, works: false, held: true },
     );
     say(
-      `Holding ${tests.length} test chats with ${models.join(", ")}, ${settings.AF_CHAT_CHECKS_MAX} at a time.`,
+      `Holding ${tests.length} test chats with ${models.join(", ")}, ${everyTry ? `${tries} times each, ` : ""}${settings.AF_CHAT_CHECKS_MAX} at a time.`,
     );
     const work = input((level, fields, message) => {
       const { test = "", model, result, seconds, wrong = [], reason } = fields as Partial<Line>;

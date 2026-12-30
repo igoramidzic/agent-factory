@@ -12,12 +12,21 @@ import type {
   CheckTrial,
   EvaluationWorker,
   Listed,
+  NewChecks,
 } from "../src";
 import { adminWith, insert } from "../src/testing";
 
+/** As it is sent. */
+type Input = Omit<NewChecks, "everyTry"> & Partial<NewChecks>;
+
 const FAST = "test:fast";
 const SLOW = "test:slow";
-const NEW = { name: "Before the change", models: [FAST], tests: ["thanks", "read-file"], tries: 3 };
+const NEW: Input = {
+  name: "Before the change",
+  models: [FAST],
+  tests: ["thanks", "read-file"],
+  tries: 3,
+};
 
 async function setup({ tables = true } = {}) {
   const state: ReturnType<EvaluationWorker["look"]> = { running: false, atOnce: 4, said: null };
@@ -231,6 +240,46 @@ describe.skipIf(!hasTestDatabase)("a run of test chats", () => {
     expect(await detail(await runWith(pool, [left]))).toMatchObject({ passed: false });
   });
 
+  it("holds everything several times when all tries are wanted", async () => {
+    const { pool, detail, create } = await setup();
+    const id = await create({ ...NEW, models: [FAST, SLOW], tries: 3, everyTry: true });
+    expect(await detail(id)).toMatchObject({ tries: 3, everyTry: true, tests: 2 });
+    const { rows } = await pool.query<{ test: string; repeat: number }>(
+      "SELECT test,repeat FROM trials ORDER BY position",
+    );
+    expect(rows).toHaveLength(12);
+    // Whoever stops it early has seen as many of them as possible.
+    expect(rows.slice(0, 4).map(({ repeat }) => repeat)).toEqual([1, 1, 1, 1]);
+    const usual = await create();
+    expect(await detail(usual)).toMatchObject({ everyTry: false });
+  });
+
+  it("waits for all tries before it says that something works", async () => {
+    const { pool, detail } = await setup();
+    const waits = { repeat: 3, status: "queued" };
+    const id = await runWith(
+      pool,
+      [
+        { test: "thanks" },
+        { test: "thanks", repeat: 2 },
+        { test: "thanks", ...waits },
+        { test: "read-file", ...missed },
+        { test: "read-file", repeat: 2, ...missed },
+        { test: "read-file", ...waits },
+        { test: "search-code" },
+        { test: "search-code", repeat: 2 },
+        { test: "search-code", repeat: 3, status: "failed", reason: "provider" },
+      ],
+      { every_try: true },
+    );
+    const states = (await detail(id)).rows.map(({ id, cells }) => [id, cells[0]?.state]);
+    expect(Object.fromEntries(states)).toEqual({
+      thanks: "open",
+      "read-file": "broken",
+      "search-code": "unknown",
+    });
+  });
+
   it("says what worked before and does not any more", async () => {
     const { pool, detail } = await setup();
     const hour = (ago: number) => ({ created_at: new Date(Date.now() - ago * 3_600_000) });
@@ -250,6 +299,14 @@ describe.skipIf(!hasTestDatabase)("a run of test chats", () => {
       ["read-file", true],
     ]);
     expect(await newly(third)).toEqual([["read-file", false]]);
+    // Most tries decide, whichever was the last.
+    const shaky: Row[] = [
+      { test: "read-file" },
+      { test: "read-file", repeat: 2 },
+      { test: "read-file", repeat: 3, ...missed },
+    ];
+    await runWith(pool, shaky, hour(0.5));
+    expect(await newly(await runWith(pool, [broken], hour(0.1)))).toEqual([["read-file", true]]);
   });
 
   it("says which tools answered", async () => {

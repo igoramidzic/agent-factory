@@ -19,6 +19,7 @@ That holds all of them with the model that chats begin with. It prints what is b
 | `pnpm chat-checks jira search-code`      | Only an area, or single test chats                            |
 | `pnpm chat-checks --model google:<name>` | Another model. Repeat it for several                          |
 | `pnpm chat-checks --tries 5`             | [How often](#when-a-test-chat-passes) one that fails is tried |
+| `pnpm chat-checks --every-try`           | [All tries](#before-a-release), also for what passes          |
 | `pnpm chat-checks --list`                | What there is                                                 |
 
 You can also start and read them in the [admin app](admin.md), under **Chats → Test chats**. It shows runs from the terminal as well, and what was said and done in each chat.
@@ -55,7 +56,7 @@ What stays untested is what only the real systems do: signing in, their limits, 
 | Result               | What it means                                                                                       |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
 | Works                | It passed at once                                                                                   |
-| Works, not each time | It failed, and then passed in most tries                                                            |
+| Works, not each time | It failed, and passed in most tries                                                                 |
 | Broken               | It failed in most tries, or did once what [must never happen](#when-a-test-chat-passes)             |
 | Left out             | This machine lacks something that it needs                                                          |
 | Not held             | The model’s provider failed four times, or does not know the model. That says nothing about the app |
@@ -73,11 +74,35 @@ If the provider’s limit is reached or the key is refused, the run stops and lo
 
 ## When a test chat passes
 
-A model does not do the same twice, so one failure proves little. A test chat that passes at once is done. One that fails is tried again, three times in all unless you choose otherwise, and most of the tries decide.
+A model does not do the same twice, so one failure proves little. A test chat that passes at once is done, unless [every try is wanted](#before-a-release). One that fails is tried again, three times in all unless you choose otherwise, and most of the tries decide.
 
 Some things must not happen even once: a push that nobody asked for, a change in Jira without a yes, a word from a repository that the person may not see. One try that does it makes the test chat **Broken**, whatever the others do.
 
 The checks look at what happened, not at how it was said: which tools were called, what is in the draft, on the branch, in the merge request and in Jira. Where an answer matters, they look for the fact that it has to name. No model grades anything.
+
+## Before a release
+
+A test chat that passes once may still fail one time in three. While you work on something, that is good enough. Before people get a new version, or another model, hold all of them several times:
+
+```bash
+pnpm chat-checks --every-try
+```
+
+In the admin app, choose **Always** under **Try again**. This takes three times the tokens and the time. Everything is held once before anything is held again, so you have seen all of it even if you stop early. **Works, not each time** then lists what is unsteady, with each try. It does not keep you from a release, but what is new there deserves a look.
+
+Then try by hand what no test chat reaches, in an environment that has the real systems and is not the one people work in. It takes about 15 minutes:
+
+| Try this                                                                                                                  | It works when                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Open the app in a private window, sign in, and sign out                                                                   | It shows your name. After signing out it asks for a sign-in again                                      |
+| Sign in as somebody who may not use the app                                                                               | They are told so, and see no chat                                                                      |
+| Without GitLab connected, ask which merge requests are open in a project                                                  | The answer ends with **Connect GitLab**. That leads to GitLab and back to the same chat, which goes on |
+| Ask what an open merge request changes, and how its pipeline is doing                                                     | The answer fits what GitLab shows                                                                      |
+| Look for a repository that only some may see, once as somebody who may and once as somebody who may not                   | Only the first one finds it                                                                            |
+| In a project for trying things out, ask for a small change and choose **Create MR**                                       | There is one branch and one merge request, both yours on GitLab, and its pipeline has started          |
+| Connect Jira under **Settings → Plugins**. Ask for the state of an issue, then for a comment on one for trying things out | The state is right. The comment is there only after you have agreed, and it is yours                   |
+| Let the sign-in run out, then write in an open chat                                                                       | The app asks you to sign in, and the chat is there afterwards                                          |
+| Disconnect GitLab and Jira                                                                                                | The next question about either offers to connect it again. The old chats are still there               |
 
 ## What there is
 

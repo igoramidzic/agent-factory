@@ -39,6 +39,11 @@ it("says what is broken, and which tools did not answer", () => {
       {
         thanks: { state: "works" },
         "read-file": { state: "broken", newly: true, problem: "read_file failed:\n  No access" },
+        "jira-read": {
+          state: "unsteady",
+          problem: "Says “x”: Said y",
+          tries: ["passed", "behavior", "passed"].map((result) => ({ result })) as Cell["tries"],
+        },
         "fix-test": { state: "skipped" },
       },
       {
@@ -53,8 +58,9 @@ it("says what is broken, and which tools did not answer", () => {
     ),
   );
   expect(text.trim().split("\n")).toEqual([
-    "test:fast: 1 work, 1 are broken, 1 need what this machine lacks",
+    "test:fast: 1 work, 1 work, but not each time, 1 are broken, 1 need what this machine lacks",
     "  read-file: broken, worked in the run before. read_file failed: No access",
+    "  jira-read: unsteady, passed 2 of 3 times. Says “x”: Said y",
     "Tools whose calls all failed: read_file",
     "Tools that a test chat asked for and nobody called: jira_users",
     "1 of the 3 tools that the agent was to use answered.",

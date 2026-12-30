@@ -109,10 +109,11 @@ export function stateOf(tries: TryRow[], most: number): CellState {
     status === "done" && result ? [{ result, breach }] : [],
   );
   const standing = standingOf(over, most);
-  if (standing !== "open") return standing;
-  const failed = tries.find(({ status }) => status === "failed");
+  // More tries do not mend what is broken. What works so far can still fail in one of them.
+  if (standing === "broken" || (standing !== "open" && over.length === tries.length))
+    return standing;
   if (tries.some(({ status }) => status === "queued" || status === "running")) return "open";
-  return failed?.reason === "needs" ? "skipped" : "unknown";
+  return tries.some(({ reason }) => reason === "needs") ? "skipped" : "unknown";
 }
 
 /** What broke, or else each check that does not hold: the second can matter more than the first. */

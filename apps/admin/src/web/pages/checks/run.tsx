@@ -48,6 +48,7 @@ export function CheckRunPage() {
 
 function Run({ run }: { run: Detail }) {
   const { name, createdAt, startedBy, revision, used, seconds, state, rows, tools, models } = run;
+  const { tries, everyTry } = run;
   const outcome = outcomeOf(run);
   const unnamed = checksTitle({ ...run, name: "" });
   const troubled = rows.flatMap(({ id, title, cells }) =>
@@ -71,7 +72,7 @@ function Run({ run }: { run: Detail }) {
                 on commit <span className="font-mono text-[0.8125rem]">{revision}</span>
               </>
             )}
-            .
+            .{everyTry && ` It holds each test chat ${tries} times.`}
             {seconds > 0 &&
               ` It used ${formatShort(used)} tokens, and the chats took ${formatDuration(1000 * seconds)} together.`}
           </>

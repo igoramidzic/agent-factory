@@ -19,10 +19,10 @@ export function report({ models, rows, tools, passed }: CheckRunDetail): string 
       .map((state) => `${tally[state]} ${STATES[state]}`);
     lines.push(`${model}: ${parts.join(", ")}`);
     for (const { id, cells } of rows)
-      for (const { state, problem, newly } of cells.filter((cell) => cell.model === model))
+      for (const { state, problem, newly, tries } of cells.filter((cell) => cell.model === model))
         if (state !== "works" && state !== "skipped" && state !== "open")
           lines.push(
-            `  ${id}: ${state}${newly ? ", worked in the run before" : ""}${problem ? `. ${problem.replace(/\s*\n\s*/g, " ")}` : ""}`,
+            `  ${id}: ${state}${tries.length > 1 ? `, passed ${tries.filter(({ result }) => result === "passed").length} of ${tries.length} times` : ""}${newly ? ", worked in the run before" : ""}${problem ? `. ${problem.replace(/\s*\n\s*/g, " ")}` : ""}`,
           );
   }
   const names = (state: (typeof tools)[number]["state"]) =>
