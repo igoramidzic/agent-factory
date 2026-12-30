@@ -227,4 +227,14 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
     // What was there before still shows.
     expect((await ask("/evaluations")).status).toBe(200);
   });
+
+  it("are of another version when they still have the name from before, and not empty", async () => {
+    const { pool, ask } = await setup();
+    await pool.query("ALTER TABLE evaluations RENAME TO experiments");
+    for (const path of ["", "/models", "/report", "/setup"])
+      expect([path, await ask(`/evaluations${path}`)]).toMatchObject([
+        path,
+        { status: 503, body: { area: "reviews", problem: "outdated" } },
+      ]);
+  });
 });

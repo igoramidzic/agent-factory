@@ -106,17 +106,28 @@ const versions = (whom: InstructionsFor) =>
 /** The versions of what the models were told in several trials. */
 export const TOLD = `jsonb_build_object(${versions("reviewer")},${versions("judge")})`;
 
-/** Whether the tables for this are there. Auto review makes them when it starts. */
-export async function hasTrials(db: Query): Promise<boolean> {
-  const { rows } = await db.query<{ there: boolean; hidden: boolean }>(
+/**
+ * Whether the tables for this are there. Auto review makes them when it starts. `older`: they are from
+ * when evaluations were called experiments, and what is in them only shows once they are up to date.
+ */
+export async function trialTables(db: Query): Promise<"there" | "older" | "missing"> {
+  const { rows } = await db.query<{ there: boolean; older: boolean; hidden: boolean }>(
     `SELECT to_regclass('evaluations') IS NOT NULL AS there,
+       to_regclass('experiments') IS NOT NULL AS older,
        EXISTS (SELECT FROM pg_namespace WHERE nspname=current_setting('search_path')
          AND NOT has_schema_privilege(oid,'USAGE')) AS hidden`,
   );
-  const { there, hidden } = rows[0]!;
+  const { there, older, hidden } = rows[0]!;
   // Without the right to look, they only seem to be missing. Asking for one says so.
   if (hidden) await db.query("SELECT FROM evaluations");
-  return there;
+  return there ? "there" : older ? "older" : "missing";
+}
+
+/** For whoever only reads them. An empty page would look as if older evaluations were lost. */
+export async function hasTrials(db: Query): Promise<boolean> {
+  const tables = await trialTables(db);
+  if (tables === "older") throw new AreaError("reviews", "outdated", "experiments is there");
+  return tables === "there";
 }
 
 const UNDEFINED_TABLE = "42P01";

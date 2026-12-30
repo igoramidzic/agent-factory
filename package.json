@@ -28,6 +28,7 @@
     "admin": "pnpm --filter @af/api run --silent admin",
     "admin:web": "node --import tsx apps/admin/src/main.ts --build",
     "auto-review": "pnpm --filter @af/auto-review run --silent start",
+    "evaluations": "node --disable-warning=UNDICI-EHPA --import tsx apps/auto-review/src/evaluations/main.ts",
     "chat-checks": "node --disable-warning=UNDICI-EHPA --import tsx apps/chat-checks/src/main.ts",
     "codebase-index": "pnpm --filter @af/codebase-index-job run --silent start",
     "commitlint": "commitlint",

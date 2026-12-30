@@ -30,7 +30,7 @@ import {
   type Models,
 } from "./standing";
 import { describeTrial, RULING, ruleOn } from "./trial";
-import { hasTrials } from "./trials";
+import { trialTables } from "./trials";
 
 export interface EvaluationParts {
   database: Database;
@@ -114,7 +114,7 @@ export function evaluationsApi(
 
   app.post("/evaluations", async (request, reply) => {
     const input = NEW_EVALUATION.parse(request.body);
-    if (worker && !(await database.read("reviews", hasTrials))) await worker.prepare();
+    if (worker && (await database.read("reviews", trialTables)) !== "there") await worker.prepare();
     const works = await wanted();
     const available = offered(models(), await database.read("reviews", reviewerSettings));
     const by = who?.(request).name ?? null;

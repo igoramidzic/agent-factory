@@ -25,7 +25,7 @@ export class AreaError extends Error {
     readonly problem: AreaProblem,
     /** What the database said, for whoever has to find out why. */
     readonly said: string,
-    cause: unknown,
+    cause?: unknown,
   ) {
     super(`${area}: ${problem}: ${said}`, { cause });
   }

@@ -32,6 +32,8 @@ const AREAS: Record<Area, Words> = {
       text: "It makes its tables when it starts. Start it with this command, then choose here what it reviews. What .env names counts until then.",
       command: "pnpm auto-review",
     },
+    // Goes on with evaluations that wait. Without any, it only sees to the tables.
+    update: "pnpm evaluations",
   },
   chats: {
     name: "the chats",
