@@ -1,13 +1,12 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createPool, PgStore } from "../src/index";
-import { createTestDatabase, hasTestDatabase } from "../src/testing";
-import { seedTask, seedUser, waitFor } from "./helpers";
+import { hasTestDatabase } from "../src/testing";
+import { seedTask, seedUser, testDatabase, waitFor } from "./helpers";
 
 it.skipIf(!hasTestDatabase)(
   "listens again after an outage, and has everyone look for what they missed",
   async () => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
+    const db = await testDatabase();
     const { store, pool } = db;
     const heard: string[] = [];
     const notices: unknown[] = [];
