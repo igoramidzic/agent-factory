@@ -116,7 +116,7 @@ export class Braintrust {
 
   put(place: Place, row: Row): void {
     const size = JSON.stringify(row).length;
-    if (this.late.signal.aborted || Date.now() < this.refusedUntil) return void this.lost++;
+    if (this.late.signal.aborted || this.isRefused()) return void this.lost++;
     if (this.size + size > WAITING) {
       this.lost++;
       return this.say(new Failure());
@@ -146,6 +146,10 @@ export class Braintrust {
     this.late.abort();
   }
 
+  private isRefused(): boolean {
+    return Date.now() < this.refusedUntil;
+  }
+
   private sendSoon(): void {
     if (this.sending || !this.waiting.size) return;
     this.timer ??= setTimeout(() => void this.send(), GATHER_MS).unref();
@@ -165,7 +169,9 @@ export class Braintrust {
     for (;;) {
       const batch = this.take();
       if (!batch) return;
-      await this.deliver(...batch);
+      // What came in before the refusal waits here.
+      if (this.isRefused()) this.lost += batch[1].length;
+      else await this.deliver(...batch);
     }
   }
 

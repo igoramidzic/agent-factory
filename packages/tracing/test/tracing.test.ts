@@ -286,8 +286,12 @@ describe("when something is wrong with Braintrust", () => {
   });
 
   it("says once that the key is refused, without its words, and leaves it alone", async () => {
-    braintrust.refuse = () => ({ status: 401 });
     const service = start();
+    braintrust.refuse = () => {
+      // Waits already when the answer to the first comes.
+      if (braintrust.requests.length === 2) void work("meanwhile");
+      return { status: 401 };
+    };
     service.check();
     await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
     await work("first");
