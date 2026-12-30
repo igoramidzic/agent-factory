@@ -1,6 +1,7 @@
 /** Documents a chat's agent writes for its requester, shared by the service and its clients. */
 
 import { z } from "zod";
+import { ONE_LINE } from "./one-line";
 
 /** `characters` bounds one version. A longer document would not fit a model's reply either. */
 export const documentLimits = {
@@ -22,7 +23,7 @@ export const documentTitleSchema = z
   .trim()
   .min(1)
   .max(documentLimits.title)
-  .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+  .regex(ONE_LINE);
 
 export const DOCUMENT_KINDS = ["markdown", "html", "diagram", "svg", "csv", "text"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];

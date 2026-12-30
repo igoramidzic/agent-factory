@@ -1,16 +1,12 @@
 /** What the agent says it will do in a turn, step by step, shared by the service and its clients. */
 
 import { z } from "zod";
+import { ONE_LINE } from "./one-line";
 
 /** Short enough to take in at a glance. `step` and `intro` count characters. */
 export const checklistLimits = { steps: 12, step: 100, intro: 200 };
 
-const line = (max: number) =>
-  z
-    .string()
-    .min(1)
-    .max(max)
-    .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+const line = (max: number) => z.string().min(1).max(max).regex(ONE_LINE);
 
 /**
  * The whole list as it stands. Each update replaces the one before it, so the latest is all

@@ -1,6 +1,7 @@
 /** What the agent remembers about a person across their chats, shared by the service and its clients. */
 
 import { z } from "zod";
+import { ONE_LINE } from "./one-line";
 
 /**
  * Every memory goes along with every request, so together they stay small: that needs no
@@ -17,7 +18,7 @@ export const memoryTextSchema = z
       .string()
       .min(1, "Write something to remember.")
       .max(memoryLimits.characters, `Keep a memory under ${memoryLimits.characters} characters.`)
-      .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u, "Use plain text without hidden characters."),
+      .regex(ONE_LINE, "Use plain text without hidden characters."),
   );
 
 export const memorySchema = z.object({

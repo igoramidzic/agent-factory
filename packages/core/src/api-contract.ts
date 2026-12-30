@@ -24,6 +24,7 @@ import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract"
 export * from "./suggestion-contract";
 import { skillDraftRefSchema } from "./skill-contract";
 export * from "./skill-contract";
+import { ONE_LINE } from "./one-line";
 import { proposalOfferSchema } from "./proposal";
 export * from "./proposal";
 import { EFFORTS, TASK_PHASES, TASK_SOURCES, TASK_STATUSES, type TaskEventType } from "./domain";
@@ -402,8 +403,8 @@ export const taskResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("no_changes"), reason: z.string() }),
 ]);
 
-/** Numeric task.log snapshot for the active agent. No conversation content. */
 const tokens = z.number().int().nonnegative();
+/** Numeric task.log snapshot for the active agent. No conversation content. */
 export const agentContextSchema = z.object({
   role: z.enum(["author", "reviewer"]),
   limit: tokens.positive(),
@@ -496,12 +497,7 @@ export type RepositoryTool = z.infer<typeof repositoryTool>;
 /** Limits shared by the service and its clients. `report` and `brief` count characters. */
 export const subagentLimits = { total: 24, name: 48, brief: 8000, report: 12000, messages: 40 };
 /** A sub-agent's handle: a few plain words on one line, shown as its chat title. */
-export const agentNameSchema = z
-  .string()
-  .trim()
-  .min(2)
-  .max(subagentLimits.name)
-  .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+export const agentNameSchema = z.string().trim().min(2).max(subagentLimits.name).regex(ONE_LINE);
 /** The sub-agent a spawn or a message was for. `ordinal` picks its icon. */
 export const agentRefSchema = z.object({
   taskId: z.uuid(),
@@ -1440,7 +1436,6 @@ export function branchIssue({ base, headSha, published }: Draft): "gone" | "move
   return headSha !== base.sha && published?.branch === base.ref ? "moved" : undefined;
 }
 
-/** What a task has changed so far, as last saved. */
 export const citedFileQuerySchema = z.strictObject({
   seq: z.coerce.number().int().positive(),
   index: z.coerce.number().int().nonnegative(),
@@ -1448,6 +1443,7 @@ export const citedFileQuerySchema = z.strictObject({
 export const citedFileSchema = z.object({ lines: z.array(z.string()) });
 export type CitedFile = z.infer<typeof citedFileSchema>;
 
+/** What a task has changed so far, as last saved. */
 export const taskChangesSchema = z.object({
   /** The branch and commit the change is against. Null before work has started. */
   baseBranch: z.string().nullable(),
