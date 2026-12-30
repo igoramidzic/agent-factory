@@ -8,6 +8,7 @@ import {
   type RepositoryToolActivity,
 } from "../src";
 import { ScriptedModel, type ScriptedTurn } from "../src/testing";
+import { fixture as chat } from "./repository-fixture";
 
 const issue = "APP-42";
 const transition = { issue, transitionId: "5", transitionName: "Done" };
@@ -170,16 +171,7 @@ it("offers tools only while it is connected", async () => {
 });
 
 it("omits Jira tools from special-purpose review and setup", async () => {
-  const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
-  const repository = {
-    authorize: async () => {},
-    resolve: async () => revision,
-    open: async () => ({
-      revision,
-      tree: async () => ({ entries: [], truncated: false }),
-      blob: async () => Buffer.alloc(0),
-    }),
-  };
+  const { repository } = chat().input;
   const { options, model } = fixture([]);
   for (const extra of [{ reviewEvidence: "review" }, { setupEnvironment: "test" }]) {
     await runConversation({ ...options, ...extra, repository, intent: "ask" });

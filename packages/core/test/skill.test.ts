@@ -61,19 +61,26 @@ it("accepts plain skills and refuses names, lengths and characters that would mi
     );
 });
 
-async function ask(prompt: string, options: Partial<ConversationOptions>) {
-  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+type Steps = ReturnType<ConstructorParameters<typeof ScriptedModel>[0]>;
+
+/** One turn of a chat that plays these steps, with the calls the user saw end. */
+async function turn(steps: Steps, prompt: string, options: Partial<ConversationOptions>) {
+  const model = new ScriptedModel(() => steps);
+  const finished: RepositoryToolActivity[] = [];
   await runConversation({
     model: model.languageModel("scripted"),
     prompt,
     history: [],
     signal: AbortSignal.timeout(10_000),
     onText: async () => {},
-    onActivity: async () => {},
+    onActivity: async (event) => void (event.phase === "finished" && finished.push(event)),
     ...options,
   });
-  return model.requests[0]!;
+  return { model, finished };
 }
+const end = [{ text: "Done." }];
+const ask = async (prompt: string, options: Partial<ConversationOptions>) =>
+  (await turn([end], prompt, options)).model.requests[0]!;
 
 it("sends the skill with the message, below the rules", async () => {
   const request = await ask("/fix-tests in billing", { skill: { ...skill, invoked: true } });
@@ -93,35 +100,31 @@ it("sends the skill with the message, below the rules", async () => {
   expect(without.system).not.toContain("name of a skill");
 });
 
-type Steps = ReturnType<ConstructorParameters<typeof ScriptedModel>[0]>;
+const saved = (id: string, more?: Partial<Skill>): Skill => ({
+  id,
+  name: id,
+  description: `Do ${id}.`,
+  instructions: `Steps for ${id}.`,
+  automatic: true,
+  uses: 0,
+  lastUsedAt: null,
+  version: 1,
+  createdAt: "",
+  updatedAt: "",
+  ...more,
+});
+
 const summary = { id: "s1", name: "review", description: "Review a change." };
 
 /** A chat that works by /create-skill, for someone who already has a skill. */
 async function write(steps: Steps, more: Partial<SkillWriter> = {}) {
-  const model = new ScriptedModel(() => steps);
-  const events: RepositoryToolActivity[] = [];
   const proposed: Parameters<SkillWriter["propose"]>[] = [];
-  await runConversation({
-    model: model.languageModel("scripted"),
-    prompt: "/create-skill for tests",
-    history: [],
-    signal: AbortSignal.timeout(10_000),
-    onText: async () => {},
-    onActivity: async (event) => void events.push(event),
+  const { model, finished } = await turn(steps, "/create-skill for tests", {
     skill: { ...builtInSkill("create-skill"), invoked: true },
     skillWriter: {
       skills: [summary],
       draft: null,
-      read: async () => ({
-        ...summary,
-        instructions: "Be kind.",
-        automatic: true,
-        uses: 0,
-        lastUsedAt: null,
-        version: 4,
-        createdAt: "",
-        updatedAt: "",
-      }),
+      read: async () => saved("s1", { ...summary, instructions: "Be kind.", version: 4 }),
       propose: async (...input) => {
         proposed.push(input);
         return { draft: { id: "d1", name: input[0].name } };
@@ -132,7 +135,7 @@ async function write(steps: Steps, more: Partial<SkillWriter> = {}) {
   return {
     model,
     proposed,
-    finished: events.filter((event) => event.phase === "finished"),
+    finished,
     /** What the model was told after its last call. */
     told: JSON.stringify(model.requests.at(-1)!.messages.at(-1)),
   };
@@ -210,24 +213,8 @@ it("leaves the app's skills out where their tools are missing", async () => {
   expect(promptOf(request)).not.toContain("Skill the message names");
 });
 
-const saved = (id: string, more?: Partial<Skill>): Skill => ({
-  id,
-  name: id,
-  description: `Do ${id}.`,
-  instructions: `Steps for ${id}.`,
-  automatic: true,
-  uses: 0,
-  lastUsedAt: null,
-  version: 1,
-  createdAt: "",
-  updatedAt: "",
-  ...more,
-});
-
 /** A chat whose agent may choose from the user's skills. */
 async function choose(steps: Steps, skills: Skill[], more: Partial<ConversationOptions> = {}) {
-  const model = new ScriptedModel(() => steps);
-  const events: RepositoryToolActivity[] = [];
   const used: string[] = [];
   const offeredSkills: OfferedSkills = {
     skills: skills.map(({ id, name, description }) => ({ id, name, description })),
@@ -237,26 +224,16 @@ async function choose(steps: Steps, skills: Skill[], more: Partial<ConversationO
       return skills.find((skill) => skill.id === id && skill.instructions) ?? null;
     },
   };
-  await runConversation({
-    model: model.languageModel("scripted"),
-    prompt: "Write the notes",
-    history: [],
-    signal: AbortSignal.timeout(10_000),
-    onText: async () => {},
-    onActivity: async (event) => void events.push(event),
-    offeredSkills,
-    ...more,
-  });
+  const { model, finished } = await turn(steps, "Write the notes", { offeredSkills, ...more });
   return {
     model,
     used,
-    finished: events.filter((event) => event.phase === "finished"),
+    finished,
     /** What each call was answered with. */
     told: model.requests.slice(1).map(({ messages }) => JSON.stringify(messages.at(-1))),
   };
 }
 const use = (name: string) => [{ tool: "use_skill", input: { name } }];
-const end = [{ text: "Done." }];
 
 it("lists the user's skills by description, and gives the text of the one the agent uses", async () => {
   const { model, used, finished, told } = await choose(
