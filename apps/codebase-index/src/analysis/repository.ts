@@ -1,12 +1,20 @@
 /** Reads one repository, file by file, into what the index holds about it. */
 
 import { safePath, sensitive } from "@af/core";
-import { imageName, KEYWORDS, ownService, projectName, wordsOf } from "@af/codebase-index";
+import {
+  imageName,
+  KEYWORDS,
+  ownService,
+  projectName,
+  wordsOf,
+  type IndexedFile,
+  type RepositoryContent,
+} from "@af/codebase-index";
 import { catalogFacts, excerptOf, isCatalog, isOwners, isReadme, ownersOf } from "./about";
 import { declarationsOf, type Declaration } from "./declarations";
 import { readDeployment } from "./deployment";
 import { readDefinition, readEndpoints } from "./endpoints";
-import { createFinds, readConstants, type Link, type SourceFile } from "./finds";
+import { createFinds, readConstants, type SourceFile } from "./finds";
 import { isTest, languageOf, type Language } from "./languages";
 import { frameworksOf } from "./frameworks";
 import { manifestReader } from "./manifests";
@@ -24,17 +32,6 @@ const MOST_FILE_WORDS = { code: 1200, config: 400, docs: 800, markup: 150, data:
 const LONGEST_LINE = 5000;
 const isLong = (line: string) => line.length > LONGEST_LINE;
 
-export interface IndexedFile {
-  path: string;
-  /** The types and functions that it declares. */
-  names: string[];
-  lines: number[];
-  /** How much it counts that something is found in it. */
-  weight: number;
-  /** The words of its text. */
-  words: string[];
-}
-
 export interface Facts {
   /** The start of its readme. */
   readme: string;
@@ -48,12 +45,6 @@ export interface Facts {
   owner?: string;
   system?: string;
   lifecycle?: string;
-}
-
-export interface Analysis {
-  files: IndexedFile[];
-  links: Link[];
-  facts: Facts;
 }
 
 const ORDER: Language["role"][] = ["code", "config", "docs", "markup", "data"];
@@ -181,7 +172,7 @@ export function createAnalysis(slug: string) {
       files.push(file);
     },
     /** `total` is how many files the repository has, with those that were left out. */
-    finish(total = files.length): Analysis {
+    finish(total = files.length): RepositoryContent & { facts: Facts } {
       const links = finds.finish();
       facts.files = total;
       const most = Math.max(...sizes.values(), 1);

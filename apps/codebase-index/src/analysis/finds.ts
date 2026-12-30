@@ -1,31 +1,16 @@
 /** Gathers what the files of one repository provide and use, and settles names given elsewhere. */
 
-import { startsOf, type SharedName } from "@af/codebase-index";
-import { type SharedKind } from "@af/core";
+import { startsOf, type IndexedLink, type SharedName } from "@af/codebase-index";
 import { type Language } from "./languages";
 import { REFERENCE, textOf, type Source } from "./source";
 
-export type Role = "provides" | "uses";
+export type Role = IndexedLink["role"];
 
 export interface SourceFile {
   path: string;
   text: string;
   language: Language;
   source: Source;
-}
-
-/** One name that a repository provides or uses. */
-export interface Link {
-  kind: SharedKind;
-  key: string;
-  name: string;
-  role: Role;
-  /** What is said about it there, such as the version of a package. */
-  detail: string;
-  /** The first files that say so. */
-  places: { path: string; line: number }[];
-  /** How many files say so. */
-  files: number;
 }
 
 /** What is said of a name, of parts that can be missing. */
@@ -48,7 +33,7 @@ export const settingKey = (key: string) =>
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\..*$/, "");
 
 export function createFinds() {
-  const links = new Map<string, Link>();
+  const links = new Map<string, IndexedLink>();
   const counts = new Map<string, number>();
   /** Values by plain name, by `Class.NAME` and by `path#NAME`. */
   const constants = new Map<string, Set<string>>();
@@ -118,7 +103,7 @@ export function createFinds() {
   }
 
   /** A repository that uses its own packages, tables and paths only provides them. Of topics it is both ends. */
-  function isOwn({ kind, key, role }: Link) {
+  function isOwn({ kind, key, role }: IndexedLink) {
     if (role === "provides" || kind === "topic") return false;
     const own = (part: string) => links.has(["provides", kind, part].join(" "));
     return kind === "endpoint" ? startsOf(key).some(own) : own(key);
@@ -152,7 +137,7 @@ export function createFinds() {
     later(work: () => void) {
       waiting.push(work);
     },
-    finish(): Link[] {
+    finish(): IndexedLink[] {
       for (const work of waiting) work();
       return [...links.values()].filter((link) => !isOwn(link));
     },

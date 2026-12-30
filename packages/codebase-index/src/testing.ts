@@ -14,6 +14,7 @@ import {
   topicName,
   wordsOf,
   type ListedRepository,
+  type IndexedLink,
   type RepositoryContent,
 } from "./index";
 
@@ -50,7 +51,7 @@ const NAMES = {
 };
 
 /** `package com.acme:common 1.2 @pom.xml:7`: a name, with its detail and place if it has them. */
-export function link(role: "provides" | "uses", text: string): RepositoryContent["links"][number] {
+export function link(role: "provides" | "uses", text: string): IndexedLink {
   const [, kind, name, detail = "", path, line] =
     /^(\w+) (\S+)(?: (?!@)([^@]+?))?(?: @(\S+):(\d+))?$/.exec(text)!;
   const places = path ? [{ path, line: Number(line) }] : [];
