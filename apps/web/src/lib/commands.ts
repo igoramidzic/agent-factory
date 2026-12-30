@@ -41,15 +41,11 @@ export function matchSlashCommands<Item extends { name: string; keywords?: strin
     .map((match) => match.command);
 }
 
-/** Destinations shared by the command palette and the message box. */
-export function navigationCommands(go: (to: string) => void) {
-  return [
-    {
-      name: "/new" as const,
-      label: "New chat",
-      keywords: ["go to tasks", "go to your tasks", "start a task", "home", "compose"],
-      icon: SquarePenIcon,
-      run: () => go("/"),
-    },
-  ];
-}
+/** Leads to a new chat, from the command palette and the message box. */
+export const newChatCommand = (go: (to: string) => void) => ({
+  name: "/new" as const,
+  label: "New chat",
+  keywords: ["go to tasks", "go to your tasks", "start a task", "home", "compose"],
+  icon: SquarePenIcon,
+  run: () => go("/"),
+});

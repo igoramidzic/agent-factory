@@ -29,7 +29,7 @@ import { Composer } from "@/components/composer-dock";
 import { useWorkspaceCatalog, CATALOG } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
 import { useChatFiles } from "@/hooks/use-chat-files";
-import { navigationCommands, type SlashCommand } from "@/lib/commands";
+import type { SlashCommand } from "@/lib/commands";
 import type { CatalogResponse, ChatRepository, Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
@@ -89,12 +89,11 @@ export function TaskComposer() {
     );
   const models = catalog.data?.taskModels;
   const picker = useModelCommand();
-  const commands: SlashCommand[] = navigationCommands((to) => void navigate(to)).filter(
-    ({ name }) => name !== "/new",
-  );
   const { planning, on } = planChoice({}, [], draft);
-  commands.unshift(planCommand(on, (next) => draft.setPlanning(next || undefined)));
-  if (models) commands.unshift(picker.command);
+  const commands: SlashCommand[] = [
+    ...(models ? [picker.command] : []),
+    planCommand(on, (next) => draft.setPlanning(next || undefined)),
+  ];
   // `/plan` stays in the message. Alone it has nothing to say, and only turns the mode on.
   const asked = planRequest(prompt);
   const message = prompt.trim();

@@ -44,7 +44,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { useOpenFound } from "@/hooks/use-archive";
 import { useChatSearch } from "@/hooks/use-tasks";
 import { track } from "@/lib/analytics";
-import { navigationCommands } from "@/lib/commands";
+import { newChatCommand } from "@/lib/commands";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
@@ -134,7 +134,7 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
   // Use literal matches here. Fuzzy matches on task text can surface unrelated
   // commands (including Log out) as the default for Enter.
   const actions = [
-    ...navigationCommands(go),
+    newChatCommand(go),
     ...(jiraDemo ? [{ label: "Go to Jira", icon: Columns3Icon, run: () => go("/jira") }] : []),
     {
       label: "General settings",

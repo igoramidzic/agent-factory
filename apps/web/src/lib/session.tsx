@@ -30,7 +30,6 @@ export interface Session {
   jiraDemo?: boolean | undefined;
   reviewsAvailable?: boolean | undefined;
   client: AgentFactoryClient;
-  account: AccountClient;
   /**
    * Revokes the token and returns to the sign-in page. Null where there is nothing
    * to sign out of: an API with local auth, which asks for no token.

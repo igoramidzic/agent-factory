@@ -1,4 +1,4 @@
-import { createAccountClient, createClient, type AgentFactoryClient } from "@af/client/browser";
+import { createClient, type AgentFactoryClient } from "@af/client/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -45,7 +45,6 @@ export function renderPage(
       ...(client?.taskChanges && { taskChangesSummary: client.taskChanges }),
       ...client,
     },
-    account: createAccountClient(options),
     ...session,
   };
   return render(
