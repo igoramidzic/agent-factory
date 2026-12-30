@@ -40,7 +40,7 @@ import type { ChatOffers } from "@/lib/offers";
 import { planChoice } from "@/lib/plans";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 export type ChatBoxState = ReturnType<typeof useChatBox>;
 
@@ -98,7 +98,7 @@ export function useChatBox({
   });
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
-    onSuccess: (task) => applyTaskChange(cache, { kind: "upsert", task }),
+    onSuccess: (task) => showTask(cache, task),
     onError: (error) => notice.failure(error),
   });
   const actOnQueue = useMutation({

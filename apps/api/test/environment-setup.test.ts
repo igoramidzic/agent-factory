@@ -1,19 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { createClient } from "@af/client/browser";
 import {
   createConversationSchema,
   loadEnv,
   runConversation,
   type RepositoryAccess,
 } from "@af/core";
-import { commitToFixture, createGitFixture, ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { commitToFixture, ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
+import { loadCatalog, serve, signIn, testDatabase, testRepository } from "./fixture";
 
 const web = { tla: "DEV", repo: "storefront" };
 const service = { tla: "DEV", repo: "billing" };
@@ -165,10 +162,9 @@ it("withholds even single-repository setup advice when access changes during inf
 it.skipIf(!hasTestDatabase)(
   "pins all repositories for a private setup chat and preserves read-only follow-ups",
   async () => {
-    const db = await createTestDatabase();
-    const { store, pool } = db;
-    const primary = await createGitFixture({ "package.json": '{"name":"original-storefront"}' });
-    const extra = await createGitFixture({ "requirements.txt": "pytest==8.1\n" });
+    const { store, pool } = await testDatabase();
+    const primary = await testRepository({ "package.json": '{"name":"original-storefront"}' });
+    const extra = await testRepository({ "requirements.txt": "pytest==8.1\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
       AF_GITHUB_ENABLED: "false",
@@ -178,141 +174,111 @@ it.skipIf(!hasTestDatabase)(
     const titleModel = vi.fn(async () => {
       throw new Error("Unexpected title request");
     });
-    const app = await buildApp({
-      store,
+    const baseUrl = await serve(store, {
       titleModel,
-      auth: createTokenAuth(store),
       chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
     });
-    let stop: (() => Promise<void>) | undefined;
-    try {
-      await syncCatalog(
-        pool,
+    await loadCatalog(pool, {
+      defaults: { scmProvider: "git" },
+      users: [
+        { name: "owner", email: "owner@example.com" },
+        { name: "admin", email: "admin@example.com", admin: true },
+      ],
+      tlas: [
         {
-          version: 1,
-          defaults: { scmProvider: "git" },
-          users: ["owner", "admin"].map((name) => ({
-            name,
-            email: name + "@example.com",
-            admin: name === "admin",
-            scm: {},
-          })),
-          tlas: [
-            {
-              key: "DEV",
-              name: "Dev",
-              description: "",
-              members: ["owner@example.com"],
-              submission: "members",
-              repos: [primary, extra].map((fixture, i) => ({
-                name: i ? service.repo : web.repo,
-                slug: fixture.path,
-                aliases: [],
-                description: "",
-                readOnly: false,
-              })),
-            },
+          key: "DEV",
+          name: "Dev",
+          members: ["owner@example.com"],
+          repos: [
+            { name: web.repo, slug: primary.path },
+            { name: service.repo, slug: extra.path },
           ],
         },
-        { scmProvider: "git" },
-      );
-      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-      async function client(name: string) {
-        const token = generateToken();
-        const user = (await store.findUserByEmail(name + "@example.com"))!;
-        await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name });
-        return createClient({ baseUrl, token });
-      }
-      const owner = await client("owner");
-      const admin = await client("admin");
-      await expect(owner.createTask(setup)).rejects.toMatchObject({ status: 400 });
-      await expect(
-        owner.createConversation({ ...setup, contextRepos: [{ ...service, repo: "hidden" }] }),
-      ).rejects.toMatchObject({ status: 403 });
-      const task = await owner.createConversation(setup);
-      expect(titleModel).not.toHaveBeenCalled();
-      const { id } = task;
-      expect(task).toMatchObject({
-        setupEnvironment: true,
-        title: "Set up storefront",
-        chat: { intent: "ask", execute: false, edit: false, repositories: [web, service] },
-      });
-      const pins = [
-        { ...web, sha: primary.head },
-        { ...service, sha: extra.head },
-      ];
-      expect(task.chat?.repositories).toMatchObject(pins);
-      expect(task.environment).toBeUndefined();
-      expect(await store.getTask(id)).toMatchObject({
-        options: { setupEnvironment: true, contextRepos: [{ revision: { sha: extra.head } }] },
-        state: { baseSha: primary.head, pinnedConversation: true },
-      });
-      expect((await owner.createConversation(setup)).id).toBe(id);
-      await expect(
-        owner.createConversation({
-          ...setup,
-          setupEnvironment: undefined,
-          turn: { intent: "ask" },
-        }),
-      ).rejects.toMatchObject({ status: 409 });
-      await expect(admin.getTask(id)).rejects.toMatchObject({ status: 404 });
-      await expect(admin.listEvents(id)).rejects.toMatchObject({ status: 404 });
-      await commitToFixture(extra, { "requirements.txt": "future-only==2" });
-      await commitToFixture(primary, { "package.json": '{"name":"future-only"}' });
-      const models = new ScriptedModel(() => [[{ text: suggestion }]]);
-      stop = await startConversations(store, models, env, vi.fn(), { repositories });
-      const wait = () =>
-        vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
-          timeout: 9000,
-        });
-      await wait();
-      expect((await owner.getTask(id)).chat?.repositories).toMatchObject(pins);
-      await expect(
-        owner.setChatRepositories(id, { version: 0, repositories: [web] }),
-      ).rejects.toMatchObject({ status: 409 });
-      await expect(
-        owner.sendMessage(id, {
-          requestId: randomUUID(),
-          text: "Change it",
-          turn: { intent: "edit" },
-        }),
-      ).rejects.toMatchObject({ status: 409 });
-      await expect(
-        owner.publication(id, { requestId: randomUUID(), action: "stop", id: randomUUID() }),
-      ).rejects.toMatchObject({ status: 409 });
-      await expect(
-        owner.draftAction(id, {
-          requestId: randomUUID(),
-          action: "discard",
-          expectedRevision: null,
-          expectedPartial: null,
-        }),
-      ).rejects.toMatchObject({ status: 409 });
-      await owner.sendMessage(id, {
-        requestId: randomUUID(),
-        text: "How can I check this?",
+      ],
+    });
+    const owner = await signIn(store, baseUrl, "owner@example.com");
+    const admin = await signIn(store, baseUrl, "admin@example.com");
+    await expect(owner.createTask(setup)).rejects.toMatchObject({ status: 400 });
+    await expect(
+      owner.createConversation({ ...setup, contextRepos: [{ ...service, repo: "hidden" }] }),
+    ).rejects.toMatchObject({ status: 403 });
+    const task = await owner.createConversation(setup);
+    expect(titleModel).not.toHaveBeenCalled();
+    const { id } = task;
+    expect(task).toMatchObject({
+      setupEnvironment: true,
+      title: "Set up storefront",
+      chat: { intent: "ask", execute: false, edit: false, repositories: [web, service] },
+    });
+    const pins = [
+      { ...web, sha: primary.head },
+      { ...service, sha: extra.head },
+    ];
+    expect(task.chat?.repositories).toMatchObject(pins);
+    expect(task.environment).toBeUndefined();
+    expect(await store.getTask(id)).toMatchObject({
+      options: { setupEnvironment: true, contextRepos: [{ revision: { sha: extra.head } }] },
+      state: { baseSha: primary.head, pinnedConversation: true },
+    });
+    expect((await owner.createConversation(setup)).id).toBe(id);
+    await expect(
+      owner.createConversation({
+        ...setup,
+        setupEnvironment: undefined,
         turn: { intent: "ask" },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(admin.getTask(id)).rejects.toMatchObject({ status: 404 });
+    await expect(admin.listEvents(id)).rejects.toMatchObject({ status: 404 });
+    await commitToFixture(extra, { "requirements.txt": "future-only==2" });
+    await commitToFixture(primary, { "package.json": '{"name":"future-only"}' });
+    const models = new ScriptedModel(() => [[{ text: suggestion }]]);
+    onTestFinished(await startConversations(store, models, env, vi.fn(), { repositories }));
+    const wait = () =>
+      vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
+        timeout: 9000,
       });
-      await wait();
-      expect(models.requests).toHaveLength(2);
-      for (const request of models.requests) {
-        expect(request.system).toContain("Recommended profile:");
-        const text = JSON.stringify(request.messages);
-        expect(text).toContain("original-storefront");
-        expect(text).toContain("pytest==8.1");
-        expect(text).not.toContain("future-only");
-        expect(request.tools.map((t) => t.name)).not.toContain("run_command");
-      }
-      expect(await owner.projects()).toEqual([]);
-    } finally {
-      await stop?.();
-      await app.close();
-      await extra.cleanup();
-      await primary.cleanup();
-      await db.cleanup();
+    await wait();
+    expect((await owner.getTask(id)).chat?.repositories).toMatchObject(pins);
+    await expect(
+      owner.setChatRepositories(id, { version: 0, repositories: [web] }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      owner.sendMessage(id, {
+        requestId: randomUUID(),
+        text: "Change it",
+        turn: { intent: "edit" },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      owner.publication(id, { requestId: randomUUID(), action: "stop", id: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      owner.draftAction(id, {
+        requestId: randomUUID(),
+        action: "discard",
+        expectedRevision: null,
+        expectedPartial: null,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await owner.sendMessage(id, {
+      requestId: randomUUID(),
+      text: "How can I check this?",
+      turn: { intent: "ask" },
+    });
+    await wait();
+    expect(models.requests).toHaveLength(2);
+    for (const request of models.requests) {
+      expect(request.system).toContain("Recommended profile:");
+      const text = JSON.stringify(request.messages);
+      expect(text).toContain("original-storefront");
+      expect(text).toContain("pytest==8.1");
+      expect(text).not.toContain("future-only");
+      expect(request.tools.map((t) => t.name)).not.toContain("run_command");
     }
+    expect(await owner.projects()).toEqual([]);
   },
   30000,
 );

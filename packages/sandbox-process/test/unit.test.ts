@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createProcessSandboxProvider } from "../src";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createProcessSandboxProvider, type ProcessSandboxOptions } from "../src";
 
 const posix = process.platform !== "win32";
 
@@ -15,106 +15,76 @@ describe.skipIf(!posix)("process sandbox", () => {
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
+  /** A sandbox that is gone when its test ends. */
+  async function box(options: ProcessSandboxOptions = {}) {
+    const sandbox = await createProcessSandboxProvider({ root, ...options }).create({});
+    onTestFinished(() => sandbox.destroy());
+    return sandbox;
+  }
 
   it("runs commands in a directory of its own, without the worker's environment", async () => {
     vi.stubEnv("AF_WORKER_SECRET", "leak");
-    const provider = createProcessSandboxProvider({ root, env: { AF_EVERYWHERE: "yes" } });
-    const sandbox = await provider.create({});
-    try {
-      const result = await sandbox.exec(
-        'pwd; ls -A | wc -l | tr -d " "; echo "[$AF_WORKER_SECRET][$AF_EVERYWHERE][$ONCE]"',
-        { env: { ONCE: "1" } },
-      );
-      expect(result.stdout).toBe(`${sandbox.workdir}\n0\n[][yes][1]\n`);
-      expect(result.exitCode).toBe(0);
-    } finally {
-      await sandbox.destroy();
-    }
+    const sandbox = await box({ env: { AF_EVERYWHERE: "yes" } });
+    const result = await sandbox.exec(
+      'pwd; ls -A | wc -l | tr -d " "; echo "[$AF_WORKER_SECRET][$AF_EVERYWHERE][$ONCE]"',
+      { env: { ONCE: "1" } },
+    );
+    expect(result.stdout).toBe(`${sandbox.workdir}\n0\n[][yes][1]\n`);
+    expect(result.exitCode).toBe(0);
   });
 
   it("keeps what the machine's image put on PATH", async () => {
     const bin = join(root, "bin");
-    const sandbox = await createProcessSandboxProvider({ root }).create({});
+    const sandbox = await box();
     vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
-    try {
-      expect((await sandbox.exec('echo "$PATH"')).stdout.startsWith(`${bin}:`)).toBe(true);
-    } finally {
-      await sandbox.destroy();
-    }
+    expect((await sandbox.exec('echo "$PATH"')).stdout.startsWith(`${bin}:`)).toBe(true);
   });
 
   it("rejects invalid environment keys before launching commands", async () => {
     const env = { "BAD=NAME": "value" };
     expect(() => createProcessSandboxProvider({ root, env })).toThrow(/Invalid environment/);
-    const sandbox = await createProcessSandboxProvider({ root }).create({});
+    const sandbox = await box();
     await expect(sandbox.exec("true", { env })).rejects.toThrow(/Invalid environment/);
-    await sandbox.destroy();
   });
 
   it("keeps the stdout and stderr tails independently when output is capped", async () => {
-    const sandbox = await createProcessSandboxProvider({ root, maxOutputBytes: 4 }).create({});
-    try {
-      const result = await sandbox.exec("cat; printf warning >&2", {
-        stdin: "message",
-      });
-      expect(result).toMatchObject({ stdout: "sage", stderr: "ning", exitCode: 0 });
-    } finally {
-      await sandbox.destroy();
-    }
+    const sandbox = await box({ maxOutputBytes: 4 });
+    const result = await sandbox.exec("cat; printf warning >&2", { stdin: "message" });
+    expect(result).toMatchObject({ stdout: "sage", stderr: "ning", exitCode: 0 });
   });
 
   it("stops background work while retaining the workspace", async () => {
-    const sandbox = await createProcessSandboxProvider({ root }).create({});
-    try {
-      const result = await sandbox.exec(
-        "echo kept > file; sleep 30 </dev/null >/dev/null 2>&1 & echo $!",
-      );
-      const pid = Number(result.stdout.trim());
-      expect(pid).toBeGreaterThan(0);
-      process.kill(pid, 0);
-      sandbox.quiesce!();
-      await expect
-        .poll(() => {
-          try {
-            process.kill(pid, 0);
-            return true;
-          } catch {
-            return false;
-          }
-        })
-        .toBe(false);
-      expect((await sandbox.exec("cat file")).stdout.trim()).toBe("kept");
-    } finally {
-      await sandbox.destroy();
-    }
+    const sandbox = await box();
+    const result = await sandbox.exec(
+      "echo kept > file; sleep 30 </dev/null >/dev/null 2>&1 & echo $!",
+    );
+    const pid = Number(result.stdout.trim());
+    expect(pid).toBeGreaterThan(0);
+    process.kill(pid, 0);
+    sandbox.quiesce!();
+    // One that was killed can stay listed as a zombie where nothing collects it.
+    await expect
+      .poll(async () => (await sandbox.exec(`ps -p ${pid} -o stat=`)).stdout.trim())
+      .toMatch(/^$|^Z/);
+    expect((await sandbox.exec("cat file")).stdout.trim()).toBe("kept");
   });
 
   it("kills the whole process group on timeout", async () => {
-    const sandbox = await createProcessSandboxProvider({ root }).create({});
-    try {
-      const started = Date.now();
-      const result = await sandbox.exec("(sleep 300 &); echo started; sleep 300", {
-        timeoutMs: 500,
-      });
-      expect(result).toMatchObject({ timedOut: true, exitCode: 124 });
-      expect(result.stdout).toContain("started");
-      expect(Date.now() - started).toBeLessThan(10_000);
-    } finally {
-      await sandbox.destroy();
-    }
+    const sandbox = await box();
+    const started = Date.now();
+    const result = await sandbox.exec("(sleep 300 &); echo started; sleep 300", { timeoutMs: 500 });
+    expect(result).toMatchObject({ timedOut: true, exitCode: 124 });
+    expect(result.stdout).toContain("started");
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it("reads files relative to the workdir and names a missing one", async () => {
-    const sandbox = await createProcessSandboxProvider({ root }).create({});
-    try {
-      await sandbox.exec("mkdir a && cat > a/b.txt", { stdin: "héllo" });
-      expect(Buffer.from(await sandbox.readFile("a/b.txt")).toString()).toBe("héllo");
-      await expect(sandbox.readFile("nope.txt")).rejects.toThrow(
-        `Cannot read ${sandbox.workdir}/nope.txt`,
-      );
-    } finally {
-      await sandbox.destroy();
-    }
+    const sandbox = await box();
+    await sandbox.exec("mkdir a && cat > a/b.txt", { stdin: "héllo" });
+    expect(Buffer.from(await sandbox.readFile("a/b.txt")).toString()).toBe("héllo");
+    await expect(sandbox.readFile("nope.txt")).rejects.toThrow(
+      `Cannot read ${sandbox.workdir}/nope.txt`,
+    );
   });
 
   it("removes an incomplete sandbox when setup cannot copy a required file", async () => {
@@ -130,12 +100,8 @@ describe.skipIf(!posix)("process sandbox", () => {
     const source = join(root, "settings.json");
     const target = join(root, "home", "agent", "settings.json");
     writeFileSync(source, "{}");
-    const sandbox = await createProcessSandboxProvider({
-      root: join(root, "boxes"),
-      files: [{ source, target }],
-    }).create({});
+    await box({ root: join(root, "boxes"), files: [{ source, target }] });
     expect(existsSync(target)).toBe(true);
-    await sandbox.destroy();
   });
 
   it("destroys idempotently, and sweeps by age and by owner", async () => {

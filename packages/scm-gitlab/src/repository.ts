@@ -3,7 +3,6 @@ import {
   directRead,
   type ProviderRequest,
   commitShaSchema,
-  gitlabProjectPathSchema,
   MAX_FILE_BYTES,
   type RepositoryBranches,
   RepositoryError,
@@ -12,8 +11,8 @@ import {
   type RepositoryTree,
   selectableBranch,
 } from "@af/core";
-import { type GitLabApiOptions } from "./api";
-import { projectPath } from "./gitlab";
+import { bodyWithin, type GitLabApiOptions } from "./api";
+import { checkedPath } from "./gitlab";
 
 /** Bound the decoded response too, including chunked and compressed replies. */
 async function bounded(response: Response, limit: number) {
@@ -23,19 +22,9 @@ async function bounded(response: Response, limit: number) {
       response.ok ? "size" : response.status === 401 ? "disconnected" : "unavailable",
     );
   }
-  const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks);
-    length += value.length;
-    if (length > limit) {
-      await reader.cancel();
-      throw new RepositoryError("size");
-    }
-    chunks.push(value);
-  }
+  const bytes = await bodyWithin(response.body, limit);
+  if (!bytes) throw new RepositoryError("size");
+  return bytes;
 }
 
 function reader(
@@ -44,7 +33,7 @@ function reader(
   signal: AbortSignal,
   request: ProviderRequest,
 ) {
-  const project = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const project = checkedPath(slug, options.url);
   const base = options.url.replace(/\/+$/, "") + "/api/v4/projects/" + encodeURIComponent(project);
   const attempt = options.attempt ?? ((send) => send());
   const read = async (path: string, limit: number) => {

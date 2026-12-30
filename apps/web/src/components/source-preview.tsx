@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import type { AgentFactoryClient } from "@af/client/browser";
+import { counted } from "@/lib/format";
 import { citedPlace, type Source } from "@/lib/sources";
 import { Button } from "./ui/button";
 import { ActivityLine, Steps } from "./work-rows";
@@ -91,7 +92,7 @@ export function AnswerSources({ seq, citations }: { seq: number; citations: File
   const files = sourceFiles(seq, citations);
   return (
     <div className="py-1.5">
-      <ActivityLine label={files.length === 1 ? "1 source" : files.length + " sources"} boxed>
+      <ActivityLine label={counted(files.length, "source")} boxed>
         <Steps label="Sources">
           {files.map((file) => (
             <li key={file.index} className="min-w-0">

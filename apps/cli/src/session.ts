@@ -22,7 +22,7 @@ import {
   type AgentFactoryClient,
   type RenderContext,
 } from "@af/client";
-import type { CreateTaskRequest, TaskDto } from "@af/core";
+import { errorMessage, type CreateTaskRequest, type TaskDto } from "@af/core";
 import { resolveTaskId } from "./ids";
 import { replayHistory } from "./watch";
 
@@ -136,7 +136,7 @@ export class ChatSession {
       if (/^\/[A-Za-z]+(\s|$)/.test(line)) return await this.command(line);
       await this.message(line);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       const hint = error instanceof ApiError && error.status === 401 ? " (run `af login`)" : "";
       this.say(this.style.red(`${message}${hint}`));
     }
@@ -302,7 +302,7 @@ export class ChatSession {
     void this.followUntilStopped(taskId, controller.signal)
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         this.say(this.style.red(`Lost the task's event stream: ${message}. /open it to retry.`));
       })
       .finally(() => {

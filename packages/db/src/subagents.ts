@@ -235,7 +235,7 @@ export async function messageAgent(
     if (agent.archived_at) return { refused: "closed" as const };
     if (agent.cancel_requested) return { refused: "stopping" as const };
     const from = { kind: "parent", taskId: parentId };
-    if (agent.status === "queued" || agent.status === "running") {
+    if (!isTerminal(agent.status)) {
       await insertEvent(db, agent.id, "user.message", { text, steer: true, from });
       return { agent: mapTask(agent), started: false };
     }
@@ -382,14 +382,14 @@ export async function deliverAgentReports(pool: pg.Pool, limit = 50): Promise<nu
  * last turn ended normally is started: after a stop or a failure the messages wait for
  * the requester. A bound on agent messages since the requester last wrote ends any loop.
  */
-export async function wakeForAgents(db: Db, task: TaskRow): Promise<boolean> {
+async function wakeForAgents(db: Db, task: TaskRow) {
   if (
     task.status !== "completed" ||
     task.archived_at ||
     task.options.workflow !== "conversation" ||
     task.options.reviewOnly
   )
-    return false;
+    return;
   const { rows } = await db.query(
     `SELECT 1 WHERE ${startsTurn("$1", "$2")} AND (
        SELECT count(*) FROM task_events b
@@ -399,13 +399,12 @@ export async function wakeForAgents(db: Db, task: TaskRow): Promise<boolean> {
      ) <= $3`,
     [task.id, parseState(task.state).lastMessageSeq, subagentLimits.messages],
   );
-  if (!rows.length) return false;
+  if (!rows.length) return;
   try {
     await unlocked(db, task);
   } catch (error) {
-    if (error instanceof StoreError) return false;
+    if (error instanceof StoreError) return;
     throw error;
   }
   await requeue(db, task.id);
-  return true;
 }

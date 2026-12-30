@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { readToken, writeToken } from "../src/lib/session";
+import { stubApi } from "./api";
 import "./dom";
 
 it("recovers from an expired session, exchanges and verifies a token, then revokes it on logout", async () => {
@@ -13,29 +14,14 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
     displayName: "Pat Doe",
     isAdmin: false,
   };
-  const fetchApi = vi.fn<typeof fetch>(async (url, options) => {
-    switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
-      case "/v1/auth/gitlab":
-        return Response.json({ token: "af_verified", login: "pat", user: identity });
-      case "/v1/me":
-        return new Headers(options?.headers).get("authorization") === "Bearer af_verified"
-          ? Response.json({ user: identity })
-          : new Response(null, { status: 401 });
-      case "/v1/tasks/stream":
-        return new Response('data: {"kind":"sync"}\n\n', {
-          headers: { "content-type": "text/event-stream" },
-        });
-      case "/v1/tasks":
-        return Response.json({ tasks: [] });
-      case "/v1/catalog":
-        return Response.json({ tlas: [] });
-      case "/v1/auth/logout":
-        return Response.json({ ok: true });
-      default:
-        return new Response(null, { status: 404 });
-    }
+  const fetchApi = stubApi({
+    "/v1/auth/gitlab": () => Response.json({ token: "af_verified", login: "pat", user: identity }),
+    "/v1/me": (options) =>
+      new Headers(options?.headers).get("authorization") === "Bearer af_verified"
+        ? Response.json({ user: identity })
+        : new Response(null, { status: 401 }),
+    "/v1/auth/logout": () => Response.json({ ok: true }),
   });
-  vi.stubGlobal("fetch", fetchApi);
   window.history.replaceState(null, "", "/tasks?scope=mine#chat");
   writeToken("af_expired");
   const { App } = await import("../src/App");

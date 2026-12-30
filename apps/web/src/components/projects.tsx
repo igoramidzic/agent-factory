@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router";
 import { chatPickerContentClass } from "@/components/chat-repositories";
+import { ErrorText } from "@/components/error-text";
 import { ProjectFields } from "@/components/project-fields";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,7 +34,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { useProjects } from "@/hooks/use-projects";
 import { useSaveProject } from "@/hooks/use-save-project";
 import type { SelectedRepo } from "@/lib/drafts";
-import { errorMessage, repoName } from "@/lib/format";
+import { repoName } from "@/lib/format";
 import {
   canSaveProject,
   projectChoices,
@@ -43,7 +44,7 @@ import {
   type ProjectValues,
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 /** Says that fields are out of sight below, up to `end`, and brings the next ones into view. */
 function MoreBelow({ end }: { end: RefObject<HTMLElement | null> }) {
@@ -119,7 +120,7 @@ export function ProjectDialog({
       });
     },
     onSuccess: (task) => {
-      applyTaskChange(cache, { kind: "upsert", task });
+      showTask(cache, task);
       onClose();
       void navigate("/c/" + task.id);
     },
@@ -205,11 +206,7 @@ export function ProjectDialog({
             <div ref={end} />
           </DialogBody>
           <div className="grid min-w-0 grid-cols-1 gap-3 border-t p-4">
-            {error && (
-              <p role="alert" className="max-h-24 overflow-y-auto wrap-anywhere text-destructive">
-                {errorMessage(error)}
-              </p>
-            )}
+            <ErrorText error={error} className="max-h-24 overflow-y-auto wrap-anywhere" />
             <DialogFooter className="flex-row justify-end">
               <MoreBelow end={end} />
               <Button type="button" variant="outline" disabled={busy} onClick={onClose}>

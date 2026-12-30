@@ -3,20 +3,15 @@ import type { RepositoryChoice } from "@af/core";
 import { ScriptedModel } from "@af/core/testing";
 import { createPool, readChoice, saveChoice, transaction } from "@af/db/connection";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startService } from "../src/service";
 import { loadSettings } from "../src/settings";
 import { simulatedGitLab } from "./simulated-gitlab";
 
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
-
 /** The service beside the chats, in the database that has their tables. */
 async function setup(settings: Record<string, string> = {}) {
   const chats = await createTestDatabase();
-  cleanup.push(() => chats.cleanup());
+  onTestFinished(() => chats.cleanup());
   const start = async (changes: Record<string, string> = {}, options = {}) => {
     const service = await startService(
       loadSettings({
@@ -28,7 +23,7 @@ async function setup(settings: Record<string, string> = {}) {
       }),
       { model: new ScriptedModel(() => []).languageModel("reviewer"), ...options },
     );
-    cleanup.push(() => service.stop());
+    onTestFinished(() => service.stop());
     return service;
   };
   const tables = async (schema: string) =>
@@ -55,7 +50,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
         "token-bot": { id: 9, username: "review-bot", level: 30 },
       },
     );
-    cleanup.push(() => gitlab.close());
+    onTestFinished(() => gitlab.close());
     gitlab.push("change", { "a.ts": "b\n" });
     // It changes while the service is up.
     gitlab.open(7, "change", { updated: new Date(Date.now() + 60_000) });
@@ -97,7 +92,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     const { chats, start } = await setup();
     const reader = `af-reader-${randomUUID()}`;
     await chats.pool.query(`CREATE ROLE "${reader}"`);
-    cleanup.push(async () => {
+    onTestFinished(async () => {
       await chats.pool.query(`DROP OWNED BY "${reader}"`);
       await chats.pool.query(`DROP ROLE "${reader}"`);
     });
@@ -132,7 +127,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
       { "a.ts": "a\n" },
       { "token-bot": { id: 9, username: "review-bot", level: 30 } },
     );
-    cleanup.push(() => gitlab.close());
+    onTestFinished(() => gitlab.close());
     gitlab.push("change", { "a.ts": "b\n" });
     gitlab.open(7, "change", { updated: new Date(Date.now() + 60_000) });
     const { chats, start } = await setup({
@@ -141,7 +136,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     });
     await start({}, { choiceMs: 20 });
     const pool = createPool(chats.databaseUrl, { schema: "auto_review" });
-    cleanup.push(() => pool.end());
+    onTestFinished(() => pool.end());
     const none = { names: [], except: [] };
     expect(await readChoice(pool)).toEqual({
       settings: { gitlab: none, github: none },

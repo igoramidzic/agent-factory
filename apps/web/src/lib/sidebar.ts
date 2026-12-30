@@ -1,5 +1,7 @@
 import type { Project, TaskDto } from "@af/core/api-contract";
 import { isMarkedUnread, isNewResult, type SeenResults } from "@/lib/seen-results";
+import { latestTasks } from "@/lib/task-list";
+import { store, storedJson } from "@/lib/storage";
 
 /** The chats of one project. */
 export interface ChatGroup {
@@ -22,16 +24,6 @@ export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): st
   return task.updatedAt > task.createdAt ? task.updatedAt : task.createdAt;
 }
 
-/** Each chat once, as it was last told: it can arrive twice, across pages or with an update. */
-function latest(tasks: readonly TaskDto[]): Map<string, TaskDto> {
-  const unique = new Map<string, TaskDto>();
-  for (const task of tasks) {
-    const previous = unique.get(task.id);
-    if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
-  }
-  return unique;
-}
-
 /**
  * Chats apart from the sub-agents they started, which are no chats of their own in the
  * list. One whose chat is not listed is left out.
@@ -40,7 +32,7 @@ export function nestAgents(tasks: readonly TaskDto[]): {
   chats: TaskDto[];
   agents: Map<string, TaskDto[]>;
 } {
-  const unique = latest(tasks);
+  const unique = latestTasks(tasks);
   const chats: TaskDto[] = [];
   const agents = new Map<string, TaskDto[]>();
   for (const task of unique.values()) {
@@ -71,7 +63,7 @@ export function sidebarChats(
   listed: readonly Project[] | undefined,
   sort: ChatSort = "updated",
 ): { projects: ChatGroup[]; other: TaskDto[] } {
-  const unique = latest(tasks);
+  const unique = latestTasks(tasks);
   const known = new Map(listed?.map((project) => [project.id, project]));
   const groups = new Map<string, ChatGroup>();
   const when = sort === "created" ? (task: TaskDto) => task.createdAt : lastActivity;
@@ -186,32 +178,24 @@ const DEFAULT_PREFS: SidebarPrefs = { collapsed: false, folded: [], sort: "updat
 export const sidebarKey = (base: string, user: string) => `agent-factory.sidebar:${base}:${user}`;
 
 export function readSidebarPrefs(key: string): SidebarPrefs {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (saved && typeof saved === "object")
-      return {
-        collapsed: "collapsed" in saved && saved.collapsed === true,
-        folded:
-          "folded" in saved && Array.isArray(saved.folded)
-            ? saved.folded
-                .filter((entry): entry is string => typeof entry === "string")
-                // Projects were environments before, under the same IDs.
-                .map((entry) => entry.replace(/^(section:)?environment/, "$1project"))
-            : [],
-        sort: "sort" in saved && saved.sort === "created" ? "created" : "updated",
-      };
-  } catch {
-    // Storage is off or holds something else: the sidebar opens as it does the first time.
-  }
+  const saved = storedJson(key);
+  if (saved && typeof saved === "object")
+    return {
+      collapsed: "collapsed" in saved && saved.collapsed === true,
+      folded:
+        "folded" in saved && Array.isArray(saved.folded)
+          ? saved.folded
+              .filter((entry): entry is string => typeof entry === "string")
+              // Projects were environments before, under the same IDs.
+              .map((entry) => entry.replace(/^(section:)?environment/, "$1project"))
+          : [],
+      sort: "sort" in saved && saved.sort === "created" ? "created" : "updated",
+    };
   return DEFAULT_PREFS;
 }
 
 export function saveSidebarPrefs(key: string, prefs: SidebarPrefs) {
-  try {
-    localStorage.setItem(key, JSON.stringify(prefs));
-  } catch {
-    // The choice still holds until the page is left.
-  }
+  store(key, JSON.stringify(prefs));
 }
 
 /** A row of the sidebar: a link or a button, full width, with its icon in front. */

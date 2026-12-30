@@ -1,14 +1,12 @@
 import { listAllEvents, type AgentFactoryClient } from "@af/client/browser";
 import { loadEnv } from "@af/core";
 import { ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "@af/core/testing";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
 import type { ChatServices } from "../src/chat-turn";
 import { startConversations } from "../src/conversations";
 import { chatGitLab } from "../src/gitlab-requests";
-import { jiraFor, signIn } from "./fixture";
+import { jiraFor, newPerson, serve, testDatabase } from "./fixture";
 
 const account = {
   userId: "ada",
@@ -22,16 +20,11 @@ async function setUp(
   script: (run: number, request: ScriptedRequest) => ScriptedTurn[],
   services: ChatServices = {},
 ) {
-  const db = await createTestDatabase();
+  const db = await testDatabase();
   const { store } = db;
-  onTestFinished(() => db.cleanup());
   const env = loadEnv({ AF_PROFILE: "local" });
-  const app = await buildApp({ store, auth: createTokenAuth(store) });
-  onTestFinished(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-  const [email, displayName] = ["ada@example.test", "Ada"];
-  await store.upsertUser({ email, displayName, isAdmin: false, scmLogins: {} });
-  const client = await signIn(store, baseUrl, email);
+  const baseUrl = await serve(store);
+  const client = await newPerson(store, baseUrl, "Ada");
   const models = new ScriptedModel(script);
   const warn = vi.fn();
   const start = async () => {

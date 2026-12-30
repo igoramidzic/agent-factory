@@ -9,7 +9,8 @@ import {
   pendingSections,
   type SaveDocumentResult,
 } from "@af/core";
-import type { Db } from "./db";
+import { containing, type Db } from "./db";
+import { agentOf, type TaskRow } from "./rows";
 
 interface Row {
   id: string;
@@ -25,12 +26,10 @@ const pending = (name: string, content: string) => {
   return length ? { pending: length } : {};
 };
 
-interface ArtifactRow extends Row {
+interface ArtifactRow
+  extends Row, Pick<TaskRow, "parent_task_id" | "agent_name" | "agent_ordinal"> {
   chat_id: string;
   chat_title: string;
-  parent_task_id: string | null;
-  agent_name: string | null;
-  agent_ordinal: number | null;
   archived: boolean;
   exact_time: string;
 }
@@ -49,14 +48,7 @@ const artifact = (row: ArtifactRow): Artifact => ({
     id: row.chat_id,
     title: row.chat_title,
     archived: row.archived,
-    ...(row.parent_task_id &&
-      row.agent_name !== null && {
-        agent: {
-          parentId: row.parent_task_id,
-          name: row.agent_name,
-          ordinal: row.agent_ordinal ?? 0,
-        },
-      }),
+    ...agentOf(row),
   },
 });
 
@@ -108,7 +100,7 @@ export class ChatDocuments {
       );
     }
     if (search) {
-      const text = "ILIKE " + value(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
+      const text = "ILIKE " + value(containing(search));
       where.push(`(d.title ${text} OR d.name ${text} OR t.title ${text})`);
     }
     if (after)

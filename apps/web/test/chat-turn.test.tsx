@@ -4,8 +4,7 @@ import type { TaskDetailDto } from "@af/core/api-contract";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
 import { taskDetail } from "./task-detail";
 import { draftKey } from "../src/lib/drafts";
 
@@ -17,7 +16,6 @@ function setup(
   switched = false,
   delivered?: Promise<void>,
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     turns: 3,
     workflow: "conversation",
@@ -40,53 +38,49 @@ function setup(
     ...task,
     status: "cancelled",
   }));
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
+  renderChat({
+    task,
+    events:
+      task.status === "completed"
+        ? [
+            ...(switched
+              ? [
+                  {
+                    type: "user.message" as const,
+                    seq: 1,
+                    taskId: task.id,
+                    createdAt: task.createdAt,
+                    payload: {
+                      text: "Thanks",
+                      previousModel: "gpt-6.3-astra",
+                      model: task.model,
+                      previousEffort: "low",
+                      effort: "high",
+                    },
+                  },
+                ]
+              : []),
+            {
+              type: "task.completed",
+              seq: 2,
+              taskId: task.id,
+              createdAt: task.createdAt,
+              payload: { summary: "Add retry.", turn: 3 },
+            },
+          ]
+        : queued.map((text, index) => ({
+            type: "message.queued" as const,
+            seq: index + 1,
+            taskId: task.id,
+            createdAt: task.createdAt,
+            payload: { text },
+          })),
     client: {
-      getTask: async () => task,
       sendMessage,
       uploadChatFile,
       discardChatUpload,
       actOnQueuedMessage,
       cancel,
-      listEvents: async () => ({
-        events:
-          task.status === "completed"
-            ? [
-                ...(switched
-                  ? [
-                      {
-                        type: "user.message" as const,
-                        seq: 1,
-                        taskId: task.id,
-                        createdAt: task.createdAt,
-                        payload: {
-                          text: "Thanks",
-                          previousModel: "gpt-6.3-astra",
-                          model: task.model,
-                          previousEffort: "low",
-                          effort: "high",
-                        },
-                      },
-                    ]
-                  : []),
-                {
-                  type: "task.completed",
-                  seq: 2,
-                  taskId: task.id,
-                  createdAt: task.createdAt,
-                  payload: { summary: "Add retry.", turn: 3 },
-                },
-              ]
-            : queued.map((text, index) => ({
-                type: "message.queued" as const,
-                seq: index + 1,
-                taskId: task.id,
-                createdAt: task.createdAt,
-                payload: { text },
-              })),
-      }),
       async *streamEvents() {
         if (!delivered) return;
         await delivered;

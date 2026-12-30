@@ -41,6 +41,7 @@ import { ChatRequestCard, ChatRequestMark } from "@/components/chat-requests";
 import { LoadMore } from "@/components/load-more";
 import { RenameInput } from "@/components/rename-input";
 import { TaskTitle } from "@/components/task-title";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -461,17 +462,13 @@ function ProjectFolder({
         </button>
         {startable && (
           <div className={ON_HOVER}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
+            <IconButton
               className="cursor-pointer text-muted-foreground transition-none"
-              aria-label={`New chat in ${name}`}
-              title={`New chat in ${name}`}
+              label={`New chat in ${name}`}
               onClick={() => void navigate("/", { state: { newChatProject: project.id } })}
             >
               <SquarePenIcon aria-hidden="true" className="size-3.5" />
-            </Button>
+            </IconButton>
           </div>
         )}
       </div>
@@ -567,15 +564,9 @@ function ListOptions({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Sort and fold chats"
-          title="Sort and fold chats"
-        >
+        <IconButton label="Sort and fold chats">
           <SlidersHorizontalIcon />
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
         <DropdownMenuSub>
@@ -735,16 +726,12 @@ function ChatList({
             Other chats
           </SectionToggle>
           <div className={ON_HOVER}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="New chat without a project"
-              title="New chat without a project"
+            <IconButton
+              label="New chat without a project"
               onClick={() => void navigate("/", { state: { newChatProject: null } })}
             >
               <PlusIcon />
-            </Button>
+            </IconButton>
           </div>
           {!projects.length && options}
         </div>
@@ -830,18 +817,14 @@ function ProjectsLink({
       </Link>
       {catalog && (
         <div className={ON_HOVER}>
-          <Button
+          <IconButton
             ref={addButton}
-            type="button"
-            variant="ghost"
-            size="icon-sm"
             className="cursor-pointer text-muted-foreground transition-none"
-            aria-label="New project"
-            title="New project"
+            label="New project"
             onClick={() => setAdding(true)}
           >
             <PlusIcon />
-          </Button>
+          </IconButton>
         </div>
       )}
       {adding && catalog && (
@@ -912,7 +895,7 @@ export function Sidebar({
   const settings = !!useMatch("/settings/*");
   const selected = useComposerProjectId();
   const projectId = where.home ? selected : undefined;
-  const query = useWorkspaceCatalog(true);
+  const query = useWorkspaceCatalog();
   const catalog = projectsAvailable(query.data) ? query.data : undefined;
   return (
     <div
@@ -937,16 +920,13 @@ export function Sidebar({
               Boxes
             </span>
           </Link>
-          <Button
-            variant="ghost"
-            size="icon-sm"
+          <IconButton
             className="ml-auto text-muted-foreground max-lg:hidden"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
+            label="Collapse sidebar"
             onClick={onCollapse}
           >
             <PanelLeftCloseIcon />
-          </Button>
+          </IconButton>
           <Button
             variant="ghost"
             size="icon-sm"

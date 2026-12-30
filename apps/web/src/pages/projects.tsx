@@ -12,7 +12,6 @@ import {
   MessagesSquareIcon,
   PencilIcon,
   PlusIcon,
-  SearchIcon,
   SquarePenIcon,
   Trash2Icon,
   type LucideIcon,
@@ -20,9 +19,11 @@ import {
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate } from "react-router";
 import { ChatMark } from "@/components/chat-mark";
-import { Page, PageHeader } from "@/components/layout/page";
+import { ErrorText } from "@/components/error-text";
+import { Page, PageHeader, SearchField } from "@/components/layout/page";
 import { ProjectDialog } from "@/components/projects";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,7 +41,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
 import { projectsKey, useProjectList } from "@/hooks/use-projects";
 import { useAllTasks } from "@/hooks/use-tasks";
@@ -80,11 +80,7 @@ function DeleteProject({ project, onClose }: { project: Project; onClose: () => 
             Other chats.
           </DialogDescription>
         </DialogHeader>
-        {remove.error && (
-          <p role="alert" className="text-sm wrap-anywhere text-destructive">
-            {errorMessage(remove.error)}
-          </p>
-        )}
+        <ErrorText error={remove.error} className="text-sm wrap-anywhere" />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={remove.isPending} onClick={onClose}>
             Cancel
@@ -158,16 +154,14 @@ function ProjectCard({
       </div>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button
+          <IconButton
             ref={trigger}
-            variant="ghost"
-            size="icon-sm"
             className="relative shrink-0 text-muted-foreground"
             title="Project options"
-            aria-label={project.name + " options"}
+            label={project.name + " options"}
           >
             <EllipsisIcon />
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           {startable && (
@@ -298,7 +292,7 @@ type Sort = keyof typeof SORTS;
 
 /** Every project, to start a chat in, search, edit and delete. Without any, what they are for. */
 export function ProjectsPage() {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const supported = projectsAvailable(catalog.data);
   const list = useProjectList(supported);
   const tasks = useAllTasks().data;
@@ -329,31 +323,12 @@ export function ProjectsPage() {
         actions={
           !!list.data?.length && (
             <>
-              <div className="relative min-w-0 max-sm:flex-1">
-                <SearchIcon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Search projects"
-                  placeholder="Search"
-                  className="pl-8"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
+              <SearchField label="Search projects" value={search} onChange={setSearch} />
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Sort projects"
-                    title="Sort projects"
-                  >
+                  <IconButton size="icon" label="Sort projects">
                     <ArrowDownUpIcon />
-                  </Button>
+                  </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40">
                   <DropdownMenuRadioGroup

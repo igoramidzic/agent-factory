@@ -1,8 +1,7 @@
 import { createAccountClient, createClient, listAllEvents } from "@af/client/browser";
 import { AnalystAccessError, createSecretBox, loadEnv } from "@af/core";
-import { createGitFixture, ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
 import { createAnalyst } from "../src/analyst";
 import { buildApp } from "../src/app";
@@ -12,6 +11,7 @@ import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
 import { createGitLabAccounts } from "../src/gitlab-accounts";
 import { CLIENT_ID, ISSUER, fakeProvider, idToken } from "./oidc-fixture";
+import { loadCatalog, testDatabase, testRepository } from "./fixture";
 
 const env = loadEnv({
   AF_GITLAB_SIGNIN: "true",
@@ -64,9 +64,8 @@ it
   async (rootRedirectUri, { onTestFinished }) => {
     const login = { ...input, redirectUri: rootRedirectUri ?? input.redirectUri };
     const redirect = rootRedirectUri ? { rootRedirectUri } : {};
-    const db = await createTestDatabase();
-    const { store, pool } = db;
-    const fixture = await createGitFixture({ "app.ts": "export const example = 12" });
+    const { store, pool } = await testDatabase();
+    const fixture = await testRepository({ "app.ts": "export const example = 12" });
     const { graph, transport, identity, tokenRequests } = service();
     const analyst = createAnalyst(
       { ...env, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: rootRedirectUri },
@@ -97,33 +96,20 @@ it
       discovery,
     });
 
-    onTestFinished(async () => {
-      await app.close();
-      await fixture.cleanup();
-      await db.cleanup();
-    });
+    onTestFinished(() => app.close());
     const ref = { tla: "DEV", repo: "app" };
-    await syncCatalog(
-      pool,
-      {
-        version: 1,
-        defaults: { scmProvider: "git" },
-        users: [{ email, name: "Tester", admin: false, scm: {} }],
-        tlas: [
-          {
-            key: "DEV",
-            name: "Dev",
-            description: "",
-            submission: "members",
-            members: [email],
-            repos: [
-              { name: "app", slug: fixture.path, aliases: [], description: "", readOnly: true },
-            ],
-          },
-        ],
-      },
-      { scmProvider: "git" },
-    );
+    await loadCatalog(pool, {
+      defaults: { scmProvider: "git" },
+      users: [{ name: "Tester", email }],
+      tlas: [
+        {
+          key: "DEV",
+          name: "Dev",
+          members: [email],
+          repos: [{ name: "app", slug: fixture.path, readOnly: true }],
+        },
+      ],
+    });
     const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
     const guest = createAccountClient({ baseUrl });
     await expect(guest.analystConfig()).rejects.toMatchObject({ status: 401 });

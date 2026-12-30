@@ -2,9 +2,17 @@
 
 import type { Tokens } from "../chats";
 import type { Query } from "../database";
-import { grouped } from "./score";
+import { grouped, sum } from "./score";
 import type { Share } from "./results";
-import { contenderKey, VERDICT, type Trial, type Verdict } from "./trials";
+import {
+  allTokens,
+  contenderKey,
+  statusesOf,
+  VERDICT,
+  type Trial,
+  type TrialStatus,
+  type Verdict,
+} from "./trials";
 
 /** A finding on which a judge was wrong or could not tell. */
 export interface Misjudged {
@@ -25,13 +33,9 @@ export interface Misjudged {
   said: string;
 }
 
-export interface JudgeResult {
+/** Its trials are counted by what became of them. */
+export interface JudgeResult extends Record<TrialStatus, number> {
   model: string;
-  /** Trials by what became of them. */
-  waiting: number;
-  running: number;
-  done: number;
-  failed: number;
   /** Of those done, the ones without a result. It recognised none of their findings. */
   unfinished: number;
   /** Findings that report a bug, and those of them that it took for that bug. */
@@ -85,22 +89,15 @@ export function judgesOf(trials: Trial[], known: Known[]): JudgeResult[] {
       const { model } = group[0]!;
       const mine = new Set(group.map(({ id }) => id));
       const graded = known.filter(({ trial }) => mine.has(trial));
-      const status = (wanted: Trial["status"]) =>
-        group.filter(({ status }) => status === wanted).length;
-      const total = (part: keyof Tokens) =>
-        group.reduce((sum, { tokens }) => sum + tokens[part], 0);
       return {
         model,
-        waiting: status("waiting"),
-        running: status("running"),
-        done: status("done"),
-        failed: status("failed"),
+        ...statusesOf(group),
         unfinished: group.filter(({ status, reason }) => status === "done" && reason).length,
         right: share(graded.filter(({ bug }) => bug)),
         wrong: share(graded.filter(({ bug }) => !bug)),
         unclear: graded.filter(({ verdict }) => verdict === "unclear").length,
-        tokens: { input: total("input"), cached: total("cached"), output: total("output") },
-        seconds: group.reduce((sum, { seconds }) => sum + (seconds ?? 0), 0),
+        tokens: allTokens(group.map(({ tokens }) => tokens)),
+        seconds: sum(group.map(({ seconds }) => seconds ?? 0)),
       };
     })
     .sort((a, b) => rate(b.right) + rate(b.wrong) - rate(a.right) - rate(a.wrong));

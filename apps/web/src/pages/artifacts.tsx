@@ -6,16 +6,16 @@ import {
   LayoutGridIcon,
   LibraryIcon,
   ListIcon,
-  SearchIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { artifactDocument, ArtifactCard, ArtifactRow, KIND_LABELS } from "@/components/artifacts";
 import { DocumentPanel } from "@/components/documents";
-import { Page, PageHeader } from "@/components/layout/page";
+import { Page, PageHeader, SearchField } from "@/components/layout/page";
 import { Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -31,11 +31,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { useArtifact, useArtifacts } from "@/hooks/use-artifacts";
 import { useNow } from "@/hooks/use-now";
 import { chatPath } from "@/lib/agents";
 import { cn } from "@/lib/utils";
+import { store, stored } from "@/lib/storage";
+import { useSettled } from "@/hooks/use-settled";
 
 const VIEWS = [
   { id: "grid", label: "Show as cards", icon: LayoutGridIcon },
@@ -46,20 +47,10 @@ const VIEW_KEY = "agent-factory.artifacts-view";
 
 /** Cards or a list, remembered in this browser. */
 function useView() {
-  const [view, setView] = useState<View>(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid";
-    } catch {
-      return "grid";
-    }
-  });
+  const [view, setView] = useState<View>(() => (stored(VIEW_KEY) === "list" ? "list" : "grid"));
   const change = (next: View) => {
     setView(next);
-    try {
-      localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      // It is still remembered until the page is left.
-    }
+    store(VIEW_KEY, next);
   };
   return [view, change] as const;
 }
@@ -70,11 +61,7 @@ export function ArtifactsPage() {
   // The kind is in the address. What is searched for is not: addresses hold no content.
   const kind = DOCUMENT_KINDS.find((kind) => kind === params.get("type"));
   const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const search = useSettled(typed.trim());
   const [view, setView] = useView();
   const now = useNow(60_000);
   const list = useArtifacts({ kind, search });
@@ -95,21 +82,12 @@ export function ArtifactsPage() {
         actions={
           !(none || (list.error && !artifacts && !narrowed)) && (
             <>
-              <div className="relative min-w-0 max-sm:flex-1">
-                <SearchIcon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Search artifacts"
-                  placeholder="Search"
-                  maxLength={200}
-                  className="pl-8"
-                  value={typed}
-                  onChange={(event) => setTyped(event.target.value)}
-                />
-              </div>
+              <SearchField
+                label="Search artifacts"
+                maxLength={200}
+                value={typed}
+                onChange={setTyped}
+              />
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="ghost">
@@ -135,19 +113,16 @@ export function ArtifactsPage() {
               </DropdownMenu>
               <div role="group" aria-label="View" className="flex">
                 {VIEWS.map(({ id, label, icon: Icon }) => (
-                  <Button
+                  <IconButton
                     key={id}
-                    type="button"
-                    variant="ghost"
                     size="icon"
-                    aria-label={label}
-                    title={label}
+                    label={label}
                     aria-pressed={view === id}
                     className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
                     onClick={() => setView(id)}
                   >
                     <Icon />
-                  </Button>
+                  </IconButton>
                 ))}
               </div>
             </>

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { reported, type Report } from "./activity";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import { section } from "./section";
 
 /** What came of doing something the agent proposed. */
@@ -103,19 +103,15 @@ export function proposalTool(
     async run({ proposal: label }, toolCallId) {
       const proposal = list.find((one) => one.label === label.trim().toUpperCase());
       if (!proposal)
-        return {
-          content:
-            "Nothing done. Use one of these labels: " + list.map((one) => one.label).join(", "),
-          isError: true,
-        };
+        return errorOutput(
+          "Nothing done. Use one of these labels: " + list.map((one) => one.label).join(", "),
+        );
       const before = came.get(proposal.label);
       if (before) return { content: "This was carried out already. " + said(before) };
       if (!(await options.asked(proposal)))
-        return {
-          content:
-            "Nothing done. The user's own message does not clearly ask for this. Answer what they did ask. If it is still wanted, propose it again so that they can say so.",
-          isError: true,
-        };
+        return errorOutput(
+          "Nothing done. The user's own message does not clearly ask for this. Answer what they did ask. If it is still wanted, propose it again so that they can say so.",
+        );
       return reported(
         options.report,
         { tool: carryOutTool, toolCallId, summary: proposal.kind },

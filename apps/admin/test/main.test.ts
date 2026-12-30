@@ -1,9 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished } from "vitest";
@@ -17,7 +15,7 @@ const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 async function start(env: Record<string, string>) {
   const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), main], {
     // Away from the `.env` of this machine.
-    cwd: mkdtempSync(join(tmpdir(), "af-admin-")),
+    cwd: tmpdir(),
     env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
     detached: true,
   });

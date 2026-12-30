@@ -188,6 +188,6 @@ const TESTS =
 /** `openapi-spec.yaml`, `specs/limits.yaml`: what an interface is like, and not a test of it. */
 const SPECIFICATION = /(?:^|\/)specs?\/[^/]*\.(?:ya?ml|json)$|(?:[._-]s|S)pec\.(?:ya?ml|json)$/;
 
-/** Tests name what they imitate, so what only they mention is no link between repositories. */
+/** Tests name what they imitate, so what only they mention says nothing about the repository. */
 export const isTest = (path: string) =>
   TESTS.test(SPECIFICATION.test(path) ? path.replace(/specs?(?=\/|\.\w+$)/gi, "") : path);

@@ -23,6 +23,7 @@ import {
   readGitLabLog,
   replyOnGitLab,
 } from "@af/scm-gitlab";
+import type { PersonalToken } from "./gitlab-accounts";
 
 /** One repository's open requests, read and answered as one person. */
 export interface RequestHost {
@@ -79,7 +80,7 @@ export async function failedLogs(
 export function requestHosts(
   store: Pick<PgStore, "getAccessibleRepo">,
   env: Env,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
 ): RequestHosts {
   const { publishes } = chatCapabilities(env);
   const local = env.AF_AUTH_PROVIDER === "local";

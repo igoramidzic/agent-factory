@@ -5,6 +5,7 @@ import {
   SquareArrowOutUpRightIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import { ErrorText } from "@/components/error-text";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -15,7 +16,6 @@ import {
 } from "@/components/ui/input-group";
 import { useChatShare, useSetChatShare } from "@/hooks/use-chat-share";
 import { copyText } from "@/lib/clipboard";
-import { errorMessage } from "@/lib/format";
 import { API_BASE_URL } from "@/lib/session";
 
 /** Makes a chat private, or readable by anyone signed in who has its link. */
@@ -31,9 +31,7 @@ export function ShareChat({ id, onClose }: { id: string; onClose: () => void }) 
           <Sharing id={id} state={state.data} />
         ) : state.error ? (
           <div className="flex items-center justify-between gap-3">
-            <p role="alert" className="text-destructive">
-              {errorMessage(state.error)}
-            </p>
+            <ErrorText error={state.error} />
             <Button variant="outline" size="sm" onClick={() => void state.refetch()}>
               Try again
             </Button>
@@ -101,11 +99,7 @@ function Sharing({ id, state: { share, preview } }: { id: string; state: ChatSha
           </Button>
         </div>
       )}
-      {change.error && (
-        <p role="alert" className="text-destructive">
-          {errorMessage(change.error)}
-        </p>
-      )}
+      <ErrorText error={change.error} />
     </>
   );
 }

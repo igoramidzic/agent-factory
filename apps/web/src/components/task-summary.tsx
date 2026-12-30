@@ -33,7 +33,7 @@ import { repositoryIcon, RepositoryLink } from "@/components/repository-link";
 import { RenameInput } from "@/components/rename-input";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,15 +82,9 @@ function Fact({
 
 function CopyBranch({ value }: { value: string }) {
   return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      title="Copy branch"
-      aria-label="Copy branch"
-      onClick={() => void copyText(value, "Branch")}
-    >
+    <IconButton size="icon-xs" label="Copy branch" onClick={() => void copyText(value, "Branch")}>
       <CopyIcon />
-    </Button>
+    </IconButton>
   );
 }
 
@@ -112,12 +106,13 @@ function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
   );
 }
 
-const hasBranch = (task: TaskDto) =>
-  task.result?.kind === "branch" || task.result?.kind === "pull_request";
+/** The branch the chat published, by itself or in a pull or merge request. */
+const publishedBranch = ({ result }: TaskDto) =>
+  result?.kind === "branch" || result?.kind === "pull_request" ? result.branch : undefined;
 
 /** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
 export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
-  return !!task.projectId || !!taskTarget(task) || hasBranch(task) || !!extra;
+  return !!task.projectId || !!taskTarget(task) || publishedBranch(task) !== undefined || !!extra;
 }
 
 /** The chat's project, then the repositories it was started with. */
@@ -129,7 +124,7 @@ function ProjectFacts({
   /** The line of the repository it is recorded in, given its host from the catalog. */
   repository: (provider: string | undefined) => ReactNode;
 }) {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const { name, loading, trigger, edit, dialog } = useProjectEditor(task);
   // In the project's order, wherever the chat is recorded.
   const repositories = task.environment?.repositories ?? [];
@@ -145,17 +140,9 @@ function ProjectFacts({
             <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
           )}
           {edit && (
-            <Button
-              ref={trigger}
-              variant="ghost"
-              size="icon-sm"
-              title="Edit project"
-              aria-label="Edit project"
-              aria-haspopup="dialog"
-              onClick={edit}
-            >
+            <IconButton ref={trigger} label="Edit project" aria-haspopup="dialog" onClick={edit}>
               <SettingsIcon />
-            </Button>
+            </IconButton>
           )}
           {dialog}
         </Fact>
@@ -196,10 +183,7 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
       </Fact>
     );
   const place = launched || !!target;
-  const branch =
-    task.result?.kind === "branch" || task.result?.kind === "pull_request"
-      ? task.result.branch
-      : null;
+  const branch = publishedBranch(task);
   return (
     <>
       {place && (
@@ -211,12 +195,12 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
           )}
         </dl>
       )}
-      {(branch !== null || !!children) && (
+      {(branch !== undefined || !!children) && (
         <div
           data-slot="task-work"
           className={cn("flex flex-col", place && "mt-2 border-t border-input pt-2")}
         >
-          {branch !== null && (
+          {branch !== undefined && (
             <dl className="grid grid-cols-1 text-muted-foreground">
               <Fact icon={GitBranchIcon} label="Branch">
                 <code className="min-w-0 wrap-anywhere select-all">{branch}</code>
@@ -299,10 +283,7 @@ export function TaskSummary({
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
-  const branch =
-    task.result?.kind === "branch" || task.result?.kind === "pull_request"
-      ? task.result.branch
-      : undefined;
+  const branch = publishedBranch(task);
   const title = rename?.title ?? task.title;
   const [renaming, setRenaming] = useState(false);
   // Waits for the menu to close, which would take the focus back from the title.
@@ -310,13 +291,11 @@ export function TaskSummary({
   const hasDetails = hasTaskDetails(task, children);
   const panelNews = panel?.open ? undefined : panel?.state;
   const detailsButton = (
-    <Button
-      variant="ghost"
-      size="icon-sm"
+    <IconButton
       title={
         rail?.docked ? (rail.open ? "Hide chat details" : "Show chat details") : "Chat details"
       }
-      aria-label="Chat details"
+      label="Chat details"
       aria-pressed={rail?.docked ? rail.open : undefined}
       onClick={rail?.docked ? rail.onToggle : undefined}
       className={cn(
@@ -325,7 +304,7 @@ export function TaskSummary({
       )}
     >
       <ListIcon />
-    </Button>
+    </IconButton>
   );
   return (
     <header
@@ -385,15 +364,9 @@ export function TaskSummary({
           </h1>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Chat options"
-                aria-label="Chat options"
-                className="shrink-0 text-muted-foreground"
-              >
+              <IconButton label="Chat options" className="shrink-0 text-muted-foreground">
                 <EllipsisIcon />
-              </Button>
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
@@ -496,12 +469,10 @@ export function TaskSummary({
             </Popover>
           )}
           {panel && (
-            <Button
+            <IconButton
               ref={panel.ref}
-              variant="ghost"
-              size="icon-sm"
               title="Show panel"
-              aria-label={
+              label={
                 panelNews ? `Show panel, side chat: ${CHAT_STATE_LABEL[panelNews]}` : "Show panel"
               }
               aria-expanded={panel.open}
@@ -510,7 +481,7 @@ export function TaskSummary({
             >
               <PanelRightIcon />
               {panelNews && <ChatMark state={panelNews} className="absolute top-0 right-0" />}
-            </Button>
+            </IconButton>
           )}
         </div>
       </div>

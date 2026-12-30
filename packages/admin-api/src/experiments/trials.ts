@@ -4,7 +4,7 @@ import type { Effort } from "@af/core";
 import type { BugKind, CaseSeverity, Reach } from "@af/review-cases";
 import type { Tokens } from "../chats";
 import type { Query } from "../database";
-import type { Outcome } from "./score";
+import { sum, type Outcome } from "./score";
 
 /** `reviews`: models review, and a judge grades that. `judges`: models grade what has a grade. */
 export type ExperimentKind = "reviews" | "judges";
@@ -109,19 +109,38 @@ export async function hasTrials(db: Query): Promise<boolean> {
   return there;
 }
 
-/** The trials that meet a condition on `t` and `e`, in the order in which they run. */
-export async function trialsWhere(
+/** What a query finds in the tables of auto review for this. Without them there is nothing. */
+export async function trialRows<T extends object>(
   db: Query,
-  condition: string,
+  query: string,
   values: unknown[] = [],
-): Promise<Trial[]> {
-  const { rows } = await db.query<Trial>(
+): Promise<T[]> {
+  if (!(await hasTrials(db))) return [];
+  const { rows } = await db.query<T>(query, values);
+  return rows;
+}
+
+/** The trials that meet a condition on `t` and `e`, in the order in which they run. */
+export const trialsWhere = (db: Query, condition: string, values?: unknown[]): Promise<Trial[]> =>
+  trialRows(
+    db,
     `SELECT ${TRIAL} FROM trials t JOIN experiments e ON e.id=t.experiment_id WHERE ${condition}
      ORDER BY e.created_at,e.id,t.position`,
     values,
   );
-  return rows;
+
+/** How many of them are where. */
+export function statusesOf(trials: Trial[]): Record<TrialStatus, number> {
+  const counts = { waiting: 0, running: 0, done: 0, failed: 0 };
+  for (const { status } of trials) counts[status]++;
+  return counts;
 }
+
+export const allTokens = (parts: Tokens[]): Tokens => ({
+  input: sum(parts.map(({ input }) => input)),
+  cached: sum(parts.map(({ cached }) => cached)),
+  output: sum(parts.map(({ output }) => output)),
+});
 
 /** What a trial that is over says about its model. */
 export const outcomeOf = ({ caseId, tested, found, verdicts }: Trial): Outcome => ({

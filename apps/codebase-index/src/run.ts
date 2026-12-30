@@ -11,7 +11,7 @@ import {
   type Provider,
   type RunCounts,
 } from "@af/codebase-index";
-import { leftOut, listedNames, type LanguageModel } from "@af/core";
+import { errorMessage, leftOut, listedNames, type LanguageModel } from "@af/core";
 import { choosePaths, createAnalysis, isRead, MOST_BYTES } from "./analysis/repository";
 import { fetchCommit } from "./commit";
 import type { RepositoryHost } from "./hosts";
@@ -43,8 +43,6 @@ export interface RunOptions {
   /** Ends when the platform wants the job to. */
   signal: AbortSignal;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Does the same several times at once, until each says that there is nothing left. */
 const together = (count: number, work: () => Promise<boolean>) =>
@@ -92,7 +90,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
     if (options.model) await together(atOnce, sumUp(options.model));
     if (!signal.aborted) await store.tidy();
   } catch (error) {
-    problems.push(messageOf(error));
+    problems.push(errorMessage(error));
   } finally {
     for (const timer of progress) clearInterval(timer);
   }
@@ -133,8 +131,8 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
         // Its repositories stay as they are.
         complete = false;
         if (signal.aborted) return;
-        problems.push(`${name}: ${messageOf(error)}`);
-        log("ERROR", "Could not list repositories", { name, reason: messageOf(error) });
+        problems.push(`${name}: ${errorMessage(error)}`);
+        log("ERROR", "Could not list repositories", { name, reason: errorMessage(error) });
       }
     if (complete) counts.removed += await store.removeUnlisted(host.provider, run.at);
   }
@@ -164,7 +162,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
       }
       failing.add(repository.id);
       tries++;
-      reason = messageOf(error);
+      reason = errorMessage(error);
       log("WARNING", "Could not read a repository", { repository: repository.slug, reason });
       await store.fail(repository, reason);
     } finally {
@@ -201,7 +199,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
           } catch (error) {
             // One file that no reader was made for must not cost all the others.
             analysis.add(path);
-            const about = { repository: repository.slug, path, reason: messageOf(error) };
+            const about = { repository: repository.slug, path, reason: errorMessage(error) };
             log("WARNING", "Could not read a file", about);
           }
         for (const path of paths) if (!isRead(path)) analysis.add(path);
@@ -243,7 +241,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
           await store.release(repository);
           return false;
         }
-        const reason = messageOf(error);
+        const reason = errorMessage(error);
         log("WARNING", "Could not sum up a repository", { repository: repository.slug, reason });
         if (++failed === HOPELESS.calls) problems.push("No summaries: " + reason);
       }

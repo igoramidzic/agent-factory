@@ -14,10 +14,10 @@ import type { ChatPanelState } from "@/components/chat-panel";
 import { planCommand } from "@/components/plan";
 import { ShareChat } from "@/components/share-chat";
 import { copyChatLink } from "@/components/task-summary";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useArchive } from "@/hooks/use-archive";
-import { navigationCommands, type SlashCommand } from "@/lib/commands";
+import { newChatCommand, type SlashCommand } from "@/lib/commands";
 import { isActive } from "@/lib/task-list";
 
 /** What can be done with a chat: its slash commands, its menu and the buttons over it. */
@@ -85,7 +85,7 @@ export function useChatActions(
       icon: UploadIcon,
       run: () => setSharing(true),
     });
-  commands.push(...navigationCommands((to) => void navigate(to)));
+  commands.push(newChatCommand((to) => void navigate(to)));
   return {
     archiving: archive.isPending,
     commands,
@@ -107,16 +107,13 @@ export function useChatActions(
     ),
     buttons: canShare && (
       <>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title="Share chat"
-          aria-label="Share chat"
+        <IconButton
+          label="Share chat"
           className="shrink-0 text-muted-foreground"
           onClick={() => setSharing(true)}
         >
           <UploadIcon />
-        </Button>
+        </IconButton>
         {sharing && <ShareChat id={id} onClose={() => setSharing(false)} />}
       </>
     ),

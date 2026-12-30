@@ -8,10 +8,12 @@ import type { Database, Query } from "../database";
 import { NotFound, Refused, type Listed } from "../http";
 import { judgesOf, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
 import { resultsOf, type Handled, type ModelResult } from "./results";
-import { grouped, sum } from "./score";
+import { grouped } from "./score";
 import {
+  allTokens,
   contenderKey,
   hasTrials,
+  trialRows,
   trialsWhere,
   TRIAL_STATUS,
   type Contender,
@@ -203,16 +205,16 @@ export async function describeExperiment(
   { id, works }: { id: string; works: boolean },
 ): Promise<ExperimentDetail> {
   return database.read("reviews", async (db) => {
-    const { rows } = (await hasTrials(db))
-      ? await db.query<Experiment>(`SELECT ${EXPERIMENT} FROM ${EXPERIMENTS} WHERE e.id=$1`, [id])
-      : { rows: [] };
-    const [experiment] = rows;
+    const [experiment] = await trialRows<Experiment>(
+      db,
+      `SELECT ${EXPERIMENT} FROM ${EXPERIMENTS} WHERE e.id=$1`,
+      [id],
+    );
     if (!experiment)
       throw new NotFound("There is no such experiment. Somebody may have deleted it.");
     const trials = await trialsWhere(db, "e.id=$1", [id]);
     const judging = experiment.kind === "judges";
     const known = judging ? await knownIn(db, trials) : [];
-    const total = (part: keyof Tokens) => sum(trials.map(({ judgeTokens }) => judgeTokens[part]));
     const versions = trials.flatMap(({ reviewer }) => (reviewer ? [reviewer] : []));
     return {
       ...asItIs(experiment, works),
@@ -234,7 +236,7 @@ export async function describeExperiment(
       ),
       judges: judging ? judgesOf(trials, known) : [],
       misjudged: misjudgedOf(known),
-      judgeTokens: { input: total("input"), cached: total("cached"), output: total("output") },
+      judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),
       mixed: new Set(versions).size > 1,
     };
   });
@@ -315,7 +317,7 @@ export async function createExperiment(
 }
 
 /** Whether findings on it have a grade that can be compared with what a judge says. */
-export const canJudge = (test: ReviewCase | undefined): boolean =>
+const canJudge = (test: ReviewCase | undefined): boolean =>
   test?.size === null && test.labelled.length > 0;
 
 /**

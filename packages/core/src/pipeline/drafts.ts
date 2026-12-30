@@ -81,14 +81,13 @@ export const draftContentSchema = z.strictObject({
   files: z.array(file).max(80),
 });
 const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+/** By their bytes, so that a draft has the same digest wherever it is made. */
+const byPath = (a: { path: string }, b: { path: string }) =>
+  Buffer.compare(Buffer.from(a.path), Buffer.from(b.path));
 
 export function content(base: RepositoryRevision, id: string, files: Delta[]): DraftContent {
   z.uuid().parse(id);
-  const data = z
-    .array(file)
-    .max(80)
-    .parse(files)
-    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  const data = z.array(file).max(80).parse(files).sort(byPath);
   if (
     new Set(data.map((f) => f.path)).size !== data.length ||
     data.some((f) => f.before === f.after) ||
@@ -119,9 +118,7 @@ export function captureContent(
   const files: Delta[] = [];
   const skipped: string[] = [];
   let bytes = 2;
-  const ordered = [...changes].sort((a, b) =>
-    Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)),
-  );
+  const ordered = [...changes].sort(byPath);
   for (const change of ordered) {
     if (change.before === change.after) continue;
     const parsed = file.safeParse(change);

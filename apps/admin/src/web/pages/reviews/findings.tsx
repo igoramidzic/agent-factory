@@ -1,7 +1,7 @@
-import type { FindingList, FindingOutcome, FindingSort, Severity } from "@af/admin-api";
+import type { FindingList, FindingSort } from "@af/admin-api";
 import { Link } from "react-router";
 import { RequestLink, TEXT_LINK } from "@/components/code";
-import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
+import { FilterRow, optionsOf, Paged, Pick, SearchBox } from "@/components/filters";
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -56,20 +56,14 @@ export function FindingsPage() {
                 name="severity"
                 label="Severity"
                 all="Any severity"
-                options={(Object.keys(SEVERITY_WORDS) as Severity[]).map((value) => ({
-                  value,
-                  label: SEVERITY_WORDS[value].label,
-                }))}
+                options={optionsOf(SEVERITY_WORDS)}
               />
               <Pick
                 filters={filters}
                 name="outcome"
                 label="What became of it"
                 all="Any outcome"
-                options={(Object.keys(OUTCOME_WORDS) as FindingOutcome[]).map((value) => ({
-                  value,
-                  label: OUTCOME_WORDS[value].label,
-                }))}
+                options={optionsOf(OUTCOME_WORDS)}
               />
               <Pick
                 filters={filters}

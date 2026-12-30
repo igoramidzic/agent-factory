@@ -1,6 +1,6 @@
 import type { Listed, Watched, WatchedProject, WatchedScope } from "@af/admin-api";
 import { Link } from "react-router";
-import { HostIcon, Slug } from "@/components/code";
+import { HostIcon, ROW_LINK, Slug } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -175,7 +175,7 @@ function Projects({ scopes }: { scopes: Json<WatchedScope>[] }) {
                         <Link
                           to={to.reviews({ project: row.project })}
                           data-row
-                          className="underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
+                          className={ROW_LINK}
                         >
                           <Slug>{row.project}</Slug>
                         </Link>

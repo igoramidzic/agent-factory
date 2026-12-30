@@ -5,6 +5,8 @@ import { isActive } from "./task-list";
 export const PAGE_SIZE = 50;
 /** Where the query cache keeps the pages of the person's chats. */
 export const LIST = ["tasks", "all"];
+/** And one chat with its details. */
+export const taskKey = (id: string) => ["tasks", "detail", id];
 export type TaskPage = ListTasksResponse & { beforeNext?: string };
 type Pages = InfiniteData<TaskPage>;
 type Change = Exclude<TaskUpdate, { kind: "sync" }>;
@@ -99,7 +101,7 @@ export function patchPages(data: Pages, change: Change): Pages {
  * older response can overwrite the change, even on the very first load. */
 export function applyTaskChange(cache: QueryClient, change: Change) {
   const { id } = change.kind === "upsert" ? change.task : change;
-  const detail = ["tasks", "detail", id];
+  const detail = taskKey(id);
   for (const key of change.kind === "activity" ? [LIST] : [LIST, detail]) {
     const query = cache.getQueryCache().find({ queryKey: key, exact: true });
     // A sync invalidates unmounted history for its next visit. A partial update
@@ -131,3 +133,7 @@ export function applyTaskChange(cache: QueryClient, change: Change) {
     else apply();
   }
 }
+
+/** Shows a chat as the service has just returned it, wherever it is on screen. */
+export const showTask = (cache: QueryClient, task: TaskDetailDto) =>
+  applyTaskChange(cache, { kind: "upsert", task });

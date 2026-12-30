@@ -17,6 +17,7 @@ import type {
   Usage,
 } from "@af/admin-api";
 import { Bars, type Part } from "@/components/bars";
+import { TURNS } from "@/components/chat-bits";
 import { TEXT_LINK } from "@/components/code";
 import { CommandLine } from "@/components/command-line";
 import { Loaded } from "@/components/loaded";
@@ -101,15 +102,6 @@ export function OverviewPage() {
 }
 
 const FOUR_WEEKS = timeOf({ get: () => undefined }, MONTH);
-const ANSWERS: Part<Json<Usage>["periods"][number]>[] = [
-  {
-    label: "Answered",
-    value: ({ turns, failed, stopped }) => turns - failed - stopped,
-    className: "bg-chart-1",
-  },
-  { label: "Stopped", value: ({ stopped }) => stopped, className: "bg-chart-3" },
-  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
-];
 const REVIEWS: Part<Json<ReviewUsage>["periods"][number]>[] = [
   {
     label: "Done",
@@ -126,7 +118,7 @@ function LastWeeks(parts: { reviews: boolean; chats: boolean }) {
     enabled: parts.reviews,
   }).data;
   const done = reviews && anyOf(reviews.periods, REVIEWS);
-  const asked = chats && anyOf(chats.periods, ANSWERS);
+  const asked = chats && anyOf(chats.periods, TURNS);
   if (!done && !asked) return null;
   return (
     <Section title="The last 4 weeks">
@@ -161,7 +153,7 @@ function LastWeeks(parts: { reviews: boolean; chats: boolean }) {
               </>
             }
             rows={chats.periods}
-            parts={ANSWERS}
+            parts={TURNS}
             {...calendar(chats.unit)}
           />
         )}

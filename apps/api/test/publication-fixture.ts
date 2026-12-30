@@ -2,12 +2,10 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { content, loadEnv, parseState, type RepositoryRevision } from "@af/core";
-import { createGitFixture } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase } from "@af/db/testing";
+import { loadCatalog, testDatabase, testRepository } from "./fixture";
 
 export async function publicationFixture(provider: RepositoryRevision["provider"] = "git") {
-  const git = await createGitFixture({
+  const git = await testRepository({
     "script.sh": "one\n",
     old: "remove\n",
     unchanged: "keep",
@@ -21,41 +19,23 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
   run("clone", "--quiet", "--bare", ".", path);
   const remote = (...args: string[]) => run("--git-dir", path, ...args);
   const sha = remote("rev-parse", "main").trim();
-  const db = await createTestDatabase();
+  const db = await testDatabase();
   const { store, pool } = db;
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: provider },
-      users: ["one", "two"].map((name) => ({
-        name,
-        email: name + "@example.com",
-        admin: false,
-        scm: {},
-      })),
-      tlas: [
-        {
-          key: "DEV",
-          name: "dev",
-          description: "",
-          members: ["one@example.com", "two@example.com"],
-          submission: "members",
-          repos: [
-            {
-              name: "demo",
-              slug: path,
-              description: "",
-              aliases: [],
-              setup: [],
-              readOnly: false,
-            },
-          ],
-        },
-      ],
-    },
-    { scmProvider: provider },
-  );
+  await loadCatalog(pool, {
+    defaults: { scmProvider: provider },
+    users: [
+      { name: "one", email: "one@example.com" },
+      { name: "two", email: "two@example.com" },
+    ],
+    tlas: [
+      {
+        key: "DEV",
+        name: "dev",
+        members: ["one@example.com", "two@example.com"],
+        repos: [{ name: "demo", slug: path, setup: [] }],
+      },
+    ],
+  });
   const owner = (await store.findUserByEmail("one@example.com"))!;
   const repo = (await store.listReposForUser(owner.id))[0]!;
   const env = loadEnv({
@@ -128,20 +108,5 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
     });
     return { id, draft };
   };
-  return {
-    store,
-    pool,
-    owner,
-    repo,
-    remote,
-    env,
-    chat,
-    save,
-    sha,
-    path,
-    async cleanup() {
-      await db.cleanup();
-      await git.cleanup();
-    },
-  };
+  return { store, pool, owner, repo, remote, env, chat, save, sha, path };
 }

@@ -1,13 +1,12 @@
 import { expect, it } from "vitest";
 import { migrate, PgPluginConnections } from "../src/index";
-import { createTestDatabase, hasTestDatabase } from "../src/testing";
-import { seedUser } from "./helpers";
+import { hasTestDatabase } from "../src/testing";
+import { seedUser, testDatabase } from "./helpers";
 
 it.skipIf(!hasTestDatabase)(
   "adds empty plugin storage to existing accounts and invalidates superseded flows",
-  async ({ onTestFinished }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
+  async () => {
+    const db = await testDatabase();
     const user = await seedUser(db, "user@example.test");
     await db.pool.query(
       "DROP TABLE plugin_connections; DELETE FROM schema_migrations WHERE version='0038_plugin_connections'",

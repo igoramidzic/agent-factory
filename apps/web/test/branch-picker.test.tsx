@@ -10,7 +10,7 @@ import { BranchPicker } from "../src/components/branch-picker";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { draftKey, readDraft } from "../src/lib/drafts";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -164,7 +164,6 @@ it("says so when the branches cannot be listed, and tries again", async () => {
 
 type Branches = NonNullable<NonNullable<TaskDetailDto["chat"]>["branches"]>;
 function existing(branches: Branches, status: "completed" | "running" = "completed") {
-  vi.stubGlobal("scrollTo", vi.fn());
   const chat = (branches: Branches, scopeVersion: number) => ({
     intent: "edit" as const,
     execute: false,
@@ -191,17 +190,11 @@ function existing(branches: Branches, status: "completed" | "running" = "complet
       ),
     }),
   );
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
+  renderChat({
+    task,
     client: {
-      getTask: async () => task,
       setChatRepositories,
       repositoryBranches: listBranches(),
-      listEvents: async () => ({ events: [] }),
-      async *streamEvents() {
-        yield* [];
-      },
       catalog: async () => catalog,
       listTasks: async () => ({ tasks: [] }),
     },

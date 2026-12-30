@@ -2,14 +2,13 @@ import { Fragment } from "react";
 import type { Contender, ModelResult } from "@af/admin-api";
 import {
   ContenderName,
-  Explained,
   formatRate,
   SCORE_TEXT,
   ScoreBar,
   ShareOf,
 } from "@/components/experiment-bits";
 import { Panel } from "@/components/page";
-import { Hint } from "@/components/state";
+import { Explained, Hint } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
 import { contenderKey, shortName, tokensOf } from "@/lib/experiments";

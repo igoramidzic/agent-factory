@@ -2,6 +2,7 @@ import type { TaskDto } from "@af/core/api-contract";
 import { useMemo, useSyncExternalStore } from "react";
 import { whenInFront } from "@/lib/in-front";
 import { API_BASE_URL } from "@/lib/session";
+import { store, storedJson } from "@/lib/storage";
 
 /**
  * Which finished tasks the person has looked at, kept in this browser: the server has
@@ -23,32 +24,26 @@ const KEPT = 500;
 const key = (userId: string) => `agent-factory.seen-results:${API_BASE_URL}:${userId}`;
 
 export function readSeenResults(userId: string, now = new Date()): SeenResults {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key(userId)) ?? "null");
-    if (
-      saved &&
-      typeof saved === "object" &&
-      "since" in saved &&
-      typeof saved.since === "string" &&
-      "seen" in saved &&
-      saved.seen &&
-      typeof saved.seen === "object"
-    )
-      return { since: saved.since, seen: saved.seen as Record<string, string> };
-  } catch {
-    // Storage is off or holds something else: start over, with nothing counted as news.
-  }
+  const saved = storedJson(key(userId));
+  if (
+    saved &&
+    typeof saved === "object" &&
+    "since" in saved &&
+    typeof saved.since === "string" &&
+    "seen" in saved &&
+    saved.seen &&
+    typeof saved.seen === "object"
+  )
+    return { since: saved.since, seen: saved.seen as Record<string, string> };
+  // Storage is off or holds something else: start over, with nothing counted as news.
   const fresh = { since: now.toISOString(), seen: {} };
   write(userId, fresh);
   return fresh;
 }
 
 function write(userId: string, results: SeenResults) {
-  try {
-    localStorage.setItem(key(userId), JSON.stringify(results));
-  } catch {
-    // Without storage every visit starts with nothing new, which is the quiet way to fail.
-  }
+  // Without storage every visit starts with nothing new, which is the quiet way to fail.
+  store(key(userId), JSON.stringify(results));
 }
 
 const listeners = new Set<() => void>();

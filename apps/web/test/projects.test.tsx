@@ -17,6 +17,7 @@ import { projectsKey } from "../src/hooks/use-projects";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { repoLabel } from "../src/lib/projects";
 import { TaskPage } from "../src/pages/task";
+import { stubMedia } from "./dom";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -380,7 +381,6 @@ it("says when fields are out of sight below, and scrolls to them", async () => {
   expect(scrollBy).toHaveBeenCalledTimes(1);
   act(() => see(true));
   expect(screen.queryByRole("button", { name: "More below" })).toBeNull();
-  vi.unstubAllGlobals();
 });
 
 it("saves whichever repositories are left, and allows none at all", async () => {
@@ -496,7 +496,6 @@ it("lists repositories as the project does and edits the latest version of the p
 
 it("edits the chat's project from under its box, without choosing another or sending", async () => {
   const user = userEvent.setup();
-  vi.stubGlobal("scrollTo", vi.fn());
   // Its repository is the chat's own, so only the list can tell the project's name.
   const { projects, saveProject } = save([base]);
   const sendMessage = vi.fn();
@@ -727,15 +726,7 @@ it("names repositories by owner and repository, without the workspace key", () =
 });
 
 it("waits for the agent's answer before opening setup and holds Save during a turn", async () => {
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: true,
-    addListener() {},
-    removeListener() {},
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia(() => true);
   const repo = { tla: "github", repo: "igoramidzic/Agent-Factory" };
   const task = taskDetail({
     workflow: "conversation",
@@ -798,7 +789,6 @@ it("waits for the agent's answer before opening setup and holds Save during a tu
 
 /** A finished setup chat that read the first repository. */
 function setupChat(options: Partial<TaskDetailDto>, summary: string, existing: Project[]) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     workflow: "conversation",
     status: "completed",

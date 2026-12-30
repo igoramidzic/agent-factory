@@ -5,18 +5,20 @@
  * to whatever the catalog file lists. A personal account resolves credentials per user.
  */
 
-import type {
-  AccountStore,
-  CatalogQuery,
-  CatalogResponse,
-  CatalogTla,
-  DirectoryStore,
-  GitLabStatusResponse,
-  Repo,
-  WorkspaceRepo,
+import {
+  errorMessage,
+  type AccountStore,
+  type CatalogQuery,
+  type CatalogResponse,
+  type CatalogTla,
+  type DirectoryStore,
+  type GitLabStatusResponse,
+  type Repo,
+  type WorkspaceRepo,
 } from "@af/core";
-import { projectPath, ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
+import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
 import { HttpError } from "./errors";
+import { gitlabPath } from "./remotes";
 
 export interface GitLabConnectOptions {
   /** The instance, for saying where the factory looks even when it has no token. */
@@ -94,7 +96,7 @@ export function nameProjects(repos: Omit<WorkspaceRepo, "name">[]): WorkspaceRep
 }
 
 function explain(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (/CERT|certificate|self.signed/i.test(message)) {
     return `${message} The API does not trust the certificate GitLab presented. Behind a TLS-inspecting proxy, set NODE_EXTRA_CA_CERTS in .env to a file with your organisation's root certificates and restart \`pnpm dev\`.`;
   }
@@ -119,20 +121,8 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
   const directoryFor = async (userId: string): Promise<GitLabDirectory | null> =>
     typeof options.directory === "function" ? options.directory(userId) : options.directory;
 
-  function pathFor(repo: Repo) {
-    try {
-      // A plain git clone URL for this instance also takes precedence over discovery.
-      if (repo.scmProvider !== PROVIDER) {
-        if (repo.scmProvider !== "git") return;
-        const host = new URL(options.url).hostname;
-        const remote = /^git@([^:]+):/.exec(repo.slug)?.[1] ?? new URL(repo.slug).hostname;
-        if (remote.toLowerCase() !== host) return;
-      }
-      return projectPath(repo.slug, options.url).toLowerCase();
-    } catch {
-      return undefined;
-    }
-  }
+  /** A plain git clone URL for this instance also takes precedence over discovery. */
+  const pathFor = (repo: Repo) => gitlabPath(repo, options.url)?.toLowerCase();
 
   async function lookup(userId: string, slug: string, purpose: "save" | "chat" | "task") {
     const selecting = purpose !== "save";
@@ -148,7 +138,7 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
             : (options.missingToken ?? "GITLAB_TOKEN is not set."),
         );
       }
-      project = await directory.getProject(slug, { verifyDeveloper: selecting || !!readable });
+      project = await directory.getProject(slug, { verifyDeveloper: selecting || readable });
     } catch (error) {
       if (error instanceof HttpError) throw error;
       throw new HttpError(
@@ -338,7 +328,7 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       await saveSelection(userId, slug, project);
     },
 
-    perUser: typeof options.directory === "function",
+    perUser: readable,
 
     async discover(userId, catalog, query) {
       const limit = query.limit ?? 50;

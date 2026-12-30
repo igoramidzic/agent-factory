@@ -9,26 +9,16 @@ import { expect, it, vi } from "vitest";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { TaskPage } from "../src/pages/task";
+import { stubMedia } from "./dom";
 import { oldTaskEvents } from "./old-task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
-import { oldTask, taskDetail } from "./task-detail";
+import { eventsOf, oldTask, taskDetail } from "./task-detail";
 
 const running = taskDetail({ status: "running", finishedAt: null });
 
 function openTask(task: TaskDetailDto, client: Partial<AgentFactoryClient> = {}) {
-  vi.stubGlobal("scrollTo", vi.fn());
-  return renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
-    client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events: [] }),
-      async *streamEvents() {
-        yield* [];
-      },
-      ...client,
-    },
-  });
+  return renderChat({ task, client });
 }
 
 it.each(["Enter", "Send message"])("keeps focus after the first message via %s", async (send) => {
@@ -132,13 +122,7 @@ it("shows an old report and the submission after it as one short update", async 
   const lead = "I ported the first package. The worker still uses the original adapter.";
   const details = "The remaining packages still need tests.";
   const summary = "Added the workspace and the first package.";
-  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-    taskId: running.id,
-    createdAt: running.createdAt,
-    seq,
-    type,
-    payload,
-  });
+  const event = eventsOf(running);
   openTask(oldTask({ status: "cancelled" }), {
     listEvents: async () => ({
       events: [
@@ -755,7 +739,6 @@ function openTaskWithList(
   client: Partial<AgentFactoryClient> = {},
   route = `/c/${task.id}`,
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   return renderPage(
     <Routes>
       <Route path="/c/:id" element={<TaskPage />} />
@@ -880,12 +863,7 @@ it.each([
   { name: "stays centred for a listed chat with no details", bare: true, expected: false },
   { name: "stays centred on a narrow screen", narrow: true, expected: false },
 ])("$name from the moment a chat starts loading", async ({ hidden, bare, narrow, expected }) => {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: !narrow,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia(() => !narrow);
   if (hidden) localStorage.setItem("agent-factory.chat-details", "hidden");
   const chat = taskDetail(bare ? {} : { tla: "DEV", repo: "api", repoSlug: "team/api" });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -895,7 +873,6 @@ it.each([
       pageParams: [undefined],
     });
   let arrive = (_: TaskDetailDto) => {};
-  vi.stubGlobal("scrollTo", vi.fn());
   renderPage(
     <ComposerDock>
       <TaskPage />

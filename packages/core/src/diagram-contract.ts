@@ -4,6 +4,7 @@
  */
 
 import { z } from "zod";
+import { ONE_LINE } from "./one-line";
 
 /** What still fits a panel, and a person's attention. Texts are counted in characters. */
 export const diagramLimits = {
@@ -37,12 +38,7 @@ export const PART_KINDS = [
 export type PartKind = (typeof PART_KINDS)[number];
 
 const line = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(max)
-    .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u, "Use one line without control characters");
+  z.string().trim().min(1).max(max).regex(ONE_LINE, "Use one line without control characters");
 const id = z
   .string()
   .max(diagramLimits.id)

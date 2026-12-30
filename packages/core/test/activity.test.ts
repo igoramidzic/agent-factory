@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { RepositoryToolActivity } from "../src";
-import { reported, type ReportedOutput } from "../src/agent/activity";
+import { oneAtATime, reported, shownCalls, type ReportedOutput } from "../src/agent/activity";
 
 const call = { tool: "write_document" as const, toolCallId: "", summary: "Write plan.md" };
 
@@ -32,4 +32,35 @@ it("keeps what went wrong inside to itself", async () => {
   const { told, ended } = await run(() => Promise.reject(new Error("db.internal:5432 refused")));
   expect(told).toEqual({ content: "Could not save.", isError: true });
   expect(JSON.stringify(ended)).not.toContain("5432");
+});
+
+it("shows a call from when it is being written, and ends the line of one that never ran", async () => {
+  const shown: RepositoryToolActivity[] = [];
+  const calls = shownCalls((event) => void shown.push(event));
+  await calls.begin({ ...call, toolCallId: "1" });
+  await calls.begin({ ...call, toolCallId: "2" });
+  await calls.run({ ...call, toolCallId: "1" }, async () => ({ content: "Saved." }), "Failed.");
+  await calls.settle();
+  await calls.settle();
+  expect(shown).toMatchObject([
+    { toolCallId: "1", phase: "started" },
+    { toolCallId: "2", phase: "started" },
+    { toolCallId: "1", phase: "finished", isError: false },
+    { toolCallId: "2", phase: "finished", isError: true },
+  ]);
+  expect(shown).toHaveLength(4);
+});
+
+it("goes on in order after a piece of work that failed", async () => {
+  const inTurn = oneAtATime();
+  const done: string[] = [];
+  const slow = inTurn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    done.push("slow");
+    throw new Error("Lost");
+  });
+  const next = inTurn(async () => done.push("next"));
+  await expect(slow).rejects.toThrow("Lost");
+  expect(await next).toBe(2);
+  expect(done).toEqual(["slow", "next"]);
 });

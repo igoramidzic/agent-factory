@@ -16,13 +16,13 @@ import {
   type ReviewDetail,
   type ReviewDetailQuery,
   type ReviewDiff,
+  type ReviewJobRef,
   type ReviewKey,
   type ReviewList,
   type ReviewPin,
 } from "@af/core";
 import { reviewCi, readJobExcerpt, type HeadPipeline } from "./review-ci";
-import type { ReviewJobRef } from "@af/core";
-import { ScmError, type GitLabApiOptions } from "./api";
+import { accessLevel, bodyWithin, type GitLabApiOptions, type Permissions, ScmError } from "./api";
 
 interface Person {
   id: number;
@@ -94,6 +94,8 @@ interface Note {
   };
 }
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+/** Whether everyone who sees the request sees this note, and a person wrote it. */
+const visible = (n: Note) => !n.system && !n.internal && !n.confidential;
 type Thread = { id: string; notes: Note[] };
 type Approvals = { approved?: boolean; approvals_left?: number; approved_by?: { user: Person }[] };
 function fail(status = 502): never {
@@ -155,7 +157,7 @@ function discussions(
     const notes: DiscussionPage["threads"][number]["notes"] = [];
     let unresolved: boolean | null = null;
     for (const n of thread.notes) {
-      if (n.system || n.internal || n.confidential) {
+      if (!visible(n)) {
         if (thread.notes[0] === n) complete = false;
         continue;
       }
@@ -204,7 +206,7 @@ function discussions(
                 unresolved,
                 notes,
                 thread.notes
-                  .filter((n) => !n.system && !n.internal && !n.confidential)
+                  .filter(visible)
                   .map((n) => [n.author.id, n.updated_at, n.resolved, n.resolved_at]),
               ]),
             )
@@ -260,21 +262,10 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       await response.body?.cancel();
       fail(response.status);
     }
-    const stream = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
-    if (!stream) fail();
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    for (;;) {
-      const { value, done } = await stream.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > 6 * 1024 * 1024) {
-        await stream.cancel();
-        fail(413);
-      }
-      chunks.push(value);
-    }
-    const data = JSON.parse(Buffer.concat(chunks).toString()) as T;
+    if (!response.body) fail();
+    const bytes = await bodyWithin(response.body, 6 * 1024 * 1024);
+    if (!bytes) fail(413);
+    const data = JSON.parse(bytes.toString()) as T;
     const next = response.headers.get("x-next-page");
     return { data, more: next === null ? Array.isArray(data) && data.length >= size : !!next };
   }
@@ -299,10 +290,7 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       path_with_namespace: string;
       web_url: string;
       archived?: boolean;
-      permissions?: {
-        project_access?: { access_level: number } | null;
-        group_access?: { access_level: number } | null;
-      };
+      permissions?: Permissions;
     }>("/projects/" + encodeURIComponent(id));
     if (
       !positive(data.id) ||
@@ -347,7 +335,7 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
     const thread = discussionPageSchema.parse(discussions([data], pin, null)).threads[0];
     if (!thread) fail(409);
     const mine = data.notes
-      .filter((n) => !n.system && !n.internal && !n.confidential && n.author.id === me.id)
+      .filter((n) => visible(n) && n.author.id === me.id)
       .map((n) => ({ id: n.id, digest: digest(n.body) }));
     return { thread, mine };
   }
@@ -379,10 +367,7 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       const mr = await verify(pin);
       if (row(mr).slug !== slug || p.path_with_namespace !== slug || mr.state !== "opened")
         fail(409);
-      const level = Math.max(
-        p.permissions?.project_access?.access_level ?? 0,
-        p.permissions?.group_access?.access_level ?? 0,
-      );
+      const level = accessLevel(p.permissions);
       if (p.archived || !(level >= 20)) return null;
       return { actor: me.id, login: login(me), canResolve: level >= 30 || mr.author.id === me.id };
     },
@@ -465,13 +450,9 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       if (
         last.id !== m.id ||
         (ci &&
-          (last.head_pipeline?.id !== m.head_pipeline?.id ||
-            last.head_pipeline?.sha !== m.head_pipeline?.sha ||
-            last.head_pipeline?.project_id !== m.head_pipeline?.project_id ||
-            last.head_pipeline?.ref !== m.head_pipeline?.ref ||
-            last.head_pipeline?.source !== m.head_pipeline?.source ||
-            last.head_pipeline?.tag !== m.head_pipeline?.tag ||
-            last.head_pipeline?.status !== m.head_pipeline?.status)) ||
+          (["id", "sha", "project_id", "ref", "source", "tag", "status"] as const).some(
+            (field) => last.head_pipeline?.[field] !== m.head_pipeline?.[field],
+          )) ||
         last.state !== m.state ||
         last.sha !== m.sha ||
         last.target_branch !== m.target_branch ||

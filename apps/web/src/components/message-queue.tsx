@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EllipsisIcon, PencilIcon, ListEndIcon, CornerDownRightIcon, XIcon } from "lucide-react";
 import { actionStyle } from "@/components/composer-action";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 
 export type QueueEntry = {
@@ -123,32 +124,26 @@ export function MessageQueue({
                 Steer
               </Button>
             )}
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
+            <IconButton
               className={actionStyle}
               disabled={busy}
               title="Remove from queue"
-              aria-label={`Remove from queue: ${text}`}
+              label={`Remove from queue: ${text}`}
               onClick={() => onAction({ seq, action: "remove" })}
             >
               <XIcon />
-            </Button>
+            </IconButton>
             {onEdit && (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
+                  <IconButton
                     className={actionStyle}
                     disabled={busy}
-                    aria-label={`Message options: ${text}`}
+                    label={`Message options: ${text}`}
                     title="Message options"
                   >
                     <EllipsisIcon />
-                  </Button>
+                  </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-auto">
                   <DropdownMenuItem onSelect={() => onEdit({ seq, text })}>

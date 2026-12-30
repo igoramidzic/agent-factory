@@ -55,3 +55,10 @@ export function Hint({ text, children }: { text: ReactNode; children: ReactNode 
     </Tooltip>
   );
 }
+
+/** What a word means, on hover and for a screen reader. */
+export const Explained = ({ text, children }: { text: ReactNode; children: ReactNode }) => (
+  <Hint text={text}>
+    <span className="underline decoration-dotted underline-offset-4">{children}</span>
+  </Hint>
+);

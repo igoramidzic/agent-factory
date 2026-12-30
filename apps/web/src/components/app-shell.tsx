@@ -10,6 +10,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { ComposerDock } from "@/components/composer-dock";
 import { Snow } from "@/components/snow";
 import { Sidebar } from "@/components/sidebar";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { UserMenu } from "@/components/user-menu";
 import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
@@ -125,11 +126,8 @@ function Shell() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* Where the sidebar closed beside the page, the way back to it. */}
           {prefs.collapsed && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Expand sidebar"
-              title="Expand sidebar"
+            <IconButton
+              label="Expand sidebar"
               onClick={() => setPrefs((prefs) => ({ ...prefs, collapsed: false }))}
               className={cn(
                 "absolute top-2 left-2 z-20 text-muted-foreground max-lg:hidden",
@@ -137,7 +135,7 @@ function Shell() {
               )}
             >
               <PanelLeftOpenIcon />
-            </Button>
+            </IconButton>
           )}
           <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] lg:hidden">
             <Button

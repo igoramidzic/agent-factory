@@ -2,18 +2,13 @@ import type { RepositoryChoice } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { recordTraces } from "@af/tracing/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { reviewAccess } from "../src/access";
 import type { ReviewHost } from "../src/host";
 import { startReviews } from "../src/reviews";
 import { loadSettings } from "../src/settings";
 import { reviewDatabase } from "./database";
 import { simulatedGitLab } from "./simulated-gitlab";
-
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
 
 const PAY = `export function pay(amount: number) {
   if (amount <= 0) return;
@@ -79,9 +74,8 @@ async function setup(settings: Record<string, string> = {}) {
     { "src/pay.ts": PAY, "AGENTS.md": "Money is never negative.\n" },
     { "token-bot": { id: 9, username: "review-bot", level: 30 } },
   );
-  cleanup.push(() => gitlab.close());
-  const { store, pool, cleanup: drop } = await reviewDatabase();
-  cleanup.push(drop);
+  onTestFinished(() => gitlab.close());
+  const { store, pool } = await reviewDatabase();
   const environment = {
     AF_SCM_GITLAB_URL: gitlab.url,
     AF_AUTO_REVIEW_GITLAB: "acme",
@@ -93,7 +87,6 @@ async function setup(settings: Record<string, string> = {}) {
   const script: ScriptedTurn[][] = [];
   const models = new ScriptedModel(() => script.shift() ?? []);
   const log = vi.fn();
-  /** Holds back the change of the next review until the test lets go. */
   const gate = { wait: undefined as Promise<void> | undefined, reached: vi.fn() };
   /** What somebody picked in the admin app, in place of the settings. */
   const picked = { now: undefined as RepositoryChoice | undefined };
@@ -122,7 +115,7 @@ async function setup(settings: Record<string, string> = {}) {
       tickMs: 60_000,
       choiceMs: 20,
     });
-    cleanup.push(() => loop.stop());
+    onTestFinished(() => loop.stop());
     return loop;
   };
   let loop = await start();
@@ -164,6 +157,16 @@ async function setup(settings: Record<string, string> = {}) {
     );
     return (await review())!;
   };
+  /** Starts what is due and holds it before it reads the change, until the test lets go. */
+  const hold = async (reviews = 1) => {
+    let release!: () => void;
+    gate.wait = new Promise((resolve) => (release = resolve));
+    gate.reached.mockClear();
+    await pool.query("UPDATE reviews SET due_at=now()");
+    await look();
+    await vi.waitFor(() => expect(gate.reached).toHaveBeenCalledTimes(reviews));
+    return release;
+  };
   /** Reads reactions now. */
   const feedback = async () => {
     await pool.query("UPDATE reviews SET feedback_at=now()");
@@ -197,9 +200,11 @@ async function setup(settings: Record<string, string> = {}) {
     models,
     script,
     log,
-    gate,
     open,
     look,
+    hold,
+    /** Called each time that a review asks for its change. */
+    reading: gate.reached,
     work,
     review,
     feedback,
@@ -380,14 +385,10 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("drops the review of a commit once there is a newer one", async () => {
-    const { gitlab, open, look, work, script, gate, pool, review, runs, log } = await setup();
+    const { gitlab, open, look, hold, work, script, review, runs, log } = await setup();
     await open();
-    let release!: () => void;
-    gate.wait = new Promise((resolve) => (release = resolve));
-    await pool.query("UPDATE reviews SET due_at=now()");
     const old = (await review())!.headSha;
-    await look();
-    await vi.waitFor(() => expect(gate.reached).toHaveBeenCalled());
+    const release = await hold();
     gitlab.push("retries", { "src/pay.ts": RETRIED.replace("amount < 0", "amount <= 0") });
     await look();
     expect(await review()).toMatchObject({ status: "queued", reviewedSha: null });
@@ -404,13 +405,9 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("hands a review back when the service stops", async () => {
-    const { open, look, work, script, gate, pool, restart } = await setup();
+    const { open, hold, work, script, restart } = await setup();
     await open();
-    let release!: () => void;
-    gate.wait = new Promise((resolve) => (release = resolve));
-    await pool.query("UPDATE reviews SET due_at=now()");
-    await look();
-    await vi.waitFor(() => expect(gate.reached).toHaveBeenCalled());
+    const release = await hold();
     const stopped = restart();
     release();
     await stopped;
@@ -419,19 +416,11 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("shows on the request how its review stands", async () => {
-    const { gitlab, open, look, work, script, gate, pool, restart, log } = await setup();
+    const { gitlab, open, look, hold, work, script, restart, log } = await setup();
     const request = await open();
     // Someone else's say nothing about the review.
     gitlab.award(7, "eyes", 3);
-    let release!: () => void;
-    const hold = async () => {
-      gate.reached.mockClear();
-      gate.wait = new Promise((resolve) => (release = resolve));
-      await pool.query("UPDATE reviews SET due_at=now()");
-      await look();
-      await vi.waitFor(() => expect(gate.reached).toHaveBeenCalled());
-    };
-    await hold();
+    let release = await hold();
     expect(gitlab.awards(7)).toEqual(["eyes", "eyes"]);
     // A stop leaves nothing behind that says it still runs.
     const stopped = restart();
@@ -445,7 +434,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     // The next push starts over, and a closed request is no longer under review.
     gitlab.push("retries", { "src/pay.ts": RETRIED + "\n" });
     await look();
-    await hold();
+    release = await hold();
     expect(gitlab.awards(7)).toEqual(["eyes", "eyes"]);
     Object.assign(request, { state: "closed", updated: new Date() });
     await look();
@@ -493,7 +482,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("reviews no more at once than it is set to, and the others wait their turn", async () => {
-    const { gitlab, look, work, script, gate, pool, review } = await setup({
+    const { gitlab, look, hold, work, script, review, reading } = await setup({
       AF_AUTO_REVIEW_MAX: "2",
     });
     const numbers = [1, 2, 3, 4, 5];
@@ -502,16 +491,12 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
       gitlab.open(number, "b" + number);
     }
     await look();
-    let release!: () => void;
-    gate.wait = new Promise((resolve) => (release = resolve));
-    await pool.query("UPDATE reviews SET due_at=now()");
-    await look();
-    await vi.waitFor(() => expect(gate.reached).toHaveBeenCalledTimes(2));
+    const release = await hold(2);
     await look();
     const states = async () =>
       (await Promise.all(numbers.map((number) => review(number)))).map((entry) => entry!.status);
     expect((await states()).sort()).toEqual(["queued", "queued", "queued", "running", "running"]);
-    expect(gate.reached).toHaveBeenCalledTimes(2);
+    expect(reading).toHaveBeenCalledTimes(2);
     script.push(...numbers.map(() => [submit()]));
     release();
     await work();
@@ -857,7 +842,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
 
   it("records each review, and later how people took it, without what anybody wrote", async () => {
     const traces = await recordTraces("auto-review");
-    cleanup.push(() => traces.close());
+    onTestFinished(() => traces.close());
     const { gitlab, open, look, work, script, feedback, review, pool } = await setup();
     const request = await open();
     // The first try ends without a review. The next one is part of the same trace.
@@ -955,7 +940,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
 
   it("records what a review says where a deployment wants the words too", async () => {
     const traces = await recordTraces("auto-review", true);
-    cleanup.push(() => traces.close());
+    onTestFinished(() => traces.close());
     const { open, work, script } = await setup();
     await open();
     script.push([submit({ findings: [zero] })], [confirm(1)]);

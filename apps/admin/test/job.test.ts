@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { secretsOf } from "../src/server/process";
 import type { IndexRun, IndexState, Listed } from "@af/admin-api";
 import { databaseWith, insert } from "@af/admin-api/testing";
 import { loadSettings } from "../src/server/settings";
-import { adminOn } from "./server";
+import { adminOn, emptyFolder } from "./server";
 
 const TOKEN = "glpat-very-secret";
 const acme = { AF_CODEBASE_INDEX_GITLAB: "acme", AF_CODEBASE_INDEX_GITLAB_TOKEN: TOKEN };
@@ -108,7 +108,7 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
   });
 
   it("is read from `.env` as it is now, under what the environment says", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "af-admin-"));
+    const cwd = emptyFolder();
     const { plan } = await setup({ cwd, job: {} });
     expect(await plan()).toMatchObject({ problem: "nothing", dropped: { count: 0, first: [] } });
     writeFileSync(join(cwd, ".env"), "AF_CODEBASE_INDEX_GITHUB=other\nAF_CODEBASE_INDEX_MAX=8\n");
@@ -135,6 +135,22 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
     expect(unreadable).toMatchObject({ problem: "invalid", gitlab: { names: [] } });
     expect(unreadable.said).toContain("AF_CODEBASE_INDEX_MAX");
     expect(JSON.stringify(unreadable) + JSON.stringify(planOf(acme))).not.toContain(TOKEN);
+  });
+
+  it("looks around on GitLab with the token of its own, or else with another one", () => {
+    const tokens = {
+      AF_CODEBASE_INDEX_GITLAB_TOKEN: "index",
+      AF_AUTO_REVIEW_GITLAB_TOKEN: "reviews",
+      GITLAB_TOKEN: "chats",
+    };
+    const tokenOf = (area: "index" | "reviews", env: Partial<typeof tokens>) =>
+      new Job(loadSettings({}), { env, cwd: tmpdir() }).gitlabAccess(area).token;
+    expect([tokenOf("index", tokens), tokenOf("reviews", tokens)]).toEqual(["index", "reviews"]);
+    // A setting without a value is as good as none.
+    const empty = { AF_CODEBASE_INDEX_GITLAB_TOKEN: "" };
+    expect(tokenOf("index", { ...tokens, ...empty })).toBe("reviews");
+    expect(tokenOf("reviews", { ...empty, GITLAB_TOKEN: "chats" })).toBe("chats");
+    expect(tokenOf("index", empty)).toBeUndefined();
   });
 
   it("removes nothing from an index that is not there yet", async () => {

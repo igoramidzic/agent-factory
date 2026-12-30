@@ -22,6 +22,7 @@ import { gcpAccessToken } from "@af/db";
 import { githubBrowser } from "@af/scm-git";
 import { gitlabBrowser } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
+import type { PersonalToken } from "./gitlab-accounts";
 import { principalOf, setPrincipal } from "./http";
 import { createWebApp, type WebApp } from "./web";
 
@@ -40,7 +41,7 @@ export interface AdminOptions {
   source?: Record<string, string | undefined>;
   startJob?: StartJob;
   /** With whose access somebody looks around on GitLab. */
-  gitlabToken?: (userId: string) => Promise<string | null>;
+  gitlabToken?: PersonalToken;
 }
 
 /** Undefined where the deployment does not offer it. `root`: the checkout, with the built pages. */

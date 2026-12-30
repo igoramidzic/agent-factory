@@ -12,7 +12,7 @@ import { inFolder, locate } from "../pipeline/shared-checkout";
 import type { ExecutionPlace, ExecutionReceipt } from "../ports/execution";
 import { combine, overlapText, type Overlap } from "./combine";
 import type { Consent } from "./consent";
-import type { AgentTool, ToolOutput } from "./loop";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import { noFolder, type OpenPlace } from "./repository";
 import type { ChangesResult } from "./subagents";
 import type { Progress, Turn } from "./turn";
@@ -20,7 +20,6 @@ import type { Progress, Turn } from "./turn";
 // The tools that change files and run commands. Each call ends the run: the service does the
 // work outside the model's loop, and the turn starts again with a receipt of what came of it.
 
-const refused = (content: string): ToolOutput => ({ content, isError: true });
 const PENDING: ToolOutput = { content: "Pending" };
 
 /** Such a call comes alone, and never twice under one id. */
@@ -87,7 +86,7 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
       inFolder(folder, path),
     );
     if (proposal.digest === draft?.digest || (!draft && !proposal.files.length))
-      return refused("No changes needed.");
+      return errorOutput("No changes needed.");
     progress.pending = {
       draftRevision: draft?.id,
       digest: draft?.digest,
@@ -109,9 +108,10 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
       (several ? " All of them in one repository." : ""),
     schema: editSchema,
     async run(edit, toolCallId) {
-      if (!startable(turn, progress, toolCallId)) return refused("Send one new edit batch alone.");
+      if (!startable(turn, progress, toolCallId))
+        return errorOutput("Send one new edit batch alone.");
       if (!(await consent.edit()))
-        return refused(
+        return errorOutput(
           "The intent check could not confirm an explicit request to edit files in this turn. No changes were made. Do not report a permissions problem. " +
             (turn.parentAgent
               ? "Finish what you can without the change, and say in your report that it needs the user's explicit request."
@@ -128,14 +128,14 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
               JSON.stringify(editSchema.parse(call.edit)) === same,
           )
         )
-          return refused("This batch already ran. Inspect current files.");
+          return errorOutput("This batch already ran. Inspect current files.");
         return await start(toolCallId, batch);
       } catch (error) {
         const reason =
           error instanceof EditError
             ? error.message
             : "Check unique text, paths, file types, size and permissions.";
-        return refused(`Batch rejected. ${reason} No files in this batch changed.`);
+        return errorOutput(`Batch rejected. ${reason} No files in this batch changed.`);
       }
     },
   };
@@ -149,7 +149,7 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
     schema: combineSchema,
     async run({ names }, toolCallId) {
       if (!startable(turn, progress, toolCallId))
-        return refused("Send one new combine_changes call alone.");
+        return errorOutput("Send one new combine_changes call alone.");
       try {
         await Promise.all(places.map(({ repository }) => repository.authorize()));
         const found: { name: string; repositories: AgentChanges[] }[] = [];
@@ -167,12 +167,12 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
           }
         }
         const notes = left.length ? "\nNot included: " + left.join(" ") : "";
-        if (!found.length) return refused("Nothing to combine." + notes);
+        if (!found.length) return errorOutput("Nothing to combine." + notes);
         // The user asked for these changes when the sub-agents were started. Otherwise their
         // words now decide, as for any other edit.
         if (granted) consent.grantEdits();
         else if (!(await consent.edit()))
-          return refused(
+          return errorOutput(
             "The intent check could not confirm a request to change files. No changes were made.",
           );
         const overlaps: Overlap[] = [];
@@ -207,7 +207,7 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
         };
       } catch (error) {
         if (consent.broken) throw error;
-        return refused(
+        return errorOutput(
           "The changes could not be combined in one step. Nothing was changed. Combine fewer sub-agents at a time.",
         );
       }
@@ -279,9 +279,9 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
         (call) => same(call.operation) && call.operation.timeoutSeconds === timeoutSeconds,
       )
     )
-      return refused("No matching failed check.");
+      return errorOutput("No matching failed check.");
     if (progress.batched)
-      return refused(
+      return errorOutput(
         "Send a command alone, after inspecting any files. Only one command can start per model step.",
       );
     if (
@@ -291,14 +291,14 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
       // The checkout keeps state, so only a repeated base comparison is a duplicate.
       (baseline && commands.some((call) => call.baseline && same(call.operation)))
     )
-      return refused("Duplicate or invalid execution request. Use the available evidence.");
+      return errorOutput("Duplicate or invalid execution request. Use the available evidence.");
     const at = several ? locate(places, cwd)?.place : home;
-    if (!at && cwd !== ".") return refused(noFolder(places, cwd));
+    if (!at && cwd !== ".") return errorOutput(noFolder(places, cwd));
     const place = at ?? home;
     const draft = place.drafts?.current;
     const probe = "command -v " + command;
     if (!baseline && /^[a-zA-Z0-9_][\w.-]*$/.test(command) && missing(operation, probe))
-      return refused(
+      return errorOutput(
         `This command already failed because the executable was missing. Correct the command or verify availability with ${probe} before retrying.`,
       );
     progress.pending = {

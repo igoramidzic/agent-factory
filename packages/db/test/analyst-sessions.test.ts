@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { initialState } from "@af/core";
 import { describe, expect, it } from "vitest";
 import { migrate } from "../src/index";
-import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
-import { seedUser } from "./helpers";
+import { hasTestDatabase, type TestDatabase } from "../src/testing";
+import { seedUser, testDatabase } from "./helpers";
 
 const chat = (requesterId: string, analystSessionId?: string) => ({
   requesterId,
@@ -32,11 +32,8 @@ async function login(db: TestDatabase, userId: string, tokenHash: string) {
 }
 
 describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
-  it("leaves pre-upgrade tokens and chats unbound, even after a new login", async ({
-    onTestFinished,
-  }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
+  it("leaves pre-upgrade tokens and chats unbound, even after a new login", async () => {
+    const db = await testDatabase();
     const { pool, store } = db;
     const user = await seedUser(db, "user@example.com");
     await store.createApiToken({ userId: user.id, tokenHash: "old", name: "gitlab sign-in" });
@@ -59,11 +56,8 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     expect(await store.analystGrant(task.id, user.id)).toBeNull();
   });
 
-  it("requires the same login and owner and clears expired and revoked grants", async ({
-    onTestFinished,
-  }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
+  it("requires the same login and owner and clears expired and revoked grants", async () => {
+    const db = await testDatabase();
     const { store, pool } = db;
     const user = await seedUser(db, "owner@example.com");
     const other = await seedUser(db, "other@example.com", true);
@@ -110,11 +104,8 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     expect(await retained()).toEqual([]);
   });
 
-  it("changes login only on a new idle turn and drops mixed-session steering and queued access", async ({
-    onTestFinished,
-  }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
+  it("changes login only on a new idle turn and drops mixed-session steering and queued access", async () => {
+    const db = await testDatabase();
     const { store } = db;
     const { id } = await seedUser(db, "owner@example.com");
     const first = await login(db, id, "first");

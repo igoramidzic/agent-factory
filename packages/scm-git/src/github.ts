@@ -214,20 +214,15 @@ export async function listGitHubRequests(
   signal: AbortSignal,
 ): Promise<RepositoryRequests> {
   const [owner, name] = githubProject(slug).split("/");
-  const reply = (await request(
-    "graphql",
-    "POST",
+  const reply = (await githubQuery(
+    REQUESTS,
     {
-      query: REQUESTS,
-      variables: {
-        owner,
-        name,
-        states: state === "all" ? null : [state.toUpperCase()],
-        after: cursor ?? null,
-        branch: branch ?? null,
-      },
+      owner,
+      name,
+      states: state === "all" ? null : [state.toUpperCase()],
+      after: cursor ?? null,
+      branch: branch ?? null,
     },
-    false,
     signal,
   )) as RequestsReply;
   const repo = reply.data?.repository;
@@ -291,7 +286,7 @@ interface StateCount {
   count: number;
 }
 
-const stateOf = (state: PullNode["state"]) =>
+export const stateOf = (state: PullNode["state"]) =>
   state === "MERGED" ? "merged" : state === "OPEN" ? "open" : "closed";
 const checksOf = (commits: PullNode["commits"]) =>
   CHECKS[commits.nodes.at(-1)?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ?? null;
@@ -409,7 +404,7 @@ interface PullDetail extends PullNode {
   };
 }
 
-export const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]["status"]> = {
+const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]["status"]> = {
   SUCCESS: "passed",
   NEUTRAL: "passed",
   FAILURE: "failed",
@@ -422,7 +417,22 @@ export const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]
   PENDING: "running",
   EXPECTED: "pending",
 };
-const web = (url?: string | null) => (url && /^https?:\/\//.test(url) ? { url } : {});
+/** What became of a check, by either of the names that it can have, and where to read more. */
+export function checkOf(run: CheckContext) {
+  const job = run.__typename === "CheckRun";
+  const url = job ? run.detailsUrl : run.targetUrl;
+  return {
+    name: run.name ?? run.context ?? "",
+    status: job
+      ? run.conclusion
+        ? (CONCLUSIONS[run.conclusion] ?? "failed")
+        : run.status === "IN_PROGRESS"
+          ? "running"
+          : "pending"
+      : (CONCLUSIONS[run.state ?? ""] ?? "pending"),
+    url: url && /^https?:\/\//.test(url) ? url : null,
+  } as const;
+}
 
 /** One pull request with its description, check runs, commits and comments. */
 export async function readGitHubRequest(
@@ -431,13 +441,9 @@ export async function readGitHubRequest(
   signal: AbortSignal,
 ): Promise<RepositoryRequestDetail> {
   const [owner, name] = githubProject(slug).split("/");
-  const reply = (await request(
-    "graphql",
-    "POST",
-    { query: REQUEST, variables: { owner, name, number } },
-    false,
-    signal,
-  )) as { data?: { repository: { pullRequest: PullDetail | null } | null } };
+  const reply = (await githubQuery(REQUEST, { owner, name, number }, signal)) as {
+    data?: { repository: { pullRequest: PullDetail | null } | null };
+  };
   const pr = reply.data?.repository?.pullRequest;
   if (!pr) throw new Error("GitHub did not show the pull request.");
   const head = pr.commits.nodes.at(-1)?.commit;
@@ -451,23 +457,10 @@ export async function readGitHubRequest(
     approvedBy: (pr.latestReviews?.nodes ?? []).flatMap((review) =>
       review.state === "APPROVED" && review.author ? [review.author.login] : [],
     ),
-    runs: (head?.statusCheckRollup?.contexts.nodes ?? []).map((run) =>
-      run.__typename === "CheckRun"
-        ? {
-            name: run.name ?? "",
-            status: run.conclusion
-              ? (CONCLUSIONS[run.conclusion] ?? "failed")
-              : run.status === "IN_PROGRESS"
-                ? "running"
-                : "pending",
-            ...web(run.detailsUrl),
-          }
-        : {
-            name: run.context ?? "",
-            status: CONCLUSIONS[run.state ?? ""] ?? "pending",
-            ...web(run.targetUrl),
-          },
-    ),
+    runs: (head?.statusCheckRollup?.contexts.nodes ?? []).map((run) => {
+      const { url, ...check } = checkOf(run);
+      return { ...check, ...(url && { url }) };
+    }),
     commits: pr.commits.nodes.map(({ commit }) => ({
       sha: commit.oid,
       title: commit.messageHeadline,
@@ -505,8 +498,9 @@ export function createGitHubScm(
     ...git,
     publication(slug) {
       const project = githubProject(slug);
+      const adapter = git.publication(project);
       return {
-        ...git.publication(project),
+        ...adapter,
         async identity() {
           const account = (await request("user", "GET")) as { login: string };
           const repo = await githubDirectory.get(project);
@@ -517,7 +511,7 @@ export function createGitHubScm(
             repo.slug.toLowerCase() !== project.toLowerCase()
           )
             throw Error("Access unavailable");
-          const { identity } = await git.publication(project).identity();
+          const { identity } = await adapter.identity();
           return {
             account: account.login,
             repository: githubIdentity(repo.slug),

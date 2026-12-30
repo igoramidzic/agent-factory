@@ -62,6 +62,20 @@ const RUN = `id,started_at AS "startedAt",finished_at AS "finishedAt",seen_at AS
     WHEN problem IS NOT NULL OR failed>0 THEN 'partly' ELSE 'done' END AS outcome,
   listed,read,failed,removed,waiting,problem`;
 
+/** Reads the index. Its first run makes the tables, and before that there is only `nothing`. */
+async function readIndex<T, N>(
+  database: Database,
+  nothing: N,
+  work: (db: Query) => Promise<T>,
+): Promise<T | N> {
+  try {
+    return await database.read("index", work);
+  } catch (error) {
+    if (error instanceof AreaError && error.problem === "missing") return nothing;
+    throw error;
+  }
+}
+
 export async function runningRun(db: Query): Promise<IndexRun | null> {
   const { rows } = await db.query<IndexRun>(
     `SELECT ${RUN} FROM runs WHERE finished_at IS NULL
@@ -71,60 +85,48 @@ export async function runningRun(db: Query): Promise<IndexRun | null> {
 }
 
 /** The last run that began, by the clock of the database. `0`: there was none yet. */
-export async function newestRun(database: Database): Promise<{ id: string; now: Date }> {
-  try {
-    return await database.read("index", async (db) => {
-      const { rows } = await db.query<{ id: string; now: Date }>(
-        `SELECT coalesce(max(id),0)::text AS id,now() AS now FROM runs`,
-      );
-      return rows[0]!;
-    });
-  } catch (error) {
-    // The first run makes the tables, and there is nothing in them to go by.
-    if (error instanceof AreaError && error.problem === "missing")
-      return { id: "0", now: new Date() };
-    throw error;
-  }
+export function newestRun(database: Database): Promise<{ id: string; now: Date }> {
+  return readIndex(database, { id: "0", now: new Date() }, async (db) => {
+    const { rows } = await db.query<{ id: string; now: Date }>(
+      `SELECT coalesce(max(id),0)::text AS id,now() AS now FROM runs`,
+    );
+    return rows[0]!;
+  });
 }
 
 /** Null: no run has made the index yet. Some runs are over although their rows do not say so. */
-export async function indexState(
+export function indexState(
   database: Database,
   isOver: (run: string) => boolean = () => false,
 ): Promise<IndexState | null> {
-  try {
-    return await database.read("index", async (db) => {
-      const { rows } = await db.query<
-        Pick<IndexState, "repositories" | "read" | "files" | "waiting" | "failing" | "asOf">
-      >(
-        `SELECT count(*)::int AS repositories,count(read_at)::int AS read,
-           coalesce(sum((facts->>'files')::int),0)::int AS files,
-           (count(*) FILTER (WHERE failure IS NOT NULL))::int AS failing,
-           (count(*) FILTER (WHERE failure IS NULL AND head IS NOT NULL
-             AND (read_head IS DISTINCT FROM head
-               OR version<(SELECT max(version) FROM repositories))))::int AS waiting,
-           -- Runs are kept for half a year. What they listed says it as well.
-           coalesce((SELECT max(started_at) FROM runs WHERE finished_at IS NOT NULL
-             AND problem IS NULL),max(listed_at) FILTER (WHERE read_at IS NOT NULL)) AS "asOf"
-         FROM repositories`,
-      );
-      const { rows: ended } = await db.query<IndexRun>(
-        `SELECT * FROM (SELECT ${RUN} FROM runs) r WHERE outcome<>'running'
-         ORDER BY "startedAt" DESC LIMIT 1`,
-      );
-      const seen = await runningRun(db);
-      const running = seen && !isOver(seen.id) ? seen : null;
-      return {
-        ...rows[0]!,
-        running: running && { ...(await soFar(db, running)), waiting: rows[0]!.waiting },
-        workingOn: running ? await held(db) : [],
-        last: ended[0] ?? null,
-      };
-    });
-  } catch (error) {
-    if (error instanceof AreaError && error.problem === "missing") return null;
-    throw error;
-  }
+  return readIndex(database, null, async (db) => {
+    const { rows } = await db.query<
+      Pick<IndexState, "repositories" | "read" | "files" | "waiting" | "failing" | "asOf">
+    >(
+      `SELECT count(*)::int AS repositories,count(read_at)::int AS read,
+         coalesce(sum((facts->>'files')::int),0)::int AS files,
+         (count(*) FILTER (WHERE failure IS NOT NULL))::int AS failing,
+         (count(*) FILTER (WHERE failure IS NULL AND head IS NOT NULL
+           AND (read_head IS DISTINCT FROM head
+             OR version<(SELECT max(version) FROM repositories))))::int AS waiting,
+         -- Runs are kept for half a year. What they listed says it as well.
+         coalesce((SELECT max(started_at) FROM runs WHERE finished_at IS NOT NULL
+           AND problem IS NULL),max(listed_at) FILTER (WHERE read_at IS NOT NULL)) AS "asOf"
+       FROM repositories`,
+    );
+    const { rows: ended } = await db.query<IndexRun>(
+      `SELECT * FROM (SELECT ${RUN} FROM runs) r WHERE outcome<>'running'
+       ORDER BY "startedAt" DESC LIMIT 1`,
+    );
+    const seen = await runningRun(db);
+    const running = seen && !isOver(seen.id) ? seen : null;
+    return {
+      ...rows[0]!,
+      running: running && { ...(await soFar(db, running)), waiting: rows[0]!.waiting },
+      workingOn: running ? await held(db) : [],
+      last: ended[0] ?? null,
+    };
+  });
 }
 
 /** A repository that the index has read, and with which version of the analysis. */
@@ -135,18 +137,13 @@ export interface Indexed {
 }
 
 /** Every repository that was read. Before the first run there are none. */
-export async function indexed(database: Database): Promise<Indexed[]> {
-  try {
-    return await database.read("index", async (db) => {
-      const { rows } = await db.query<Indexed>(
-        `SELECT provider,slug,version FROM repositories WHERE read_at IS NOT NULL ORDER BY slug,id`,
-      );
-      return rows;
-    });
-  } catch (error) {
-    if (error instanceof AreaError && error.problem === "missing") return [];
-    throw error;
-  }
+export function indexed(database: Database): Promise<Indexed[]> {
+  return readIndex(database, [], async (db) => {
+    const { rows } = await db.query<Indexed>(
+      `SELECT provider,slug,version FROM repositories WHERE read_at IS NOT NULL ORDER BY slug,id`,
+    );
+    return rows;
+  });
 }
 
 /** A run writes its numbers down every ten seconds. What it did to the repositories shows at once. */

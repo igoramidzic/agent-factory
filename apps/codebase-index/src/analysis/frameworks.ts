@@ -1,6 +1,6 @@
 /** Names of what a repository is built with, told from the packages that it uses. */
 
-import { type Link } from "./finds";
+import { type IndexedLink } from "@af/codebase-index";
 
 /** By the start of a package's key. The first that fits names it. */
 const FRAMEWORKS: [RegExp, string][] = [
@@ -48,7 +48,7 @@ const FRAMEWORKS: [RegExp, string][] = [
 const VERSIONED =
   /^(?:maven:org\.springframework\.boot:spring-boot-starter-parent|npm:(?:react|next|vue|@angular\/core)|pypi:django|gem:rails)$/;
 
-export function frameworksOf(links: Link[]) {
+export function frameworksOf(links: IndexedLink[]) {
   const found = new Map<string, string>();
   for (const { kind, key, role, detail } of links) {
     if (kind !== "package" || role !== "uses") continue;

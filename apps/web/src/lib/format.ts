@@ -79,6 +79,10 @@ export function formatDay(iso: string, now: number): string {
   });
 }
 
+/** A number of things: "1 file", "2 files". */
+export const counted = (count: number, one: string, many = one + "s") =>
+  `${count} ${count === 1 ? one : many}`;
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -110,6 +114,9 @@ export function shortRepoPath(path: string, home: string | null): string {
     ? path.slice(home.length + 1)
     : path;
 }
+
+/** Tells a repository apart from every other: its workspace, then its own name. */
+export const repoKey = ({ tla, repo }: { tla: string; repo: string }) => tla + "/" + repo;
 
 /** A repository's own name: the last part of its path or clone URL, such as `kualia-oss`. */
 export function repoName(slug: string): string {

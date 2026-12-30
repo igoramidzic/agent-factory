@@ -57,7 +57,6 @@ function openTask(
   client: Partial<AgentFactoryClient> = {},
   search = "",
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   return renderPage(
     <>
       <TaskPage />
@@ -561,7 +560,6 @@ it("brings the line up to date as its sub-agents finish", async () => {
 
 it("lists sub-agents by how far along they are, and stops one from its chat", async () => {
   const user = userEvent.setup();
-  vi.stubGlobal("scrollTo", vi.fn());
   const cancel = vi.fn(async () => ({ ...mapRow, status: "cancelled" as const }));
   const onSelect = vi.fn();
   const agents = [

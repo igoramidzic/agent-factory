@@ -25,7 +25,7 @@ import { cancelTask } from "./cancel";
 import { draftRepository, saveTurnDraft } from "./chat-changes";
 import { moveWork } from "./chat-repositories";
 import { type Db, transaction } from "./db";
-import { conflict, draftEvent, interruptedDraft, versions } from "./drafts";
+import { conflict, draftEvent, interruptedDraft, sameDraft, versions } from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
 import { requestExecution } from "./executions";
 import { flushQueue, requeue, startsTurn } from "./messages";
@@ -303,8 +303,8 @@ async function standingOffer(db: Db, task: TaskRow, offer: PublicationOffer | un
   const repository = offer && (await draftRepository(db, task.id, offer.revision));
   if (!repository) return;
   const { current, partial } = await versions(db, { id: task.id, repo_id: repository });
-  const stands = !partial && current?.id === offer.revision && current.digest === offer.digest;
-  return stands ? offer : undefined;
+  const offered = { id: offer.revision, digest: offer.digest };
+  return !partial && sameDraft(current, offered) ? offer : undefined;
 }
 
 /**

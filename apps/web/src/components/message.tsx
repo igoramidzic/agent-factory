@@ -2,7 +2,7 @@ import { CopyIcon } from "lucide-react";
 import { Children, type ReactNode } from "react";
 import { SentFiles } from "@/components/chat-files";
 import { RateResponse } from "@/components/feedback";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import { formatClock } from "@/lib/format";
 import type { MessageFiles } from "@/lib/timeline";
@@ -14,16 +14,14 @@ const ON_HOVER =
 
 function CopyMessage({ copy, className }: { copy: ReactNode; className?: string }) {
   return (
-    <Button
-      variant="ghost"
+    <IconButton
       size="icon-xs"
-      title="Copy message"
-      aria-label="Copy message"
+      label="Copy message"
       className={cn("text-muted-foreground", className)}
       onClick={() => void copyFormatted(copy, "Message")}
     >
       <CopyIcon className="size-3.5" />
-    </Button>
+    </IconButton>
   );
 }
 

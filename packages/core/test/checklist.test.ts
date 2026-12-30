@@ -1,13 +1,7 @@
 import type { ModelMessage } from "ai";
 import { expect, it, vi } from "vitest";
 import { keepChecklist, type ChecklistKeeper } from "../src/agent/checklist";
-import {
-  checklistLimits,
-  commitShaSchema,
-  conversationEventSchema,
-  type Checklist,
-  type ExecutionResult,
-} from "../src/api-contract";
+import { checklistLimits, conversationEventSchema, type Checklist } from "../src/api-contract";
 import {
   runConversation,
   turnMemories,
@@ -16,36 +10,21 @@ import {
 } from "../src/agent/loop";
 import type { ExecutionReceipt } from "../src/ports/execution";
 import { ScriptedModel } from "../src/testing";
+import { checkCommand, fixture, passed } from "./repository-fixture";
 
-const sha = commitShaSchema.parse("a".repeat(40));
-const revision = { provider: "github" as const, ref: "main", sha };
 const steps = ["Find the bug", "Fix it", "Run the tests"];
 
 /** A chat with one file in its repository, and what the requester was shown of its list. */
 function chat(options: Partial<ConversationOptions> = {}, keeper: Partial<ChecklistKeeper> = {}) {
   const shown: Checklist[] = [];
   const input = {
-    history: null,
+    ...fixture({ "a.ts": "first\nsecond\n" }).input,
     prompt: "Fix the bug in a.ts",
-    onText: async () => {},
-    signal: new AbortController().signal,
     checklist: {
       ...keeper,
       save: async (list: Checklist) => {
         shown.push(list);
       },
-    },
-    repository: {
-      open: async () => ({
-        revision,
-        tree: async () => ({
-          entries: [{ path: "a.ts", id: "1".repeat(40), mode: "100644" }],
-          truncated: false,
-        }),
-        blob: async () => Buffer.from("first\nsecond\n"),
-      }),
-      authorize: async () => {},
-      resolve: async (ref: string) => ({ ...revision, ref }),
     },
     ...options,
   };
@@ -133,7 +112,7 @@ it("reminds the agent of its list in a turn that runs commands", async () => {
   const { shown, run } = chat();
   const other = (n: number) => ({
     tool: "run_command",
-    input: { ...command, command: "pnpm test " + n },
+    input: { ...checkCommand, command: "pnpm test " + n },
   });
   const model = script([
     [list(0, steps), read],
@@ -197,28 +176,18 @@ it("tells the agent where its list stands when a message arrives while it works"
   expect(plain.requests[1]!.messages.at(-1)!.content).toEqual([{ type: "text", text: "Be brief" }]);
 });
 
-const command = { command: "pnpm test", cwd: ".", timeoutSeconds: 60 };
-const passed: ExecutionResult = {
-  exitCode: 0,
-  durationMs: 100,
-  timing: {},
-  stdout: "1 passed",
-  stderr: "",
-  warm: true,
-  truncated: false,
-};
 /** A turn that checks off a step in the same message as the command it then waits for. */
 async function acrossCommand(memory: TurnMemory | undefined) {
   const { shown, run } = chat();
   const model = script([
     [list(0, steps), read],
-    [list(2), { tool: "run_command", input: command }],
+    [list(2), { tool: "run_command", input: checkCommand }],
     [{ text: "Tests pass." }],
   ]);
   const receipts: ExecutionReceipt[] = [];
   const execution = { turn: 1, enabled: true, receipts, ...(memory && { memory }) };
   const first = await run(model, { execution });
-  expect(first.pending?.operation).toEqual(command);
+  expect(first.pending?.operation).toEqual(checkCommand);
   receipts.push({ ...first.pending!, turn: 1, completedAt: Date.now(), result: passed });
   const current = shown.at(-1)!;
   const save = async (list: Checklist) => void shown.push(list);
@@ -254,7 +223,7 @@ it("goes on with its list after a restart lost the conversation", async () => {
 
 it("still refuses two real calls in the message of a command", async () => {
   const model = script([
-    [read, { tool: "run_command", input: command }, list(0, steps)],
+    [read, { tool: "run_command", input: checkCommand }, list(0, steps)],
     [{ text: "Could not run." }],
   ]);
   const execution = { turn: 1, enabled: true, receipts: [] };

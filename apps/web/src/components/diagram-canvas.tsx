@@ -42,9 +42,10 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import type { DrawnDiagram, DrawnPart } from "@/lib/diagram-fold";
 import { bounds, fitting, layoutDiagram, type Box, type Line } from "@/lib/diagram-layout";
+import { counted } from "@/lib/format";
 import { cn, reducedMotion } from "@/lib/utils";
 
 export const KINDS: Record<PartKind, { icon: LucideIcon; label: string }> = {
@@ -112,7 +113,7 @@ const FOLD = "data-fold";
 function Part({ data: { part, on, dim, down } }: NodeProps<PartNode>) {
   const { folded } = part;
   const { icon: Icon, label } = folded ? { icon: SquarePlusIcon } : KINDS[part.kind];
-  const count = folded && `${folded.parts} ${folded.parts === 1 ? "part" : "parts"}`;
+  const count = folded && counted(folded.parts, "part");
   return (
     <>
       <button
@@ -456,15 +457,22 @@ function Canvas({ diagram, title, focus, opened, onSelect, onFold, all }: Canvas
         </ViewportPortal>
         <Panel position="bottom-right" className="m-2! flex border border-input bg-background">
           {all && (
-            <Tool
+            <IconButton
               label={all.folded ? "Unfold all groups" : "Fold all groups"}
-              icon={all.folded ? UnfoldVerticalIcon : FoldVerticalIcon}
               onClick={all.toggle}
-            />
+            >
+              {all.folded ? <UnfoldVerticalIcon /> : <FoldVerticalIcon />}
+            </IconButton>
           )}
-          <Tool label="Zoom in" icon={ZoomInIcon} onClick={() => void zoomIn()} />
-          <Tool label="Zoom out" icon={ZoomOutIcon} onClick={() => void zoomOut()} />
-          <Tool label="Show everything" icon={MaximizeIcon} onClick={() => whole(true)} />
+          <IconButton label="Zoom in" onClick={() => void zoomIn()}>
+            <ZoomInIcon />
+          </IconButton>
+          <IconButton label="Zoom out" onClick={() => void zoomOut()}>
+            <ZoomOutIcon />
+          </IconButton>
+          <IconButton label="Show everything" onClick={() => whole(true)}>
+            <MaximizeIcon />
+          </IconButton>
         </Panel>
         {diagram.links.some(({ async }) => async) && (
           <Panel
@@ -481,24 +489,3 @@ function Canvas({ diagram, title, focus, opened, onSelect, onFold, all }: Canvas
 }
 
 const placed = ({ x, y, width, height }: Box) => ({ position: { x, y }, width, height });
-
-const Tool = ({
-  label,
-  icon: Icon,
-  onClick,
-}: {
-  label: string;
-  icon: LucideIcon;
-  onClick: () => void;
-}) => (
-  <Button
-    type="button"
-    variant="ghost"
-    size="icon-sm"
-    aria-label={label}
-    title={label}
-    onClick={onClick}
-  >
-    <Icon />
-  </Button>
-);

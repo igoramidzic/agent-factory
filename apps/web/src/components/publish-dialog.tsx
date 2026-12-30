@@ -10,11 +10,11 @@ import type {
 } from "@af/core/api-contract";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type SubmitEvent } from "react";
+import { ErrorText } from "@/components/error-text";
 import { Button } from "@/components/ui/button";
 import { DialogBody } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { errorMessage } from "@/lib/format";
 import { currentOffer } from "@/lib/offers";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
@@ -154,12 +154,7 @@ function Evidence({
   error: Error | null;
 }) {
   if (a.evidence?.diff) return <Preview action={a} />;
-  if (error)
-    return (
-      <p role="alert" className="text-negative">
-        {errorMessage(error)}
-      </p>
-    );
+  if (error) return <ErrorText error={error} className="text-negative" />;
   return (
     <p role="status" className="text-muted-foreground">
       Loading the diff…

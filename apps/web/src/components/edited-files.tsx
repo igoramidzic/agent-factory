@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { LineCounts } from "@/components/changes-panel";
 import { Line, useGrowingLines } from "@/components/growing-lines";
 import { countChanges, fileTree, inTreeOrder } from "@/lib/changes";
+import { counted } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** This many are listed at first. One more than that is listed too, not hidden. */
@@ -37,7 +38,7 @@ export function EditedFiles({
   const growing = useGrowingLines(1 + (long ? LISTED + 1 : ordered.length), arriving);
   // Lines that someone asked for are there at once.
   const delay = (line: number) => (all ? undefined : growing(line));
-  const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
+  const title = `Changed ${counted(files.length, "file")}${repository ? " in " + repository : ""}`;
   return (
     <section
       aria-label={title}

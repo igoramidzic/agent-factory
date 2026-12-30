@@ -14,7 +14,7 @@ import {
 } from "@af/core";
 import { workingElsewhere } from "./chat-repositories";
 import type { Db } from "./db";
-import { conflict, draftEvent, versions } from "./drafts";
+import { conflict, draftEvent, sameDraft, versions } from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
 import { latest, pushOf } from "./publications";
 import { accessibleRepo, taskRepo } from "./repositories";
@@ -57,8 +57,7 @@ export async function requestExecution(
   const { active, partial } = await versions(db, at, turn);
   if (!request.edit && place) await checkPlaces(db, task, turn, place.repositories ?? []);
   if (
-    active?.id !== request.draftRevision ||
-    active?.digest !== request.digest ||
+    !sameDraft(active, { id: request.draftRevision, digest: request.digest }) ||
     Boolean(request.edit) !== Boolean(checkpoint.proposal)
   )
     conflict();
@@ -154,7 +153,7 @@ async function checkPlaces(
   for (const { id, draft } of places) {
     if (!held.delete(id)) conflict();
     const { active } = await versions(db, { id: task.id, repo_id: id }, turn);
-    if (active?.id !== draft?.id || active?.digest !== draft?.digest) conflict();
+    if (!sameDraft(active, draft)) conflict();
   }
 }
 

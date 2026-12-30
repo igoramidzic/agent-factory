@@ -18,6 +18,10 @@ import { KINDS } from "@/lib/words";
 export const LINK =
   "relative z-10 outline-none underline-offset-4 hover:underline focus-visible:ring-1 focus-visible:ring-ring";
 
+/** The link of a whole row, to go with `data-row`. */
+export const ROW_LINK =
+  "underline-offset-4 outline-none after:absolute after:inset-0 hover:underline";
+
 /** Inside a sentence, where nothing else tells it apart. */
 export const TEXT_LINK = "text-foreground underline underline-offset-4";
 
@@ -51,6 +55,14 @@ export function Slug({ children }: { children: string }) {
   );
 }
 
+/** A repository by itself, where a page has nothing more to say of it. */
+export const Project = ({ provider, project }: Pick<ReviewedRequest, "provider" | "project">) => (
+  <span className="flex min-w-0 items-start gap-2">
+    <HostIcon provider={provider} className="mt-0.5" />
+    <Slug>{project}</Slug>
+  </span>
+);
+
 export function RepositoryLink({
   repository,
   className,
@@ -67,11 +79,7 @@ export function RepositoryLink({
       <Link
         to={to.repository(repository.id)}
         data-row={row || undefined}
-        className={
-          row
-            ? "min-w-0 underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
-            : LINK
-        }
+        className={row ? cn("min-w-0", ROW_LINK) : LINK}
       >
         <Slug>{repository.slug}</Slug>
       </Link>
@@ -127,7 +135,7 @@ export function ending(path: string): string {
 }
 
 /** A line of code, on the host and as it was when the index read it. */
-export function PlaceLink({ repository, place }: { repository: RepositoryRef; place: CodePlace }) {
+function PlaceLink({ repository, place }: { repository: RepositoryRef; place: CodePlace }) {
   const { gitlabUrl } = useApp();
   const { path, line } = place;
   return (
@@ -212,12 +220,7 @@ export function NameLink({
         <Link
           to={to.name(name)}
           data-row={row || undefined}
-          className={cn(
-            "mr-2",
-            row
-              ? "underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
-              : LINK,
-          )}
+          className={cn("mr-2", row ? ROW_LINK : LINK)}
         >
           <Written>{name.name}</Written>
         </Link>
@@ -233,11 +236,7 @@ export function RequestLink({ request }: { request: ReviewedRequest }) {
   return (
     <span className="flex min-w-0 items-start gap-2 font-medium">
       <HostIcon provider={provider} className="mt-0.5" />
-      <Link
-        to={to.review(request.id)}
-        data-row
-        className="min-w-0 underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
-      >
+      <Link to={to.review(request.id)} data-row className={cn("min-w-0", ROW_LINK)}>
         <Slug>{project}</Slug>{" "}
         <span className="whitespace-nowrap">
           {provider === "gitlab" ? "!" : "#"}

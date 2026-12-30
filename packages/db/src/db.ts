@@ -22,6 +22,9 @@ export async function transaction<T>(
   }
 }
 
+/** For LIKE: rows that contain this. What someone types is text, not a pattern. */
+export const containing = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
 /** PostgreSQL's own code for what went wrong, such as 23505 for a duplicate. */
 export function pgCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error

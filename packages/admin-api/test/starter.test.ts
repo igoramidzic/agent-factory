@@ -1,6 +1,6 @@
 import { IndexStore } from "@af/codebase-index";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cloudRunJob,
   Failed,
@@ -9,7 +9,7 @@ import {
   type StartedRun,
   type StartJob,
 } from "../src";
-import { adminOn, databaseWith } from "../src/testing";
+import { adminWith } from "../src/testing";
 
 const JOB = "projects/acme/locations/us-east4/jobs/index";
 const token = async () => "ya29.secret";
@@ -73,14 +73,9 @@ describe.skipIf(!hasTestDatabase)("a run that is started in a deployment", () =>
     tables = true,
     ...runs
   }: Pick<AdminParts, "startJob" | "who"> & { tables?: boolean } = {}) {
-    const { databaseUrl, pools, close } = await databaseWith(...(tables ? ["index" as const] : []));
     const startJob = vi.fn(async (_settings: Record<string, string>) => "https://logs.test/1");
     const who = () => ({ id: "u1", name: "Ada" });
-    const admin = adminOn(databaseUrl, { startJob, who, ...runs });
-    onTestFinished(async () => {
-      await admin.close();
-      await close();
-    });
+    const { admin, pools } = await adminWith(tables ? ["index"] : [], { startJob, who, ...runs });
     return {
       admin,
       startJob,

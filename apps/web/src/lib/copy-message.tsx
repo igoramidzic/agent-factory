@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { notice } from "@/lib/notice";
+import { copying } from "@/lib/clipboard";
 
 /** Plain elements, so a message takes on the style of wherever it is pasted. */
 const components: Components = {
@@ -91,8 +91,8 @@ function plainText(root: Element, gap = "\n\n"): string {
 }
 
 /** Copies what is rendered with its formatting, and as clean text where only text can go. */
-export async function copyFormatted(content: ReactNode, what: string) {
-  try {
+export const copyFormatted = (content: ReactNode, what: string) =>
+  copying(what, async () => {
     const element = document.createElement("div");
     const root = createRoot(element);
     flushSync(() => root.render(content));
@@ -108,8 +108,4 @@ export async function copyFormatted(content: ReactNode, what: string) {
           "text/plain": new Blob([text], { type: "text/plain" }),
         }),
       ]);
-    notice.success(what + " copied", "copy");
-  } catch {
-    notice.error("Could not copy " + what.toLowerCase(), "copy");
-  }
-}
+  });

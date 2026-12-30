@@ -8,14 +8,14 @@ import {
   GitPullRequestIcon,
   ListChecksIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { RequesterMessage } from "@/components/message";
 import { ActivityLine, Disclosure, Output, Row } from "@/components/work-rows";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { CopiedMarkdown } from "@/lib/copy-message";
-import { formatDuration, isGitLabRequest } from "@/lib/format";
+import { formatDuration, isGitLabRequest, counted } from "@/lib/format";
 import type { CheckResult, OlderItem, ReviewRound } from "@/lib/older-events";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { updatePreview, type ThreadEntry } from "@/lib/thread";
@@ -57,9 +57,7 @@ export function OlderRow({
     case "verification": {
       const failed = item.checks.filter((check) => !check.passed).length;
       const count = item.checks.length;
-      const label = count
-        ? `${count} ${count === 1 ? "check" : "checks"}${failed ? "" : " passed"}`
-        : "Checks";
+      const label = count ? counted(count, "check") + (failed ? "" : " passed") : "Checks";
       return (
         <Row>
           <ActivityLine
@@ -99,14 +97,9 @@ export function OlderRow({
             <RequestIcon className="size-3.5 text-positive" />
             Merge request {item.updated ? "updated" : "opened"}
             {item.url && (
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noreferrer"
-                className="font-normal underline underline-offset-4"
-              >
+              <RequestLink url={item.url}>
                 {item.number !== undefined ? `${gitlab ? "!" : "#"}${item.number}` : "link"}
-              </a>
+              </RequestLink>
             )}
           </p>
         </Row>
@@ -120,21 +113,27 @@ export function OlderRow({
             Branch {item.updated ? "updated" : "pushed"}
             <span className="font-mono font-normal">{item.branch}</span>
             {item.url && (
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noreferrer"
-                className="font-normal underline underline-offset-4"
-              >
+              <RequestLink url={item.url}>
                 {isGitLabRequest(item.url) && <GitlabIcon className="mr-1 inline size-3.5" />}
                 open a merge request
-              </a>
+              </RequestLink>
             )}
           </p>
         </Row>
       );
   }
 }
+
+const RequestLink = ({ url, children }: { url: string; children: ReactNode }) => (
+  <a
+    href={url}
+    target="_blank"
+    rel="noreferrer"
+    className="font-normal underline underline-offset-4"
+  >
+    {children}
+  </a>
+);
 
 /** What the requester answered, each choice under the question it settles. */
 function Answer({ item }: { item: Extract<OlderItem, { kind: "answer" }> }) {

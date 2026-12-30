@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import { sensitive } from "../file-safety";
 import type { Track } from "./repository-source";
 import { section } from "./section";
@@ -35,7 +35,7 @@ export function webFetchTool(
       try {
         target = new URL(url);
       } catch {
-        return { content: "Use a complete http or https URL.", isError: true };
+        return errorOutput("Use a complete http or https URL.");
       }
       if (
         !/^https?:$/.test(target.protocol) ||
@@ -44,9 +44,8 @@ export function webFetchTool(
         sensitive.test(url) ||
         /[\p{Cc}\p{Cf}\p{Cs}]/u.test(url)
       )
-        return { content: "Use a plain http or https URL without credentials.", isError: true };
-      if (++used > MAX_FETCHES)
-        return { content: "Web fetch limit reached for this turn.", isError: true };
+        return errorOutput("Use a plain http or https URL without credentials.");
+      if (++used > MAX_FETCHES) return errorOutput("Web fetch limit reached for this turn.");
       return track(
         "web_fetch",
         "Fetch " + target.host,

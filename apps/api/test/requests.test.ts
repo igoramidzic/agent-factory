@@ -1,21 +1,19 @@
-import { ApiError, createClient } from "@af/client";
+import { ApiError } from "@af/client";
 import {
   initialState,
   loadEnv,
-  type FactoryConfig,
   type Repo,
   type RepositoryRequestDetail,
   type RepositoryRequests,
   type RequestStatus,
 } from "@af/core";
-import { syncCatalog, type PushedRequest } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { type PushedRequest } from "@af/db";
+import { hasTestDatabase } from "@af/db/testing";
 import * as github from "@af/scm-git";
 import * as gitlab from "@af/scm-gitlab";
 import { afterEach, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createAuthProvider, generateToken, hashToken } from "../src/auth";
 import { taskRequests } from "../src/requests";
+import { loadCatalog, serve, signIn, testDatabase } from "./fixture";
 
 const repo: Repo = {
   id: "repo",
@@ -417,121 +415,98 @@ it("keeps a chat's own link when its host cannot be read", async () => {
 it.skipIf(!hasTestDatabase)(
   "serves a task's requests to its requester alone and says which host lists them",
   async () => {
-    const catalog: FactoryConfig = {
-      version: 1,
-      defaults: { scmProvider: "gitlab" },
+    const list = vi
+      .spyOn(gitlab, "listGitLabRequests")
+      .mockResolvedValue(page("gitlab", "https://code.test/"));
+    const db = await testDatabase();
+    const env = loadEnv({ GITLAB_TOKEN: "shared", AF_SCM_GITLAB_URL: "https://code.test" });
+    const baseUrl = await serve(db.store, { requests: taskRequests(db.store, env) });
+    await loadCatalog(db.pool, {
       users: [
-        { email: "ada@example.com", name: "Ada", admin: false, scm: {} },
-        { email: "root@example.com", name: "Root", admin: true, scm: {} },
+        { name: "Ada", email: "ada@example.com" },
+        { name: "Root", email: "root@example.com", admin: true },
       ],
       tlas: [
         {
           key: "PAY",
           name: "Payments",
-          description: "",
-          submission: "members",
           members: ["ada@example.com"],
-          repos: [
-            { name: "ledger", slug: "acme/ledger", description: "", aliases: [], readOnly: false },
-          ],
+          repos: [{ name: "ledger", slug: "acme/ledger" }],
         },
       ],
-    };
-    const list = vi
-      .spyOn(gitlab, "listGitLabRequests")
-      .mockResolvedValue(page("gitlab", "https://code.test/"));
-    const db = await createTestDatabase();
-    const env = loadEnv({ GITLAB_TOKEN: "shared", AF_SCM_GITLAB_URL: "https://code.test" });
-    const options = { store: db.store, auth: createAuthProvider("token", db.store) };
-    const app = await buildApp({ ...options, requests: taskRequests(db.store, env) });
-    const plain = await buildApp(options);
-    try {
-      await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
-      const clientFor = async (email: string, baseUrl: string) => {
-        const user = await db.store.findUserByEmail(email);
-        const token = generateToken();
-        await db.store.createApiToken({ userId: user!.id, name: "t", tokenHash: hashToken(token) });
-        return createClient({ baseUrl, token });
-      };
-      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-      const ada = await clientFor("ada@example.com", baseUrl);
-      const root = await clientFor("root@example.com", baseUrl);
-      const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Round totals" });
-      expect(task.requestsProvider).toBe("gitlab");
-      expect((await ada.getTask(task.id)).requestsProvider).toBe("gitlab");
-      expect(await ada.taskRequests(task.id, "merged", "abc")).toMatchObject({
-        provider: "gitlab",
-        counts: { open: 2 },
-        items: [{ url: "https://code.test/org/ledger/1" }],
-      });
-      expect(list).toHaveBeenLastCalledWith(
-        { url: "https://code.test", token: "shared" },
-        "acme/ledger",
-        { state: "merged", cursor: "abc" },
-        expect.any(AbortSignal),
+    });
+    const ada = await signIn(db.store, baseUrl, "ada@example.com");
+    const root = await signIn(db.store, baseUrl, "root@example.com");
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Round totals" });
+    expect(task.requestsProvider).toBe("gitlab");
+    expect((await ada.getTask(task.id)).requestsProvider).toBe("gitlab");
+    expect(await ada.taskRequests(task.id, "merged", "abc")).toMatchObject({
+      provider: "gitlab",
+      counts: { open: 2 },
+      items: [{ url: "https://code.test/org/ledger/1" }],
+    });
+    expect(list).toHaveBeenLastCalledWith(
+      { url: "https://code.test", token: "shared" },
+      "acme/ledger",
+      { state: "merged", cursor: "abc" },
+      expect.any(AbortSignal),
+    );
+    await ada.taskRequests(task.id);
+    expect(list.mock.lastCall?.[2]).toEqual({ state: "open", cursor: undefined });
+    expect(await db.store.publishedBranch(task.id)).toBeNull();
+    // Nothing is published yet, so the chat's own list is empty without asking GitLab.
+    expect(await ada.taskRequests(task.id, "all", undefined, "chat")).toMatchObject({
+      items: [],
+      chatBranch: null,
+      url: "https://code.test/acme/ledger/-/merge_requests",
+    });
+    const read = vi.spyOn(gitlab, "readGitLabRequest").mockResolvedValue({
+      ...detail("https://code.test/acme/ledger/-/merge_requests/14"),
+      provider: "gitlab",
+      runs: [],
+    });
+    expect(await ada.taskRequest(task.id, 14)).toMatchObject({ description: "Why" });
+    expect(read).toHaveBeenLastCalledWith(
+      { url: "https://code.test", token: "shared" },
+      "acme/ledger",
+      14,
+      expect.any(AbortSignal),
+    );
+    const status = (promise: Promise<unknown>) =>
+      promise.then(
+        () => 200,
+        (error: unknown) => (error instanceof ApiError ? error.status : 0),
       );
-      await ada.taskRequests(task.id);
-      expect(list.mock.lastCall?.[2]).toEqual({ state: "open", cursor: undefined });
-      expect(await db.store.publishedBranch(task.id)).toBeNull();
-      // Nothing is published yet, so the chat's own list is empty without asking GitLab.
-      expect(await ada.taskRequests(task.id, "all", undefined, "chat")).toMatchObject({
-        items: [],
-        chatBranch: null,
-        url: "https://code.test/acme/ledger/-/merge_requests",
-      });
-      const read = vi.spyOn(gitlab, "readGitLabRequest").mockResolvedValue({
-        ...detail("https://code.test/acme/ledger/-/merge_requests/14"),
-        provider: "gitlab",
-        runs: [],
-      });
-      expect(await ada.taskRequest(task.id, 14)).toMatchObject({ description: "Why" });
-      expect(read).toHaveBeenLastCalledWith(
-        { url: "https://code.test", token: "shared" },
-        "acme/ledger",
-        14,
-        expect.any(AbortSignal),
-      );
-      const status = (promise: Promise<unknown>) =>
-        promise.then(
-          () => 200,
-          (error: unknown) => (error instanceof ApiError ? error.status : 0),
-        );
-      // Another person's task is a missing one, for admins too.
-      expect(await status(root.taskRequests(task.id))).toBe(404);
-      expect(await status(root.taskRequest(task.id, 14))).toBe(404);
-      expect(await status(ada.taskRequest(task.id, 0))).toBe(400);
-      expect(await status(ada.taskRequests(task.id, "open", undefined, "mine" as "chat"))).toBe(
-        400,
-      );
-      expect(read).toHaveBeenCalledOnce();
-      expect(await status(ada.taskRequests(task.id, "everything" as "open"))).toBe(400);
-      expect(await status(ada.taskRequests(task.id, "open", "not a cursor"))).toBe(400);
-      expect(list).toHaveBeenCalledTimes(2);
+    // Another person's task is a missing one, for admins too.
+    expect(await status(root.taskRequests(task.id))).toBe(404);
+    expect(await status(root.taskRequest(task.id, 14))).toBe(404);
+    expect(await status(ada.taskRequest(task.id, 0))).toBe(400);
+    expect(await status(ada.taskRequests(task.id, "open", undefined, "mine" as "chat"))).toBe(400);
+    expect(read).toHaveBeenCalledOnce();
+    expect(await status(ada.taskRequests(task.id, "everything" as "open"))).toBe(400);
+    expect(await status(ada.taskRequests(task.id, "open", "not a cursor"))).toBe(400);
+    expect(list).toHaveBeenCalledTimes(2);
 
-      // A pull or merge request that a task ended with is its owner's to follow, and nobody else's.
-      expect(await ada.chatRequests()).toEqual({ requests: [] });
-      const statuses = vi.spyOn(gitlab, "gitlabRequestStatuses").mockResolvedValue([]);
-      const url = "https://code.test/acme/ledger/-/merge_requests/14";
-      const result = { kind: "pull_request", branch: "b", draft: false, reviewerRequested: null };
-      await db.pool.query("UPDATE tasks SET result=$2 WHERE id=$1", [
-        task.id,
-        { ...result, url, number: 14 },
-      ]);
-      expect((await ada.chatRequests()).requests).toMatchObject([
-        { chatId: task.id, provider: "gitlab", repository: "acme/ledger", number: 14, state: null },
-      ]);
-      expect(statuses.mock.lastCall?.slice(1, 3)).toEqual(["acme/ledger", [14]]);
-      expect(await root.chatRequests()).toEqual({ requests: [] });
+    // A pull or merge request that a task ended with is its owner's to follow, and nobody else's.
+    expect(await ada.chatRequests()).toEqual({ requests: [] });
+    const statuses = vi.spyOn(gitlab, "gitlabRequestStatuses").mockResolvedValue([]);
+    const url = "https://code.test/acme/ledger/-/merge_requests/14";
+    const result = { kind: "pull_request", branch: "b", draft: false, reviewerRequested: null };
+    await db.pool.query("UPDATE tasks SET result=$2 WHERE id=$1", [
+      task.id,
+      { ...result, url, number: 14 },
+    ]);
+    expect((await ada.chatRequests()).requests).toMatchObject([
+      { chatId: task.id, provider: "gitlab", repository: "acme/ledger", number: 14, state: null },
+    ]);
+    expect(statuses.mock.lastCall?.slice(1, 3)).toEqual(["acme/ledger", [14]]);
+    expect(await root.chatRequests()).toEqual({ requests: [] });
 
-      const other = await clientFor("ada@example.com", await plain.listen({ port: 0 }));
-      expect((await other.getTask(task.id)).requestsProvider).toBeUndefined();
-      expect(await status(other.taskRequests(task.id))).toBe(404);
-      expect(await other.chatRequests()).toEqual({ requests: [] });
-      expect(await status(other.taskRequest(task.id, 14))).toBe(404);
-    } finally {
-      await app.close();
-      await plain.close();
-      await db.cleanup();
-    }
+    // The same chat, in a service that lists no requests.
+    const other = await signIn(db.store, await serve(db.store), "ada@example.com");
+    expect((await other.getTask(task.id)).requestsProvider).toBeUndefined();
+    expect(await status(other.taskRequests(task.id))).toBe(404);
+    expect(await other.chatRequests()).toEqual({ requests: [] });
+    expect(await status(other.taskRequest(task.id, 14))).toBe(404);
   },
 );

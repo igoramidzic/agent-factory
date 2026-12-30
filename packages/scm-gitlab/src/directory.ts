@@ -4,7 +4,13 @@
  * their GitLab connection does or does not work; the SCM adapter does not use it.
  */
 
-import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
+import {
+  accessLevel,
+  createGitLabApi,
+  ScmError,
+  type GitLabApiOptions,
+  type Permissions,
+} from "./api";
 
 export interface GitLabAccount {
   /** GitLab's own id for the account: it stays when the username changes. */
@@ -83,17 +89,11 @@ interface ProjectPayload {
   default_branch?: string | null;
   web_url: string;
   archived?: boolean;
-  permissions?: {
-    project_access?: { access_level: number } | null;
-    group_access?: { access_level: number } | null;
-  };
+  permissions?: Permissions;
 }
 
 function toProject(project: ProjectPayload): GitLabProject {
-  const level = Math.max(
-    project.permissions?.project_access?.access_level ?? 0,
-    project.permissions?.group_access?.access_level ?? 0,
-  );
+  const level = accessLevel(project.permissions);
   return {
     id: project.id,
     path: project.path_with_namespace,

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Listed } from "../src/http";
 import type { Feedback, FindingRow } from "../src/findings";
 import type { ReviewDetail, ReviewQueue, ReviewRow, Watched, WatchedProject } from "../src/reviews";
-import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
+import { adminWith, insert, openAdmin, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -158,20 +158,15 @@ const findings = [
 
 describe.skipIf(!hasTestDatabase)("auto review", () => {
   let admin: Admin;
-  let close: () => Promise<void>;
   beforeAll(async () => {
-    const database = await databaseWith("reviews");
-    const { reviews } = database.pools;
+    const opened = await openAdmin(["reviews"]);
+    admin = opened.admin;
+    const { reviews } = opened.pools;
     await insert(reviews, "scopes", Object.values(scopes));
     await insert(reviews, "reviews", requests);
     await insert(reviews, "findings", findings);
-    admin = adminOn(database.databaseUrl);
-    close = async () => {
-      await admin.close();
-      await database.close();
-    };
+    return opened.close;
   });
-  afterAll(() => close());
 
   describe("the queue", () => {
     const queue = () => admin.get<ReviewQueue>("/reviews/queue");
@@ -363,12 +358,7 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
 
 describe.skipIf(!hasTestDatabase)("auto review that does not store yet what the pages show", () => {
   it("shows all the rest", async () => {
-    const { databaseUrl, pools, close } = await databaseWith("reviews");
-    const admin = adminOn(databaseUrl);
-    onTestFinished(async () => {
-      await admin.close();
-      await close();
-    });
+    const { admin, pools } = await adminWith(["reviews"]);
     await insert(pools.reviews, "scopes", [scopes.acme]);
     await insert(pools.reviews, "reviews", [requests[0]!, found]);
     await insert(pools.reviews, "findings", findings.slice(0, 3));
@@ -406,12 +396,7 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet what the 
 
 describe.skipIf(!hasTestDatabase)("auto review that never ran", () => {
   it("has empty pages", async () => {
-    const { databaseUrl, close } = await databaseWith("reviews");
-    const admin = adminOn(databaseUrl);
-    onTestFinished(async () => {
-      await admin.close();
-      await close();
-    });
+    const { admin } = await adminWith(["reviews"]);
     const queue = await admin.get<ReviewQueue>("/reviews/queue");
     // Not a time: nobody ever looked.
     expect(queue.service).toEqual({ running: false, lookedAt: null, idle: true });

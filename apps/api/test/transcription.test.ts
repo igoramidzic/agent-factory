@@ -1,15 +1,15 @@
 import { createClient, type DictationHandlers } from "@af/client/browser";
 import { loadEnv, type AuthProvider, type Transcriber } from "@af/core";
-import { createGitFixture } from "@af/core/testing";
-import { syncCatalog, type PgStore } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { type PgStore } from "@af/db";
+import { hasTestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { buildApp, type AppOptions } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { createTokenAuth } from "../src/auth";
 import { conversationRepositories } from "../src/repositories";
 import type { Transcription } from "../src/transcription";
+import { loadCatalog, testDatabase, testRepository, tokenFor } from "./fixture";
 
 const closing: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -225,11 +225,8 @@ it("ignores commands it does not know", async () => {
 it.skipIf(!hasTestDatabase)(
   "turns a spoken file name into a mention, in repositories the person can read",
   async () => {
-    const db = await createTestDatabase();
-    closing.push(() => db.cleanup());
-    const fixture = await createGitFixture({ "db/migration.sql": "select 1", "app.ts": "" });
-    closing.push(() => fixture.cleanup());
-    const { store, pool } = db;
+    const { store, pool } = await testDatabase();
+    const fixture = await testRepository({ "db/migration.sql": "select 1", "app.ts": "" });
     const env = loadEnv({
       AF_PROFILE: "local",
       AF_GITHUB_ENABLED: "false",
@@ -245,33 +242,22 @@ it.skipIf(!hasTestDatabase)(
       },
     );
     const people = ["member@example.test", "outsider@example.test"] as const;
-    await syncCatalog(
-      pool,
-      {
-        version: 1,
-        defaults: { scmProvider: "git" },
-        users: people.map((email) => ({ email, name: email, admin: false, scm: {} })),
-        tlas: [
-          {
-            key: "DEV",
-            name: "Dev",
-            description: "",
-            submission: "members",
-            members: [people[0]],
-            repos: [
-              { name: "app", slug: fixture.path, aliases: [], description: "", readOnly: true },
-            ],
-          },
-        ],
-      },
-      { scmProvider: "git" },
-    );
+    await loadCatalog(pool, {
+      defaults: { scmProvider: "git" },
+      users: people.map((email) => ({ email, name: email })),
+      tlas: [
+        {
+          key: "DEV",
+          name: "Dev",
+          members: [people[0]],
+          repos: [{ name: "app", slug: fixture.path, readOnly: true }],
+        },
+      ],
+    });
     const files = [{ query: { tla: "DEV", repo: "app" }, prefix: "" }];
     const results = [];
     for (const email of people) {
-      const token = generateToken();
-      const user = await store.findUserByEmail(email);
-      await store.createApiToken({ userId: user!.id, name: "test", tokenHash: hashToken(token) });
+      const token = await tokenFor(store, email);
       const catalog = await createClient({ baseUrl: url, token }).catalog();
       expect(catalog.transcription).toEqual({ sampleRate: 1000 });
       const person = dictate(url, token, files);

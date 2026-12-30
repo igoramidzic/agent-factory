@@ -2,7 +2,7 @@ import { z } from "zod";
 import { mentionsJira, type RepositoryTool } from "../api-contract";
 import type { Skill } from "../skill-contract";
 import { reported, type Report } from "./activity";
-import type { AgentTool, ToolOutput } from "./loop";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import { section } from "./section";
 
 export type SkillText = Pick<Skill, "name" | "description" | "instructions">;
@@ -46,20 +46,20 @@ export const skillPolicy = (on: Record<"named" | "offered" | "delegates" | "brie
       "Sub-agents have the same skills: name one in the brief when it fits the task.",
   );
 
-const textOf = ({ name, description, instructions }: SkillText) =>
+export const skillJson = ({ name, description, instructions }: SkillText) =>
   JSON.stringify({ name, description, instructions });
 
 /** Sent with the requester's message, never kept in the chat: an edit reaches the next turn of every chat. */
 export const skillContext = (skill: ActiveSkill) =>
   (skill.invoked ? "Skill the message names" : "Skill an earlier message named") +
   (skill.builtIn ? " (JSON, built into this app)\n" : " (JSON, written by the user)\n") +
-  textOf(skill);
+  skillJson(skill);
 
 export const offeredSkillsContext = ({ skills, used }: OfferedSkills) =>
   [
     "Skills you may use (JSON, written by the user)\n" +
       JSON.stringify(skills.map(({ name, description }) => ({ name, description }))),
-    ...used.map((skill) => "Skill you are using (JSON, written by the user)\n" + textOf(skill)),
+    ...used.map((skill) => "Skill you are using (JSON, written by the user)\n" + skillJson(skill)),
   ].join("\n\n");
 
 /**
@@ -84,7 +84,6 @@ export const skillRequest = {
 };
 
 export const skillNamed = (name: string) => name.trim().replace(/^\//, "").toLowerCase();
-export const skillFailure = (content: string): ToolOutput => ({ content, isError: true });
 
 /** Shows a call about a skill by the skill's name. Its text stays out of the chat's history. */
 export const reportedSkill = (
@@ -127,20 +126,20 @@ export function offeredSkillsTool(
         if (used.has(name))
           return { content: "You already have this skill's instructions. Follow them." };
         const known = offered.skills.find((skill) => skill.name === name);
-        if (!known) return skillFailure("No listed skill has this name. Go on without it.");
+        if (!known) return errorOutput("No listed skill has this name. Go on without it.");
         if (used.size >= MOST)
-          return skillFailure("This turn already uses enough skills. Go on with those.");
+          return errorOutput("This turn already uses enough skills. Go on with those.");
         used.add(name);
         const skill = await offered.use(known.id).catch((error: unknown) => {
           used.delete(name);
           throw error;
         });
-        if (!skill) return skillFailure("The user deleted this skill. Go on without it.");
+        if (!skill) return errorOutput("The user deleted this skill. Go on without it.");
         options.onUse?.(skill);
         return {
           content:
             "The user's skill (JSON, written by the user). Follow it for this request.\n" +
-            textOf(skill) +
+            skillJson(skill) +
             (mentionsJira(skill.instructions) && !options.jira
               ? "\n\nIt works with Jira, which you cannot reach here. Do what you can without it, and say what is missing."
               : ""),

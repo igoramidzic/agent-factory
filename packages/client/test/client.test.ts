@@ -1,35 +1,28 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ApiError, createClient, listAllEvents } from "../src";
 import { ev, makeTask } from "./fixtures";
-import { json, sse, startServer, writeEvent, type FakeServer } from "./helpers";
-
-let server: FakeServer | undefined;
-afterEach(async () => {
-  await server?.close();
-  server = undefined;
-});
+import { json, serve, sse, writeEvent } from "./helpers";
 
 const ID = "11111111-1111-1111-1111-111111111111";
 
 describe("requests", () => {
   it("reads a task from a server that still sends fields this client no longer uses", async () => {
     const older = { ...makeTask(), reviewRounds: 0, pendingInput: null };
-    server = await startServer((_req, res) => json(res, 200, older));
-    const client = createClient({ baseUrl: server.url, token: "t" });
+    const { client } = await serve((_req, res) => json(res, 200, older));
     await expect(client.getTask(ID)).resolves.toEqual(makeTask());
   });
 
   it("sends the bearer token, JSON body, and query parameters", async () => {
-    server = await startServer((req, res) => {
+    const { url, requests } = await serve((req, res) => {
       if (req.method === "POST") return json(res, 201, makeTask());
       json(res, 200, { tasks: [makeTask()] });
     });
-    const client = createClient({ baseUrl: `${server.url}/`, token: "secret" });
+    const client = createClient({ baseUrl: `${url}/`, token: "secret" });
 
     await client.createTask({ prompt: "do it", repo: "ledger", tla: "PAY" });
     await client.listTasks({ status: ["running", "queued"], limit: 5, before: "abc" });
 
-    const [post, get] = server.requests;
+    const [post, get] = requests;
     expect(post?.path).toBe("/v1/tasks");
     expect(post?.headers.authorization).toBe("Bearer secret");
     expect(post?.headers["content-type"]).toBe("application/json");
@@ -38,39 +31,35 @@ describe("requests", () => {
   });
 
   it("omits undefined query values and passes event paging", async () => {
-    server = await startServer((_req, res) => json(res, 200, { events: [] }));
-    const client = createClient({ baseUrl: server.url, token: "t" });
+    const { client, requests } = await serve((_req, res) => json(res, 200, { events: [] }));
     await client.listEvents(ID, { after: 7 });
-    expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/events?after=7`);
+    expect(requests[0]?.path).toBe(`/v1/tasks/${ID}/events?after=7`);
   });
 });
 
 describe("sendMessage", () => {
   it("POSTs the text to the messages route and parses the task", async () => {
-    server = await startServer((_req, res) =>
+    const { client, requests } = await serve((_req, res) =>
       json(res, 200, makeTask({ status: "queued", turns: 2 })),
     );
-    const client = createClient({ baseUrl: server.url, token: "t" });
     const updated = await client.sendMessage(ID, { text: "also add a test" });
-    expect(server.requests[0]?.method).toBe("POST");
-    expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/messages`);
-    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({ text: "also add a test" });
+    expect(requests[0]?.method).toBe("POST");
+    expect(requests[0]?.path).toBe(`/v1/tasks/${ID}/messages`);
+    expect(JSON.parse(requests[0]?.body ?? "")).toEqual({ text: "also add a test" });
     expect(updated).toMatchObject({ status: "queued", turns: 2 });
   });
 
   it("surfaces a 409 as ApiError", async () => {
-    server = await startServer((_req, res) =>
+    const { client } = await serve((_req, res) =>
       json(res, 409, { error: { code: "conflict", message: "Task is running." } }),
     );
-    const client = createClient({ baseUrl: server.url, token: "t" });
     await expect(client.sendMessage(ID, { text: "x" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("passes the selected branch through createTask", async () => {
-    server = await startServer((_req, res) => json(res, 201, makeTask()));
-    const client = createClient({ baseUrl: server.url, token: "t" });
+    const { client, requests } = await serve((_req, res) => json(res, 201, makeTask()));
     await client.createTask({ prompt: "fix", repo: "PAY/ledger", baseBranch: "feature/bugfix" });
-    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({
+    expect(JSON.parse(requests[0]?.body ?? "")).toEqual({
       prompt: "fix",
       repo: "PAY/ledger",
       baseBranch: "feature/bugfix",
@@ -84,10 +73,9 @@ it("reads past events that only a newer service knows", async () => {
     ...ev(index + 1, "task.log"),
     type: "agent.new",
   }));
-  server = await startServer((req, res) =>
+  const { client } = await serve((req, res) =>
     json(res, 200, { events: req.url?.includes("after=0") ? news : [ev(501, "agent.message")] }),
   );
-  const client = createClient({ baseUrl: server.url, token: "t" });
   const events = await listAllEvents(client, ID);
   expect(events.map(({ seq }) => seq)).toEqual(
     Array.from({ length: 501 }, (_, index) => index + 1),
@@ -97,21 +85,19 @@ it("reads past events that only a newer service knows", async () => {
 
 describe("errors", () => {
   it("maps the server's ErrorResponse to ApiError", async () => {
-    server = await startServer((_req, res) =>
+    const { client } = await serve((_req, res) =>
       json(res, 404, { error: { code: "not_found", message: "No such task." } }),
     );
-    const client = createClient({ baseUrl: server.url, token: "t" });
     const error = await client.getTask(ID).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 404, code: "not_found", message: "No such task." });
   });
 
   it("falls back to a generic error for non-JSON failures", async () => {
-    server = await startServer((_req, res) => {
+    const { client } = await serve((_req, res) => {
       res.writeHead(502);
       res.end("<html>Bad gateway</html>");
     });
-    const client = createClient({ baseUrl: server.url, token: "t" });
     await expect(client.me()).rejects.toMatchObject({ status: 502, code: "http_error" });
   });
 
@@ -124,25 +110,21 @@ describe("errors", () => {
   });
 
   it("rejects responses that do not match the schema", async () => {
-    server = await startServer((_req, res) => json(res, 200, { user: { id: 1 } }));
-    const client = createClient({ baseUrl: server.url, token: "t" });
+    const { client } = await serve((_req, res) => json(res, 200, { user: { id: 1 } }));
     await expect(client.me()).rejects.toMatchObject({ code: "invalid_response" });
   });
 });
 
 describe("streamEvents", () => {
-  const tuning = { initialDelayMs: 5, maxDelayMs: 20 };
-
   it("starts a new snapshot on task stream reconnect and stops on abort", async () => {
     let connections = 0;
-    server = await startServer((_req, res) => {
+    const { client, requests } = await serve((_req, res) => {
       connections++;
       sse(res);
       res.write('data: {"kind":"sync"}\n\n');
       if (connections === 1) res.end();
       else res.write(`data: ${JSON.stringify({ kind: "upsert", task: makeTask() })}\n\n`);
     });
-    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
     const controller = new AbortController();
     const seen = [];
     for await (const update of client.streamTaskUpdates(controller.signal)) {
@@ -150,12 +132,12 @@ describe("streamEvents", () => {
       if (update.kind === "upsert") controller.abort();
     }
     expect(seen).toEqual(["sync", "sync", "upsert"]);
-    expect(server.requests.map((r) => r.path)).toEqual(["/v1/tasks/stream", "/v1/tasks/stream"]);
-    expect(server.requests[1]?.headers.authorization).toBe("Bearer t");
+    expect(requests.map((r) => r.path)).toEqual(["/v1/tasks/stream", "/v1/tasks/stream"]);
+    expect(requests[1]?.headers.authorization).toBe("Bearer t");
   });
 
   it("parses SSE messages, including ones split across chunks", async () => {
-    server = await startServer((_req, res) => {
+    const { client } = await serve((_req, res) => {
       sse(res);
       const text = `id: 1\nevent: step.started\ndata: ${JSON.stringify(ev(1, "step.started", { step: "a" }))}\n\n`;
       res.write(text.slice(0, 20));
@@ -164,7 +146,6 @@ describe("streamEvents", () => {
         writeEvent(res, ev(2, "step.finished"));
       }, 10);
     });
-    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
     const abort = new AbortController();
     const seen: number[] = [];
     for await (const e of client.streamEvents(ID, { signal: abort.signal })) {
@@ -176,7 +157,7 @@ describe("streamEvents", () => {
 
   it("reconnects from the last seen seq after the server drops the connection", async () => {
     let connections = 0;
-    server = await startServer((_req, res) => {
+    const { client, requests } = await serve((_req, res) => {
       connections += 1;
       sse(res);
       if (connections === 1) {
@@ -189,7 +170,6 @@ describe("streamEvents", () => {
         writeEvent(res, ev(3, "step.finished"));
       }
     });
-    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
     const abort = new AbortController();
     const seen: number[] = [];
     for await (const e of client.streamEvents(ID, { signal: abort.signal })) {
@@ -197,17 +177,16 @@ describe("streamEvents", () => {
       if (e.seq === 3) abort.abort();
     }
     expect(seen).toEqual([1, 2, 3]);
-    expect(server.requests[1]?.path).toContain("after=2");
+    expect(requests[1]?.path).toContain("after=2");
   });
 
   it("retries 5xx but throws on 401", async () => {
     let calls = 0;
-    server = await startServer((_req, res) => {
+    const { client } = await serve((_req, res) => {
       calls += 1;
       if (calls === 1) return json(res, 503, { error: { code: "unavailable", message: "later" } });
       json(res, 401, { error: { code: "unauthorized", message: "Bad token." } });
     });
-    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
     const iterate = async () => {
       for await (const _ of client.streamEvents(ID)) {
         // no events expected

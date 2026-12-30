@@ -4,15 +4,16 @@ import type {
   ChatRequestDto,
   Draft,
   EventDto,
+  Publication,
   PublicationOffer,
   TaskChanges,
 } from "@af/core/api-contract";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
-import { taskDetail } from "./task-detail";
+import { expect, it, vi } from "vitest";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const sha = "a".repeat(40);
 const revision = crypto.randomUUID();
@@ -65,17 +66,7 @@ const changes: TaskChanges = {
     },
   ],
 };
-const event = (
-  seq: number,
-  type: EventDto["type"],
-  payload: Record<string, unknown>,
-): EventDto => ({
-  taskId: task.id,
-  seq,
-  type,
-  createdAt: task.createdAt,
-  payload,
-});
+const event = eventsOf(task);
 const finished = (turn: number, extra: Record<string, unknown> = {}) =>
   event(turn * 10, "task.completed", {
     turn,
@@ -85,28 +76,34 @@ const finished = (turn: number, extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 
-afterEach(() => vi.unstubAllGlobals());
+/** The publication of the draft as it stands at this step. */
+const publicationAt = (
+  phase: Publication["phase"],
+  more: Partial<Publication> = {},
+): Publication => ({
+  id: crypto.randomUUID(),
+  taskId: task.id,
+  actor: "me",
+  revision,
+  digest: "digest",
+  phase,
+  branch: "topic",
+  target: "main",
+  targetHead: sha,
+  repository: "app",
+  base: draft.base,
+  sourceHead: null,
+  message: offer.message,
+  pushed: false,
+  attempted: false,
+  createdAt: task.createdAt,
+  updatedAt: task.createdAt,
+  ...more,
+});
+
 function open(events: EventDto[], client: Partial<AgentFactoryClient> = {}) {
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media.includes("min-width"),
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  return renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
-    client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events }),
-      async *streamEvents() {
-        yield* [];
-      },
-      taskChanges: async () => changes,
-      ...client,
-    },
-  });
+  stubMedia((media) => media.includes("min-width"));
+  return renderChat({ task, events, client: { taskChanges: async () => changes, ...client } });
 }
 const saved = event(5, "draft", { phase: "saved", turn: 2, messageId: "m2", revision });
 
@@ -182,26 +179,11 @@ it.each([
   ["missing", "Check again", "reconcile"],
   ["uncertain", "Check again", "reconcile"],
 ] as const)("recovers a %s request with %s, and no dialog", async (phase, name, action) => {
-  const receipt = {
-    id: crypto.randomUUID(),
-    taskId: task.id,
-    actor: "me",
-    revision,
-    digest: "digest",
-    phase,
-    branch: "topic",
-    target: "main",
-    targetHead: sha,
-    repository: "app",
-    base: draft.base,
-    sourceHead: null,
-    message: offer.message,
+  const receipt = publicationAt(phase, {
     pushed: true,
     attempted: true,
-    createdAt: task.createdAt,
-    updatedAt: task.createdAt,
     approval: crypto.randomUUID(),
-  };
+  });
   const now = { ...changes, draft: { ...draft, publication: receipt } };
   const publication = vi.fn<AgentFactoryClient["publication"]>().mockResolvedValue(now);
   open([saved, finished(1), finished(2), event(21, "publication", receipt)], {
@@ -253,26 +235,7 @@ it("tells the agent not to publish yet with Not now", async () => {
 });
 
 it("does not ask again about a stopped publication after a no", async () => {
-  const blocked = {
-    id: crypto.randomUUID(),
-    taskId: task.id,
-    actor: "me",
-    revision,
-    digest: "digest",
-    phase: "blocked" as const,
-    branch: "topic",
-    target: "main",
-    targetHead: sha,
-    repository: "app",
-    base: draft.base,
-    sourceHead: null,
-    message: offer.message,
-    pushed: false,
-    attempted: false,
-    issue: "No write access.",
-    createdAt: task.createdAt,
-    updatedAt: task.createdAt,
-  };
+  const blocked = publicationAt("blocked", { issue: "No write access." });
   const client = {
     sendMessage: async () => ({ ...task, status: "queued" as const }),
     taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
@@ -315,27 +278,13 @@ it.each([
 ] as const)("links the published %s request in Changes after reload", async (provider, label) => {
   const base = { ...draft.base, provider };
   const link = { number: 15, url: "https://example.org/request/15" };
-  const published = {
-    id: crypto.randomUUID(),
-    taskId: task.id,
-    actor: "me",
-    revision,
-    digest: "digest",
-    phase: "published" as const,
-    branch: "topic",
-    target: "main",
-    targetHead: sha,
-    repository: "app",
+  const published = publicationAt("published", {
     base,
-    sourceHead: null,
-    message: offer.message,
     pushed: true,
     attempted: true,
-    createdAt: task.createdAt,
-    updatedAt: task.createdAt,
     link,
     operation: provider === "github" ? ("pull-request" as const) : ("merge-request" as const),
-  };
+  });
   open(
     [
       saved,
@@ -393,26 +342,13 @@ it.each([
   "opens the published %s request beside the chat from Changes",
   async (provider, label) => {
     const base = { ...draft.base, provider };
-    const published = {
-      id: crypto.randomUUID(),
-      taskId: task.id,
-      actor: "me",
-      revision,
-      digest: "digest",
-      phase: "published" as const,
-      branch: "topic",
-      target: "main",
-      targetHead: sha,
-      repository: "app",
+    const link = { number: 15, url: "https://example.org/request/15" };
+    const published = publicationAt("published", {
       base,
-      sourceHead: null,
-      message: offer.message,
       pushed: true,
       attempted: true,
-      createdAt: task.createdAt,
-      updatedAt: task.createdAt,
-      link: { number: 15, url: "https://example.org/request/15" },
-    };
+      link,
+    });
     // Never answers: what the panel shows of a request is covered in requests-panel.test.tsx.
     const taskRequest = vi.fn<AgentFactoryClient["taskRequest"]>(() => new Promise(() => {}));
     open([saved, finished(2)], {
@@ -425,7 +361,7 @@ it.each([
       chatRequests: async () => ({
         requests: [
           {
-            ...published.link,
+            ...link,
             chatId: task.id,
             provider,
             repository: "app",
@@ -495,25 +431,7 @@ it("names the branch of a push that opened no request", async () => {
 });
 
 it("shows the current step in chat and says there what stopped the publication", async () => {
-  const action = {
-    id: crypto.randomUUID(),
-    taskId: task.id,
-    actor: "me",
-    revision,
-    digest: "digest",
-    phase: "preparing" as const,
-    branch: "topic",
-    target: "main",
-    targetHead: sha,
-    repository: "app",
-    base: draft.base,
-    sourceHead: null,
-    message: offer.message,
-    pushed: false,
-    attempted: false,
-    createdAt: task.createdAt,
-    updatedAt: task.createdAt,
-  };
+  const action = publicationAt("preparing");
   const cancel = vi.fn<AgentFactoryClient["cancel"]>().mockResolvedValue(task);
   const run = open(
     [saved, finished(2), event(21, "publication", { ...action, operation: "pull-request" })],

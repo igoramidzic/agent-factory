@@ -8,12 +8,20 @@ import type {
   ModelResult,
   PastScore,
   Standing,
+  TrialStatus,
   Usual,
 } from "@af/admin-api";
 import type { Json } from "./api";
 import { count, formatNumber, formatShare } from "./format";
 
 type Result = Json<ModelResult>;
+
+/** The rows with the same key, in the order in which each came first. */
+export function grouped<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) groups.set(key(row), [...(groups.get(key(row)) ?? []), row]);
+  return groups;
+}
 
 export const contenderKey = ({ model, effort }: Contender) => `${model} ${effort ?? ""}`;
 
@@ -72,6 +80,12 @@ export const modelsOf = ({ results, judges }: Json<ExperimentDetail>): Contender
 
 /** What a model read and wrote for one review. */
 export const tokensOf = ({ tokens }: Pick<Result, "tokens">) => tokens.input + tokens.output;
+
+/** How many trials are over, and how many there are. */
+export function countsOf({ done, failed, running, waiting }: Record<TrialStatus, number>) {
+  const over = done + failed;
+  return { over, all: over + running + waiting };
+}
 
 /** So much less is worth a word. */
 const WORTH = 0.1;
@@ -208,9 +222,10 @@ export function estimate(
   }: { models: Contender[]; cases: string[]; repeats: number; atOnce: number },
 ): Estimate {
   const judging = !models[0]?.effort;
-  const known = new Map<string, Json<Usual>[]>();
-  for (const row of usual)
-    if (!row.effort === judging) known.set(row.caseId, [...(known.get(row.caseId) ?? []), row]);
+  const known = grouped(
+    usual.filter(({ effort }) => !effort === judging),
+    ({ caseId }) => caseId,
+  );
   const mine = (rows: Json<Usual>[] = [], model: Contender) =>
     rows.find((row) => contenderKey(row) === contenderKey(model));
   const trials = models.flatMap((model) => {

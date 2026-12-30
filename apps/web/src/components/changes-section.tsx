@@ -6,6 +6,7 @@ import { PublishButton } from "@/components/publication";
 import type { RequestLink } from "@/components/publication-step";
 import type { ChatChanges } from "@/hooks/use-changes";
 import { countChanges, type ChangeCounts } from "@/lib/changes";
+import { counted, repoKey } from "@/lib/format";
 import { isOf } from "@/lib/requests";
 
 /**
@@ -65,9 +66,7 @@ function ChangesRow({
           !name && (
             <span className="min-w-0 truncate">
               {/* A rename or a binary file changes no lines. */}
-              {counts?.files
-                ? counts.files + (counts.files === 1 ? " file" : " files")
-                : "View changes"}
+              {counts?.files ? counted(counts.files, "file") : "View changes"}
             </span>
           )
         )}
@@ -162,7 +161,7 @@ export function ChangesSection({
         return (
           draft && (
             <ChangesRow
-              key={repository.tla + "/" + repository.repo}
+              key={repoKey(repository)}
               draft={draft}
               changes={latest}
               counts={countChanges(draft.allChanges ?? latest.files)}

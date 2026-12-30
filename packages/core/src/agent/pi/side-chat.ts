@@ -24,7 +24,7 @@ function recent(items: unknown[], budget: number) {
 
 /** A single model step. No agent loop, tools, sandbox, callbacks or task writes. */
 export async function answerSideChat(
-  options: Omit<ModelStepOptions, "system">,
+  options: ModelStepOptions,
   context: {
     prompt: string;
     status: string;
@@ -56,13 +56,7 @@ export async function answerSideChat(
     question,
   ].join("\n");
   const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
-  const stream = await request(
-    { ...options, system },
-    system,
-    [{ role: "user", content }],
-    usage,
-    4096,
-  );
+  const stream = await request(options, system, [{ role: "user", content }], usage, 4096);
   const result = await stream.result();
   const output = contentText(result.content).trim();
   const marker = /^REQUEST\s*(?:\r?\n|:|$)\s*/;

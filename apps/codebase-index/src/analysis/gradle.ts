@@ -1,7 +1,7 @@
 /** Gradle builds: what they publish, and what they need. Any file can hold a version of another. */
 
 import { packageName } from "@af/codebase-index";
-import { type Finds, type SourceFile } from "./finds";
+import { detailOf, type Finds, type SourceFile } from "./finds";
 import { createValues, runtime, version } from "./versions";
 
 /** Its own files, and the code of the plugins that a build has for itself. */
@@ -81,12 +81,7 @@ export function gradleReader(finds: Finds, repository: string) {
             ),
       );
     for (const { index, 1: id, 2: text, 3: name } of code.matchAll(PLUGINS))
-      finds.uses(
-        pluginName(id),
-        file,
-        lineAt(index),
-        [filled(text, name), "plugin"].filter(Boolean).join(" "),
-      );
+      finds.uses(pluginName(id), file, lineAt(index), detailOf(filled(text, name), "plugin"));
     for (const match of code.matchAll(JAVA)) {
       const given = match[1] ?? match[2] ?? match[3] ?? "";
       runtime(finds, file, lineAt(match.index), "java", /^\d/.test(given) ? given : named(given));
@@ -106,7 +101,7 @@ export function gradleReader(finds: Finds, repository: string) {
           packageName("maven", group + ":" + artifact),
           file,
           lineAt(match.index),
-          [filled(text, name), kind].filter(Boolean).join(" "),
+          detailOf(filled(text, name), kind),
         );
       }
   }
@@ -230,7 +225,7 @@ export function gradleReader(finds: Finds, repository: string) {
         module ? packageName("maven", module) : pluginName(plugin),
         file,
         index + 1,
-        [version(given), module ? "" : "plugin"].filter(Boolean).join(" "),
+        detailOf(version(given), module ? "" : "plugin"),
       );
     }
   }

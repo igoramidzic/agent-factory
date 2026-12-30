@@ -6,15 +6,12 @@ import {
   type AgentFactoryClient,
 } from "@af/client/browser";
 import { loadEnv, type ChatTurn, type ExecutionUpdate } from "@af/core";
-import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
+import { isCheck, promptOf, ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
-import { signIn } from "./fixture";
+import { loadCatalog, serve, signIn, testDatabase, testRepository } from "./fixture";
 
 /** A square of noise, so that it does not compress. */
 function picture(size: number) {
@@ -57,11 +54,6 @@ const withFiles = (...files: (typeof note | typeof pdf | typeof photo)[]): ChatT
   attachment: { kind: "files", files },
 });
 
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
-
 type Script = ConstructorParameters<typeof ScriptedModel>[0];
 
 /** A service with one repository, and two people who may both use it. */
@@ -69,60 +61,37 @@ async function setup({
   maxActiveTasks,
   script,
 }: { maxActiveTasks?: number; script?: Script } = {}) {
-  const db = await createTestDatabase();
-  cleanup.push(() => db.cleanup());
-  const { store, pool } = db;
-  const fixture = await createGitFixture({ "auth.ts": "export const valid = false;\n" });
-  cleanup.push(() => fixture.cleanup());
+  const { store, pool } = await testDatabase();
+  const fixture = await testRepository({ "auth.ts": "export const valid = false;\n" });
   const members = ["one@example.com", "two@example.com"];
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "git" },
-      users: members.map((email) => ({ name: email, email, admin: false, scm: {} })),
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          members,
-          submission: "members",
-          repos: [
-            {
-              name: "sample",
-              slug: fixture.path,
-              aliases: [],
-              description: "",
-              readOnly: false,
-            },
-          ],
-        },
-      ],
-    },
-    { scmProvider: "git" },
-  );
+  await loadCatalog(pool, {
+    defaults: { scmProvider: "git" },
+    users: members.map((email) => ({ name: email, email })),
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members,
+        repos: [{ name: "sample", slug: fixture.path }],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_GITHUB_ENABLED: "false",
     AF_GITLAB_ENABLED: "false",
   });
   const repositories = conversationRepositories(store, env);
-  const app = await buildApp({
+  const baseUrl = await serve(store, {
     taskModels: { available: [model, "unknown"], default: model },
     maxActiveTasks,
-    store,
-    auth: createTokenAuth(store),
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: [] },
     privateRepositories: repositories,
   });
-  cleanup.push(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   const [owner, other] = await Promise.all(members.map((email) => signIn(store, baseUrl, email)));
 
   const answers: Script = (_, request) => {
-    if (request.system.startsWith("Classify user intent"))
-      return [[{ text: "EDIT" }], [{ text: "Updated auth.ts." }]];
+    if (isCheck(request)) return [[{ text: "EDIT" }], [{ text: "Updated auth.ts." }]];
     if (request.tools.some((tool) => tool.name === "edit_files"))
       return [
         [
@@ -141,7 +110,7 @@ async function setup({
   const models = new ScriptedModel(script ?? answers);
   const start = async () => {
     const stop = await startConversations(store, models, env, vi.fn(), { repositories });
-    cleanup.push(stop);
+    onTestFinished(stop);
     return stop;
   };
   const request = {
@@ -504,7 +473,7 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
     expect(execution.operation.command).toBe("Edit files");
     expect(execution.proposal?.files[0]?.after).toContain("isValid");
     // What decides on the edit is the message, not the files it is about.
-    const check = models.requests.find((r) => r.system.startsWith("Classify user intent"))!;
+    const check = models.requests.find(isCheck)!;
     expect(promptOf(check)).toBe("Rename valid to isValid");
     const update = (change: ExecutionUpdate) =>
       store.executionUpdate(id, worker, execution.lease, change);

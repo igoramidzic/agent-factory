@@ -28,6 +28,7 @@ import type { Components, Options } from "react-markdown";
 import { notice } from "@/lib/notice";
 import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -492,41 +493,22 @@ export function DocumentPanel({
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {kind !== "text" && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={source ? "Show preview" : "Show source"}
-              title={source ? "Show preview" : "Show source"}
+            <IconButton
+              label={source ? "Show preview" : "Show source"}
               onClick={() => setSource(!source)}
             >
               {source ? <EyeIcon /> : <CodeIcon />}
-            </Button>
+            </IconButton>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Copy document"
-            title="Copy document"
-            disabled={!ready}
-            onClick={copy}
-          >
+          <IconButton label="Copy document" disabled={!ready} onClick={copy}>
             <CopyIcon />
-          </Button>
+          </IconButton>
           {kind === "markdown" ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Download document"
-                  title="Download document"
-                  disabled={!ready}
-                >
+                <IconButton label="Download document" disabled={!ready}>
                   <DownloadIcon />
-                </Button>
+                </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => void exported("word")}>
@@ -537,17 +519,9 @@ export function DocumentPanel({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Download document"
-              title="Download document"
-              disabled={!ready}
-              onClick={save}
-            >
+            <IconButton label="Download document" disabled={!ready} onClick={save}>
               <DownloadIcon />
-            </Button>
+            </IconButton>
           )}
         </div>
       </div>

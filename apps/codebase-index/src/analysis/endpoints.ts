@@ -1,7 +1,7 @@
 /** The HTTP paths that a repository answers, and the addresses and paths that it calls. */
 
 import { endpointName, endpointWords, serviceName } from "@af/codebase-index";
-import { type Finds, type SourceFile } from "./finds";
+import { detailOf, type Finds, type SourceFile } from "./finds";
 import { argumentsAt, readArguments, reference, textOf, textsOf } from "./source";
 
 const METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
@@ -210,7 +210,7 @@ export function readDefinition(file: SourceFile, document: unknown, finds: Finds
       endpointName(under(base, path)),
       file,
       file.source.lineAt(Math.max(0, at)),
-      ["OpenAPI", verbs.join("/").toUpperCase()].filter(Boolean).join(" "),
+      detailOf("OpenAPI", verbs.join("/").toUpperCase()),
     );
   }
   return true;

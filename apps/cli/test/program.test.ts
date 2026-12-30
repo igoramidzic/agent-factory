@@ -36,12 +36,10 @@ const { buildProgram } = await import("../src/program");
 
 const run = (...args: string[]) => buildProgram().parseAsync(["node", "af", ...args]);
 
-/** Whatever the commands print, a line each. */
-function printed() {
-  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  return () => log.mock.calls.map(([line]) => String(line));
-}
+/** Whatever the commands printed, a line each. */
+const lines = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line));
 
+beforeEach(() => void vi.spyOn(console, "log").mockImplementation(() => undefined));
 afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -58,7 +56,6 @@ describe("af delete", () => {
   });
 
   it("previews all pages and deletes only tasks that have been inactive longer than the cutoff", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.useFakeTimers({ now: new Date("2026-01-10T12:00:00Z") });
     const recent = Array.from({ length: 200 }, (_, i) =>
       makeTask({ id: String(i), status: "completed", updatedAt: "2026-01-03T12:00:00Z" }),
@@ -76,8 +73,8 @@ describe("af delete", () => {
       status: "completed,failed,cancelled",
       before: recent.at(-1)!.createdAt,
     });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("Old task"));
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("1 task(s) would be deleted"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Old task"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("1 task(s) would be deleted"));
     expect(fake.deleteTask).not.toHaveBeenCalled();
 
     pages();
@@ -86,7 +83,6 @@ describe("af delete", () => {
   });
 
   it("deletes what a list of statuses selects, and says when that is nothing", async () => {
-    const lines = printed();
     const failed = makeTask({ status: "failed", title: "Old task" });
     fake.listTasks.mockResolvedValueOnce({ tasks: [failed] });
     await run("rm", "--status", "failed, cancelled", "--yes");
@@ -98,7 +94,6 @@ describe("af delete", () => {
 
   it("continues after a failed deletion but reports incomplete work", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
     const first = makeTask({ status: "failed" });
     const second = makeTask({ id: "bbbbbbbb-1111-4111-8111-111111111111", status: "failed" });
     fake.getTask.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
@@ -111,7 +106,6 @@ describe("af delete", () => {
 
 describe("task reporting", () => {
   it("keeps list and status output machine-readable and resolves a unique task prefix", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const finished = makeTask({ status: "completed" });
     fake.listTasks
       .mockResolvedValueOnce({ tasks: [finished] })
@@ -121,14 +115,10 @@ describe("task reporting", () => {
     expect(fake.listTasks).toHaveBeenCalledWith({ status: "completed", limit: 200 });
     await run("status", finished.id.slice(0, 8), "--json");
     expect(fake.getTask).toHaveBeenCalledWith(finished.id);
-    expect(log.mock.calls.map(([text]) => JSON.parse(String(text)) as unknown)).toEqual([
-      [finished],
-      finished,
-    ]);
+    expect(lines().map((line) => JSON.parse(line) as unknown)).toEqual([[finished], finished]);
   });
 
   it("prints tasks and repositories for a person to read", async () => {
-    const lines = printed();
     const finished = makeTask({ status: "completed", title: "Add retries", turns: 2 });
     fake.listTasks.mockResolvedValueOnce({ tasks: [finished] });
     await run("ls");
@@ -157,7 +147,6 @@ describe("task reporting", () => {
   });
 
   it("resumes a follow-up after the previous turn and releases the interrupt handler", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const finished = makeTask({ status: "completed" });
     const interrupts = process.listenerCount("SIGINT");
     fake.getTask.mockResolvedValueOnce(finished).mockResolvedValueOnce(finished);
@@ -166,7 +155,7 @@ describe("task reporting", () => {
       .mockResolvedValueOnce({ events: [ev(124, "task.log", { message: "new turn" })] });
     await run("send", finished.id, "check again");
     expect(fake.listEvents).toHaveBeenLastCalledWith(finished.id, { after: 123, limit: 500 });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("new turn"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("new turn"));
     expect(process.listenerCount("SIGINT")).toBe(interrupts);
 
     fake.listEvents.mockRejectedValueOnce(new Error("offline"));
@@ -183,7 +172,6 @@ describe("af submit", () => {
   });
 
   it("submits a private chat against the selected base", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
     await run(
       "submit",
       "fix",
@@ -203,7 +191,6 @@ describe("af submit", () => {
   });
 
   it("follows the chat to its end, and at a terminal keeps it open for more", async () => {
-    const lines = printed();
     fake.getTask.mockResolvedValue(makeTask({ status: "completed" }));
     fake.listEvents.mockImplementation(async (_, { after = 0 } = {}) => ({
       events: after ? [] : [ev(1, "task.completed", { summary: "Retries added." })],
@@ -238,14 +225,12 @@ describe("af submit", () => {
 
 describe("af send", () => {
   it("sends the joined text and returns with --no-watch", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
     const id = "aaaaaaaa-1111-4111-8111-111111111111";
     await run("send", id, "please", "add", "tests", "--no-watch");
     expect(fake.sendMessage).toHaveBeenCalledWith(id, { text: "please add tests" });
   });
 
   it("reaches a chat that was given repositories after it started", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
     const chat = { scopeVersion: 2, execute: true, edit: true, images: false };
     fake.getTask.mockResolvedValueOnce(makeTask({ status: "completed", chat }));
     await run("send", "aaaaaaaa-1111-4111-8111-111111111111", "go", "on", "--no-watch");
@@ -256,10 +241,9 @@ describe("af send", () => {
   });
 
   it("says when the message steers a task that is still working", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     fake.getTask.mockResolvedValueOnce(makeTask({ status: "running" }));
     await run("send", "aaaaaaaa-1111-4111-8111-111111111111", "use", "tabs", "--no-watch");
-    expect(log).toHaveBeenCalledWith(
+    expect(console.log).toHaveBeenCalledWith(
       expect.stringContaining("reads your message at its next step"),
     );
   });
@@ -276,10 +260,9 @@ describe("af resume with piped input", () => {
   });
 
   it("replays the end of the history and exits without opening a prompt", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const old = makeTask({ status: "cancelled", historyOnly: true });
     fake.getTask.mockResolvedValue(old);
     await run("resume", old.id);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("from before chats"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("from before chats"));
   });
 });

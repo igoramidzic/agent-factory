@@ -1,7 +1,7 @@
 /** Database tables, views and procedures: who makes them, and whose code reads or writes them. */
 
 import { tableName } from "@af/codebase-index";
-import { type Finds, type SourceFile } from "./finds";
+import { type Finds, type Role, type SourceFile } from "./finds";
 import { argumentsAt, readArguments, textOf } from "./source";
 
 const NAME = String.raw`((?:["${"`"}[]?[A-Za-z_][\w$#]*["${"`"}\]]?\.){0,3}["${"`"}[]?[A-Za-z_][\w$]*["${"`"}\]]?)`;
@@ -77,7 +77,7 @@ const SMALL_STATEMENT =
   /\bselect\s+(?:\*|distinct\b|count\s*\(|\w+\s*\(|[\w."]+\s*,|\w+\.\w+)[^]*\bfrom\s|\bselect\s+\w+\s+from\s+[\w."]+\s+(?:where|order\s+by|join|limit)\b|\binsert\s+into\s+[\w."`]+\s*(?:\(|values\b|select\b)|\bupdate\s+[\w."`]+\s+(?:\w+\s+)?set\s+[\w."`]+\s*=|\bdelete\s+from\s+[\w."`]+\s+where\b|\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?[\w."`]+\s*\(/i;
 
 /** How mappers and migrations of several languages name a table. */
-const MAPPED: [RegExp, "provides" | "uses", string[]][] = [
+const MAPPED: [RegExp, Role, string[]][] = [
   [/@(?:Table|JoinTable|SecondaryTable|CollectionTable)\s*(?=\()/g, "uses", ["name"]],
   [/@Entity\s*(?=\(\s*(?:["'`]|\{\s*name))/g, "uses", ["name"]],
   [/@(?:Procedure|NamedStoredProcedureQuery)\s*(?=\()/g, "uses", ["procedureName", "procedure"]],

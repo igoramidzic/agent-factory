@@ -14,7 +14,7 @@ import { threadEntries } from "../src/lib/thread";
 import { buildTimeline } from "../src/lib/timeline";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { SettingsPage } from "../src/pages/settings";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -34,11 +34,7 @@ const skill = (n: number, name: string, more?: Partial<Skill>): Skill => ({
   ...more,
 });
 
-afterEach(() => {
-  sessionStorage.clear();
-  act(() => void toast.dismiss());
-  localStorage.clear();
-});
+afterEach(() => act(() => void toast.dismiss()));
 
 /** A service that holds the skills, as far as the page can tell. */
 function service(...saved: Skill[]) {
@@ -384,28 +380,17 @@ it("links from the settings to writing a skill with the agent", async () => {
 });
 
 function openSent(prompt: string, messages: string[], saved: Skill[]) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const api = service(...saved);
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${id(9)}`,
-    client: {
-      ...api,
-      getTask: async () =>
-        taskDetail({ id: id(9), prompt, workflow: "conversation", status: "completed" }),
-      listEvents: async () => ({
-        events: messages.map((text, index) => ({
-          seq: index + 1,
-          taskId: id(9),
-          type: "user.message" as const,
-          payload: { text },
-          createdAt: at,
-        })),
-      }),
-      async *streamEvents() {
-        yield* [];
-      },
-    },
+  renderChat({
+    task: taskDetail({ id: id(9), prompt, workflow: "conversation", status: "completed" }),
+    events: messages.map((text, index) => ({
+      seq: index + 1,
+      taskId: id(9),
+      type: "user.message" as const,
+      payload: { text },
+      createdAt: at,
+    })),
+    client: { ...api },
   });
   return { api, user: userEvent.setup() };
 }

@@ -1,5 +1,6 @@
 import type { CatalogResponse, Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
+import { repoKey } from "@/lib/format";
 
 /** The most characters a project's instructions can have. */
 export const INSTRUCTIONS_LIMIT = 16000;
@@ -81,7 +82,7 @@ export function draftRepositories(
 }
 
 export function choiceName(choice: SelectedRepo) {
-  return choice.ref ? choice.ref.tla + "/" + choice.ref.repo : choice.slug;
+  return choice.ref ? repoKey(choice.ref) : choice.slug;
 }
 
 /**

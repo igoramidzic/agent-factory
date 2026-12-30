@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { setTracer } from "@af/core";
-import { Braintrust, type Row } from "./braintrust";
+import { Braintrust, isPlain, type Plain, type Row } from "./braintrust";
 import { createTracer } from "./tracer";
 
 export type StoredRow = Row & { metadata: NonNullable<Row["metadata"]> };
@@ -23,9 +23,6 @@ export interface FakeBraintrust {
   close(): Promise<void>;
 }
 
-type Plain = Record<string, unknown>;
-const isPlain = (value: unknown): value is Plain =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 function merge(into: Plain, from: Plain): Plain {
   for (const [name, value] of Object.entries(from)) {
     const before = into[name];

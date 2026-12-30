@@ -14,7 +14,7 @@ import type { Share } from "./results";
 import { grouped, sum } from "./score";
 import {
   contenderKey,
-  hasTrials,
+  trialRows,
   trialsWhere,
   VERDICT,
   type Contender,
@@ -119,9 +119,7 @@ function changedIn({ changes, bugs, size }: ReviewCase): ChangedFileOfTest[] {
 
 export function listCases(database: Database): Promise<TestCase[]> {
   return database.read("reviews", async (db) => {
-    const trials = (await hasTrials(db))
-      ? await trialsWhere(db, "e.kind='reviews' AND t.status='done'")
-      : [];
+    const trials = await trialsWhere(db, "e.kind='reviews' AND t.status='done'");
     return reviewCases().map((test) => caseWith(test, counting(trials, test)));
   });
 }
@@ -130,24 +128,20 @@ export function describeCase(database: Database, id: string): Promise<TestCaseDe
   const test = reviewCases().find((one) => one.id === id);
   if (!test) throw new NotFound("There is no such pull request among the tests.");
   return database.read("reviews", async (db) => {
-    const there = await hasTrials(db);
     const trials = counting(
-      there
-        ? await trialsWhere(db, "e.kind='reviews' AND t.status='done' AND t.case_id=$1", [id])
-        : [],
+      await trialsWhere(db, "e.kind='reviews' AND t.status='done' AND t.case_id=$1", [id]),
       test,
     );
-    const { rows: others } = there
-      ? await db.query<OtherFinding>(
-          `SELECT f.id,f.trial_id AS trial,t.model,f.title,f.path,f.line,${VERDICT} AS verdict,
-             coalesce(f.ruled_because,f.because) AS because
-           FROM trial_findings f JOIN trials t ON t.id=f.trial_id
-           WHERE f.trial_id=ANY($1::uuid[]) AND ${VERDICT}<>'found'
-           ORDER BY array_position(ARRAY['unclear','real','false'],${VERDICT}),f.path,f.line,
-             t.finished_at DESC,f.id LIMIT ${OTHERS}`,
-          [trials.map((trial) => trial.id)],
-        )
-      : { rows: [] };
+    const others = await trialRows<OtherFinding>(
+      db,
+      `SELECT f.id,f.trial_id AS trial,t.model,f.title,f.path,f.line,${VERDICT} AS verdict,
+         coalesce(f.ruled_because,f.because) AS because
+       FROM trial_findings f JOIN trials t ON t.id=f.trial_id
+       WHERE f.trial_id=ANY($1::uuid[]) AND ${VERDICT}<>'found'
+       ORDER BY array_position(ARRAY['unclear','real','false'],${VERDICT}),f.path,f.line,
+         t.finished_at DESC,f.id LIMIT ${OTHERS}`,
+      [trials.map((trial) => trial.id)],
+    );
     return {
       ...caseWith(test, trials),
       request: test.request,

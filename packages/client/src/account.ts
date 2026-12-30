@@ -5,7 +5,6 @@
 
 import type { z } from "zod";
 import {
-  API_PREFIX,
   ROUTES,
   tokenUsageSchema,
   type TokenUsage,
@@ -21,15 +20,8 @@ import {
   type OidcLoginRequest,
   type OidcLoginResponse,
 } from "@af/core/api-contract";
-import { toApiError } from "./client";
-import { ApiError, isAbortError } from "./errors";
-
-export interface AccountClientOptions {
-  baseUrl: string;
-  /** Not needed for signing in. */
-  token?: string | undefined;
-  fetch?: typeof fetch;
-}
+import { connect, type ConnectionOptions } from "./connection";
+import { ApiError } from "./errors";
 
 export interface AccountClient {
   tokenUsage(timeZone: string): Promise<TokenUsage>;
@@ -50,39 +42,26 @@ export interface AccountClient {
   logout(): Promise<void>;
 }
 
-export function createAccountClient(options: AccountClientOptions): AccountClient {
-  const baseUrl = options.baseUrl.replace(/\/+$/, "");
-  const doFetch = options.fetch ?? fetch;
+export function createAccountClient(options: ConnectionOptions): AccountClient {
+  const { url, send } = connect(options);
 
   async function call<S extends z.ZodType>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST",
     route: string,
     schema: S,
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<z.output<S>> {
-    let response: Response;
-    try {
-      response = await doFetch(`${baseUrl}${API_PREFIX}${route}`, {
-        method,
-        ...(signal && { signal }),
-        headers: {
-          accept: "application/json",
-          ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-          ...(method === "POST" ? { "content-type": "application/json" } : {}),
-        },
-        ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
-      });
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-      throw new ApiError(
-        0,
-        "network_error",
-        `Cannot reach the Agent Factory API at ${baseUrl}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
-    }
-    if (!response.ok) throw await toApiError(response);
+    const post = method === "POST";
+    const response = await send(url(route), {
+      method,
+      ...(signal && { signal }),
+      headers: {
+        accept: "application/json",
+        ...(post && { "content-type": "application/json" }),
+      },
+      ...(post && { body: JSON.stringify(body ?? {}) }),
+    });
     const parsed = schema.safeParse(await response.json().catch(() => undefined));
     if (!parsed.success) {
       throw new ApiError(response.status, "invalid_response", `Unexpected response from ${route}.`);

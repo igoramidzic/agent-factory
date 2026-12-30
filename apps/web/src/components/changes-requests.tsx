@@ -2,7 +2,7 @@ import type { ChatRequestDto } from "@af/core/api-contract";
 import { EllipsisIcon, ExternalLinkIcon, FileDiffIcon, LinkIcon } from "lucide-react";
 import { lookOf, nameOf } from "@/components/chat-requests";
 import { CHECKS, REQUEST_WORDS } from "@/components/request-parts";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -89,16 +89,13 @@ export function ChangesRequests({
                 )}
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
+                    <IconButton
                       title="Options"
-                      aria-label={`Options for ${name}`}
+                      label={`Options for ${name}`}
                       className="-mr-1.5 size-6 shrink-0"
                     >
                       <EllipsisIcon />
-                    </Button>
+                    </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-48">
                     {view && (

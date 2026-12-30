@@ -6,6 +6,7 @@ import {
   RepositoryError,
   repositoryRequests,
   sensitive,
+  usesMachineGitHub,
   usesPersonalGitLab,
   type DiscoveryRepository,
   type Env,
@@ -25,6 +26,8 @@ import {
 } from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
+import type { PersonalToken } from "./gitlab-accounts";
+import { githubPath, gitlabPath } from "./remotes";
 import { withoutGitLab, type ConversationRepositories } from "./repositories";
 
 const PAGE_SIZE = 20;
@@ -33,23 +36,10 @@ const key = (provider: string, slug: string) => provider + ":" + slug.toLowerCas
 
 // A configured clone URL wins over a provider result, including read-only policies.
 function remoteKey(repo: Repo, instance: string) {
-  const { scmProvider, slug } = repo;
-  try {
-    if (
-      scmProvider === "github" ||
-      (scmProvider === "git" && /^(https:\/\/github\.com\/|git@github\.com:)/i.test(slug))
-    )
-      return key("github", githubProject(slug.replace(/^git@github\.com:/i, "")));
-    if (scmProvider === "git") {
-      const host = /^git@([^:]+):/.exec(slug)?.[1] ?? new URL(slug).hostname;
-      if (host.toLowerCase() !== new URL(instance).hostname) return;
-    }
-    if (scmProvider === "gitlab" || scmProvider === "git")
-      return key("gitlab", projectPath(slug, instance));
-  } catch {
-    // Local paths and unrelated remotes have no provider identity.
-  }
-  return undefined;
+  const github = githubPath(repo);
+  if (github) return key("github", github);
+  const gitlab = gitlabPath(repo, instance);
+  return gitlab && key("gitlab", gitlab);
 }
 
 function description(text: string) {
@@ -67,14 +57,13 @@ export function conversationDiscovery(
   store: Pick<PgStore, "listReposForUser">,
   env: Env,
   repositories: ConversationRepositories,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
   connectors?: {
     github?: Pick<ReturnType<typeof createGitHubConnect>, "add">;
     gitlab?: Pick<GitLabConnect, "select" | "recheck" | "perUser">;
   },
 ) {
-  const github =
-    env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
+  const github = usesMachineGitHub(env);
   const gitlab = env.AF_GITLAB_ENABLED && usesPersonalGitLab(env);
   const url = env.AF_SCM_GITLAB_URL;
   return (user: string, signal: AbortSignal): RepositoryDiscovery => {

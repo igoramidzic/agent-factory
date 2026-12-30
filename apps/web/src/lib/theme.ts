@@ -1,3 +1,5 @@
+import { store, stored } from "@/lib/storage";
+
 const DARK_PRESETS = [
   "nord",
   "dracula",
@@ -46,12 +48,8 @@ export function isTheme(value: string | undefined): value is Theme {
 
 /** Drop retired choices before next-themes applies a class to the document. */
 export function restoreTheme() {
-  try {
-    const saved = localStorage.getItem("theme");
-    if (saved !== null && !isTheme(saved)) localStorage.removeItem("theme");
-  } catch {
-    // System mode also works without storage.
-  }
+  const saved = stored("theme");
+  if (saved !== null && !isTheme(saved)) store("theme", null);
 }
 
 export function isDarkTheme(theme: string | undefined): boolean {

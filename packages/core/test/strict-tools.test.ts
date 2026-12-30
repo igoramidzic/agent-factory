@@ -2,22 +2,13 @@ import { expect, it } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import { content } from "../src/pipeline/drafts";
-import type { RepositorySnapshot } from "../src/ports/repository";
 import { ScriptedModel } from "../src/testing";
+import { fixture, revision, work } from "./repository-fixture";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
 
 /** The tools one turn sends to the provider, by whether they ask for strict output. */
 async function sent(more: Partial<ConversationOptions>) {
-  const snapshot: RepositorySnapshot = {
-    revision,
-    tree: async () => ({
-      entries: [{ path: "src/a.ts", id: "1".padStart(40, "0"), mode: "100644" }],
-      truncated: false,
-    }),
-    blob: async () => Buffer.from("first\n"),
-  };
   const scripted = new ScriptedModel(() => [[{ text: "Done." }]]).languageModel(
     "chat",
   ) as MockLanguageModelV4;
@@ -31,17 +22,9 @@ async function sent(more: Partial<ConversationOptions>) {
     },
   });
   await runConversation({
-    history: null,
+    ...fixture({ "src/a.ts": "first\n" }).input,
     prompt: "Combine their work",
     model,
-    onText: async () => {},
-    signal: new AbortController().signal,
-    onActivity: async () => {},
-    repository: {
-      open: async () => snapshot,
-      authorize: async () => {},
-      resolve: async (ref) => ({ ...revision, ref }),
-    },
     execution: { turn: 2, enabled: true, receipts: [] },
     web: async () => "",
     discovery: {
@@ -68,13 +51,7 @@ it("asks for strict output only from tools that act, however many can read", asy
   const draft = content(revision, id(9), [
     { path: "src/a.ts", before: "first\n", after: "second\n", mode: "100644" },
   ]);
-  const drafts = {
-    editable: true,
-    publishable: true,
-    recovery: false,
-    current: draft,
-    diff: async () => [],
-  };
+  const drafts = work({ publishable: true, current: draft });
   const acting = [
     "combine_changes",
     "edit_files",

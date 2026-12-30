@@ -14,7 +14,7 @@ import {
   type RepositoryDiscovery,
 } from "../ports/repository";
 import { codebaseIndexTools } from "./codebase-index";
-import type { AgentTool, ConversationOptions, Place } from "./loop";
+import { errorOutput, type AgentTool, type ConversationOptions, type Place } from "./loop";
 import {
   detailOf,
   openSource,
@@ -170,7 +170,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     const at = locate(places, args.path);
     if (at) return at.place.read!(name, { ...args, path: at.path });
     if (args.path.replace(/^[./]+$/, "") || name === "read_file")
-      return Promise.resolve({ content: noFolder(places, args.path), isError: true });
+      return Promise.resolve(errorOutput(noFolder(places, args.path)));
     const detail = detailOf({ ...args, path: "" });
     return track(
       name,

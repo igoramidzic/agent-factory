@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { CitedAnswer, OpenSource } from "../src/components/source-preview";
 import { SLIDE_MS } from "../src/components/task-split";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -17,67 +17,58 @@ it("opens a cited file once, highlights only the cited passages and handles unav
     if (index) throw new Error("unavailable");
     return { lines: ["Before", "First", "Second", "Gap", "Third"] };
   });
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
-    client: {
-      getTask: async () => task,
-      taskSource,
-      listEvents: async () => ({
-        events: [
-          {
-            ...event,
-            seq: 1,
-            type: "agent.tool",
-            payload: { role: "author", messageId: "m", tool: "read_file", summary: "Read first" },
-          },
-          {
-            ...event,
-            seq: 2,
-            type: "agent.message",
-            payload: { role: "author", messageId: "m", text: "Answer" },
-          },
-          {
-            ...event,
-            seq: 3,
-            type: "agent.tool",
-            payload: {
-              role: "author",
-              messageId: "m",
-              tool: "search_code",
-              summary: "Search later",
-            },
-          },
-          {
-            ...event,
-            seq: 4,
-            createdAt: new Date(Date.parse(task.createdAt) + 12000).toISOString(),
-            type: "task.completed",
-            payload: {
-              messageId: "m",
-              summary: [
-                "History (`AGENTS.md:2`, `AGENTS.md:5`).",
-                "Read `AGENTS.md:5` and **AGENTS.md:2-3**.",
-                "Compare DEV/lib//AGENTS.md:2 with [instructions](./AGENTS.md#L5).",
-                "[External](https://example.com/AGENTS.md) and AGENTS.md:99.",
-                "```sh\ncat AGENTS.md\n# Example (`AGENTS.md:2`)\n```",
-                "Files inspected\n- `AGENTS.md:2-3`",
-              ].join("\n\n"),
-              turn: 1,
-              usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-              citations: [
-                citation,
-                { ...citation, startLine: 5, endLine: 5 },
-                { ...citation, repository: "DEV/lib" },
-              ],
-            },
-          },
-        ],
-      }),
-      async *streamEvents() {
-        yield* [];
+  renderChat({
+    task,
+    events: [
+      {
+        ...event,
+        seq: 1,
+        type: "agent.tool",
+        payload: { role: "author", messageId: "m", tool: "read_file", summary: "Read first" },
       },
-    },
+      {
+        ...event,
+        seq: 2,
+        type: "agent.message",
+        payload: { role: "author", messageId: "m", text: "Answer" },
+      },
+      {
+        ...event,
+        seq: 3,
+        type: "agent.tool",
+        payload: {
+          role: "author",
+          messageId: "m",
+          tool: "search_code",
+          summary: "Search later",
+        },
+      },
+      {
+        ...event,
+        seq: 4,
+        createdAt: new Date(Date.parse(task.createdAt) + 12000).toISOString(),
+        type: "task.completed",
+        payload: {
+          messageId: "m",
+          summary: [
+            "History (`AGENTS.md:2`, `AGENTS.md:5`).",
+            "Read `AGENTS.md:5` and **AGENTS.md:2-3**.",
+            "Compare DEV/lib//AGENTS.md:2 with [instructions](./AGENTS.md#L5).",
+            "[External](https://example.com/AGENTS.md) and AGENTS.md:99.",
+            "```sh\ncat AGENTS.md\n# Example (`AGENTS.md:2`)\n```",
+            "Files inspected\n- `AGENTS.md:2-3`",
+          ].join("\n\n"),
+          turn: 1,
+          usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+          citations: [
+            citation,
+            { ...citation, startLine: 5, endLine: 5 },
+            { ...citation, repository: "DEV/lib" },
+          ],
+        },
+      },
+    ],
+    client: { taskSource },
   });
   const work = await screen.findByRole("button", {
     name: "Worked for 12s",
@@ -139,35 +130,28 @@ it("keeps a source opened while the last one slides away", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ workflow: "conversation", status: "completed" });
   const citation = { sha: "a".repeat(40), startLine: 1, endLine: 1 };
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
-    client: {
-      getTask: async () => task,
-      taskSource: async (_id, _seq, index) => ({ lines: [index ? "Second file" : "First file"] }),
-      listEvents: async () => ({
-        events: [
-          {
-            taskId: task.id,
-            createdAt: task.createdAt,
-            seq: 1,
-            type: "task.completed",
-            payload: {
-              messageId: "m",
-              summary: "Read `one.md:1` and `two.md:1`.",
-              turn: 1,
-              usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-              citations: [
-                { ...citation, path: "one.md" },
-                { ...citation, path: "two.md" },
-              ],
-            },
-          },
-        ],
-      }),
-      async *streamEvents() {
-        yield* [];
+  renderChat({
+    task,
+    events: [
+      {
+        taskId: task.id,
+        createdAt: task.createdAt,
+        seq: 1,
+        type: "task.completed",
+        payload: {
+          messageId: "m",
+          summary: "Read `one.md:1` and `two.md:1`.",
+          turn: 1,
+          usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+          citations: [
+            { ...citation, path: "one.md" },
+            { ...citation, path: "two.md" },
+          ],
+        },
       },
+    ],
+    client: {
+      taskSource: async (_id, _seq, index) => ({ lines: [index ? "Second file" : "First file"] }),
     },
   });
   await user.click(await screen.findByRole("button", { name: "one.md:1" }));

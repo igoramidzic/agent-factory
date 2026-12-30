@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
@@ -69,6 +69,14 @@ const Address = () => {
 };
 export const where = () => screen.getByTestId("address").dataset.address;
 
+/** What the element says, with plain spaces. */
+export const said = (element: Element) => element.textContent.replaceAll("\u00a0", " ");
+/** The row of a table that a link of this name leads on from. */
+export const rowOf = (name: string | RegExp) => screen.getByRole("link", { name }).closest("tr")!;
+/** What is under a heading. */
+export const section = (name: string | RegExp) =>
+  within(screen.getByRole("heading", { name }).closest("section")!);
+
 /** Opens the whole app at an address. All is well with the three parts unless a test says more. */
 export function open(at: string, more: Answers = {}) {
   const known: Answers = {
@@ -110,4 +118,12 @@ export function open(at: string, more: Answers = {}) {
     /** What was asked of a path so far. */
     asked: (path: string) => asked.filter((question) => question.path === path),
   };
+}
+
+/** What a chart says of its last day. */
+export async function lastDay(user: ReturnType<typeof open>["user"], name: string) {
+  const chart = screen.getByRole("group", { name });
+  chart.focus();
+  await user.keyboard("{End}");
+  return said(within(chart).getByRole("status"));
 }

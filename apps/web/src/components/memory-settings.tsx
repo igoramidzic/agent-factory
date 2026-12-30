@@ -2,11 +2,13 @@ import { memoryLimits, type MemoryDto } from "@af/core/api-contract";
 import { LoaderIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { ErrorText } from "@/components/error-text";
 import { notice } from "@/lib/notice";
 import { ComposerAction } from "@/components/composer-action";
 import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { Thinking } from "@/components/thinking";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +21,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useMemories, useMemoryMutation } from "@/hooks/use-memories";
-import { errorMessage, formatDay } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import { undoToast } from "@/lib/undo-toast";
 
 const useChange = () =>
@@ -49,11 +51,7 @@ function Enabled({ enabled }: { enabled: boolean }) {
           onCheckedChange={(on) => change.mutate(on)}
         />
       </div>
-      {change.error && (
-        <p role="alert" className="text-destructive">
-          {errorMessage(change.error)}
-        </p>
-      )}
+      <ErrorText error={change.error} />
     </div>
   );
 }
@@ -96,11 +94,7 @@ function Ask() {
           ))}
         </div>
       )}
-      {ask.error && (
-        <p role="alert" className="text-destructive">
-          {errorMessage(ask.error)}
-        </p>
-      )}
+      <ErrorText error={ask.error} />
       <form
         className="border border-input bg-card text-card-foreground focus-within:border-ring/60 dark:bg-muted"
         onSubmit={(event) => {
@@ -184,11 +178,7 @@ function MemoryForm({ memory, onClose }: { memory?: MemoryDto; onClose: () => vo
           event.currentTarget.form?.requestSubmit();
         }}
       />
-      {change.error && (
-        <p role="alert" className="text-destructive">
-          {errorMessage(change.error)}
-        </p>
-      )}
+      <ErrorText error={change.error} />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="outline" onClick={onClose}>
           Cancel
@@ -244,28 +234,22 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
         </p>
       </div>
       <div className="flex shrink-0 gap-1 text-muted-foreground">
-        <Button
+        <IconButton
           autoFocus={editing === false}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
           title="Edit"
-          aria-label={"Edit memory: " + memory.text}
+          label={"Edit memory: " + memory.text}
           onClick={() => setEditing(true)}
         >
           <PencilIcon />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        </IconButton>
+        <IconButton
           title="Delete"
-          aria-label={"Delete memory: " + memory.text}
+          label={"Delete memory: " + memory.text}
           disabled={change.isPending}
           onClick={() => void forget()}
         >
           <Trash2Icon />
-        </Button>
+        </IconButton>
       </div>
     </Row>
   );
@@ -303,11 +287,7 @@ function DeleteAll({ total }: { total: number }) {
               Your chats stay as they are.
             </DialogDescription>
           </DialogHeader>
-          {clear.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {errorMessage(clear.error)}
-            </p>
-          )}
+          <ErrorText error={clear.error} className="text-sm" />
           <DialogFooter>
             <Button
               type="button"

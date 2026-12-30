@@ -3,22 +3,16 @@ import { type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, PluginAction, ProposalOffer } from "@af/core/api-contract";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Timeline } from "../src/components/timeline";
 import { buildTimeline } from "../src/lib/timeline";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
-import { taskDetail } from "./task-detail";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const at = "2026-12-25T10:00:00Z";
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 2 });
-const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  seq,
-  type,
-  payload,
-  taskId: task.id,
-  createdAt: at,
-});
+const event = eventsOf({ id: task.id, createdAt: at });
 const sendReply: ProposalOffer = { label: "Send now", message: "Send the reply." };
 const answered = (turn: number, extra: Record<string, unknown> = {}) =>
   event(turn * 10, "task.completed", {
@@ -31,20 +25,16 @@ const answered = (turn: number, extra: Record<string, unknown> = {}) =>
   });
 const draft = crypto.randomUUID();
 
-afterEach(() => vi.unstubAllGlobals());
 function open(events: EventDto[]) {
-  vi.stubGlobal("scrollTo", vi.fn());
   let push = (_: EventDto) => {};
   const sendMessage = vi
     .fn<AgentFactoryClient["sendMessage"]>()
     .mockResolvedValue({ ...task, status: "queued" });
   // Anything else that this calls fails the test.
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
+  renderChat({
+    task,
+    events,
     client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events }),
       async *streamEvents() {
         while (true) yield await new Promise<EventDto>((resolve) => (push = resolve));
       },

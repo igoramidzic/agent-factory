@@ -5,18 +5,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CatalogCache, groupsOf } from "../src/codebase-index/catalog";
 import type { IndexRun, IndexState } from "../src/codebase-index/runs";
 import type { Listed } from "../src/http";
-import { adminOn, databaseWith, insert } from "../src/testing";
+import { adminWith, insert } from "../src/testing";
 
 const MINUTE = 60_000;
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE).toISOString();
 
 async function setup() {
-  const { databaseUrl, pools, close } = await databaseWith("index");
-  const admin = adminOn(databaseUrl);
-  onTestFinished(async () => {
-    await admin.close();
-    await close();
-  });
+  const { admin, pools } = await adminWith(["index"]);
   return {
     admin,
     pool: pools.index,

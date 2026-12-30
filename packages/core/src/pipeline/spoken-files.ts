@@ -10,7 +10,7 @@ export interface SpokenFiles {
 const NAMES = 30;
 const SAME_NAME = 4;
 
-const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+export const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
 /**
  * Roughly how a word sounds, so that a misheard name is still found: "doc" and "dock" are the

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { ApiError, createClient } from "@af/client";
-import { syncCatalog } from "@af/db";
 import { createGitLabDirectory } from "@af/scm-gitlab";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
@@ -8,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createGitLabConnect } from "../src/gitlab";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { loadCatalog } from "./fixture";
 
 describe.skipIf(!hasTestDatabase)("starting chats over HTTP", () => {
   let db: TestDatabase;
@@ -23,38 +23,20 @@ describe.skipIf(!hasTestDatabase)("starting chats over HTTP", () => {
 
   beforeEach(async () => {
     db = await createTestDatabase();
-    await syncCatalog(
-      db.pool,
-      {
-        version: 1,
-        defaults: { scmProvider: "gitlab" },
-        users: ["ada", "eve"].map((name) => ({
-          email: name + "@example.com",
-          name,
-          admin: false,
-          scm: {},
-        })),
-        tlas: [
-          {
-            key: "PAY",
-            name: "Payments",
-            description: "",
-            submission: "members",
-            members: ["ada@example.com", "eve@example.com"],
-            repos: [
-              {
-                name: "ledger",
-                slug: "test/ledger",
-                description: "",
-                aliases: ["books"],
-                readOnly: false,
-              },
-            ],
-          },
-        ],
-      },
-      { scmProvider: "gitlab" },
-    );
+    await loadCatalog(db.pool, {
+      users: [
+        { name: "ada", email: "ada@example.com" },
+        { name: "eve", email: "eve@example.com" },
+      ],
+      tlas: [
+        {
+          key: "PAY",
+          name: "Payments",
+          members: ["ada@example.com", "eve@example.com"],
+          repos: [{ name: "ledger", slug: "test/ledger", aliases: ["books"] }],
+        },
+      ],
+    });
     app = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),

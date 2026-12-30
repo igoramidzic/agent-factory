@@ -6,6 +6,7 @@ import {
 } from "@af/core/api-contract";
 import { LoaderIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { ErrorText } from "@/components/error-text";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +20,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { errorMessage } from "@/lib/format";
 
 /** Turns what someone types into a name as they type it: "Fix tests" becomes "fix-tests". */
 const nameAsTyped = (text: string) =>
@@ -187,11 +187,7 @@ export function SkillForm({
         </div>
       </DialogBody>
       <div className="grid min-w-0 grid-cols-1 gap-3 border-t p-4">
-        {save.error && (
-          <p role="alert" className="wrap-anywhere text-destructive">
-            {errorMessage(save.error)}
-          </p>
-        )}
+        <ErrorText error={save.error} className="wrap-anywhere" />
         <DialogFooter className="flex-row justify-end">
           <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
             Cancel

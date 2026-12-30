@@ -76,18 +76,35 @@ export interface ClaimedRepository {
   version: number | null;
 }
 
+export interface IndexedFile {
+  path: string;
+  /** The types and functions that it declares, and the line of each. */
+  names: string[];
+  lines: number[];
+  /** How much it counts that something is found in it. */
+  weight: number;
+  /** The words of its text. */
+  words: string[];
+}
+
+/** One name that a repository provides or uses. */
+export interface IndexedLink {
+  role: "provides" | "uses";
+  kind: SharedKind;
+  key: string;
+  name: string;
+  /** What is said about it there, such as the version of a package. */
+  detail: string;
+  /** The first files that say so. */
+  places: { path: string; line: number }[];
+  /** How many files say so. */
+  files: number;
+}
+
 /** What the analysis of a repository found. */
 export interface RepositoryContent {
-  files: { path: string; names: string[]; lines: number[]; weight: number; words: string[] }[];
-  links: {
-    role: "provides" | "uses";
-    kind: SharedKind;
-    key: string;
-    name: string;
-    detail: string;
-    places: { path: string; line: number }[];
-    files: number;
-  }[];
+  files: IndexedFile[];
+  links: IndexedLink[];
   facts: { readme: string } & object;
 }
 
@@ -370,7 +387,7 @@ export class IndexStore {
 }
 
 /** The words of all files, up to what fits. The largest repositories have more in their files. */
-function* allWords(files: RepositoryContent["files"]) {
+function* allWords(files: IndexedFile[]) {
   const all = new Set<string>();
   for (const { path, names, words } of files) {
     for (const word of words) all.add(word);
@@ -384,7 +401,7 @@ function* allWords(files: RepositoryContent["files"]) {
   }
 }
 
-async function insertFiles(db: Db, id: string, files: RepositoryContent["files"]) {
+async function insertFiles(db: Db, id: string, files: IndexedFile[]) {
   for (let at = 0; at < files.length; at += BATCH) {
     const rows = files.slice(at, at + BATCH).map(({ path, names, lines, weight, words }) => {
       const folder = path.lastIndexOf("/") + 1;
@@ -411,7 +428,7 @@ async function insertFiles(db: Db, id: string, files: RepositoryContent["files"]
   }
 }
 
-async function insertLinks(db: Db, id: string, links: RepositoryContent["links"]) {
+async function insertLinks(db: Db, id: string, links: IndexedLink[]) {
   for (let at = 0; at < links.length; at += BATCH)
     await db.query(
       `INSERT INTO links (repository_id,role,kind,key,name,detail,places,files,words)

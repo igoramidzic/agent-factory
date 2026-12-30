@@ -6,6 +6,7 @@ import { createPool, migrate } from "@af/db/connection";
 import { createEmptyDatabase } from "@af/db/testing";
 import fastify, { type FastifyInstance, type InjectOptions } from "fastify";
 import type pg from "pg";
+import { onTestFinished } from "vitest";
 import { adminApi, type AdminParts } from "./api";
 import { Database, type Area } from "./database";
 import { adminSettings } from "./settings";
@@ -103,3 +104,21 @@ export function adminOn(databaseUrl: string, parts: Partial<AdminParts> = {}) {
   };
 }
 export type Admin = ReturnType<typeof adminOn>;
+
+/** The addresses over a throwaway database with the tables of these parts. */
+export async function openAdmin(areas: Area[], parts?: Partial<AdminParts>) {
+  const { databaseUrl, pools, close } = await databaseWith(...areas);
+  const admin = adminOn(databaseUrl, parts);
+  const closeAll = async () => {
+    await admin.close();
+    await close();
+  };
+  return { admin, pools, databaseUrl, close: closeAll };
+}
+
+/** The same for a single test, which closes it when it is done. */
+export async function adminWith(areas: Area[], parts?: Partial<AdminParts>) {
+  const opened = await openAdmin(areas, parts);
+  onTestFinished(opened.close);
+  return opened;
+}

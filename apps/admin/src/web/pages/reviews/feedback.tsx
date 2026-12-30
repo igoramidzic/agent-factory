@@ -13,8 +13,7 @@ import { ShareChange } from "@/components/change";
 import { ChartPanel } from "@/components/chart-panel";
 import { Model } from "@/components/chat-bits";
 import { LINK, RequestLink, Slug, TEXT_LINK } from "@/components/code";
-import { Explained } from "@/components/experiment-bits";
-import { Choice, FilterRow, Pick, SearchBox } from "@/components/filters";
+import { Choice, FilterRow, optionsOf, Pick, SearchBox, TimeChoice } from "@/components/filters";
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -22,7 +21,7 @@ import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { Plot } from "@/components/plot";
 import { Emoji, SeverityMark } from "@/components/review-bits";
 import { Stat, Stats } from "@/components/stat";
-import { TONES } from "@/components/state";
+import { Explained, TONES } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
 import {
@@ -38,7 +37,7 @@ import {
 import { useFilters, type Filters } from "@/lib/filters";
 import { count, formatDate, formatDay, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
-import { calendar, nameOf, QUARTER, timeOf, TIMES } from "@/lib/periods";
+import { calendar, nameOf, QUARTER, timeOf } from "@/lib/periods";
 import { overTime, PERCENT } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 import { OBJECTIONS, SEVERITY_WORDS } from "@/lib/words";
@@ -50,6 +49,7 @@ const SEGMENTS: { value: SegmentBy; label: string; filter: string }[] = [
   { value: "project", label: "Repository", filter: "q" },
   { value: "reviewer", label: "Instructions", filter: "reviewer" },
 ];
+const ALL_MEASURES = Object.keys(MEASURES) as Measure[];
 /** A share of fewer findings than this is hardly more than chance. */
 const FEW = 10;
 
@@ -78,23 +78,14 @@ export function FeedbackPage() {
       />
       <OfArea area="reviews">
         <FilterRow>
-          <Choice
-            filters={filters}
-            name="time"
-            label="How far back"
-            options={TIMES}
-            standard={QUARTER}
-          />
+          <TimeChoice filters={filters} standard={QUARTER} />
           <SearchBox filters={filters} label="Find by repository" />
           <Pick
             filters={filters}
             name="severity"
             label="Severity"
             all="Any severity"
-            options={(Object.keys(SEVERITY_WORDS) as Severity[]).map((value) => ({
-              value,
-              label: SEVERITY_WORDS[value].label,
-            }))}
+            options={optionsOf(SEVERITY_WORDS)}
           />
           <Pick
             filters={filters}
@@ -127,7 +118,7 @@ const Version = ({ since }: { since: string }) => (
 );
 
 /** The darkest is what auto review is for, and the red is what it should not do. */
-const PARTS: (BarPart<Json<Tally>> & { text?: string })[] = [
+const PARTS: BarPart<Json<Tally>>[] = [
   { label: "Fixed", value: ({ fixed }) => fixed, className: "bg-chart-1" },
   { label: "Agreed, not fixed", value: ({ agreed }) => agreed, className: "bg-chart-2" },
   {
@@ -176,7 +167,7 @@ function Report({
             value={formatNumber(now.findings)}
             hint={`on ${count(now.requests, "merged request")}`}
           />
-          {(Object.keys(MEASURES) as Measure[]).map((measure) => (
+          {ALL_MEASURES.map((measure) => (
             <Share key={measure} measure={measure} now={now} before={before} />
           ))}
         </Stats>
@@ -462,7 +453,7 @@ function Segments({
               <Column>{SEGMENTS.find(({ value }) => value === by)!.label}</Column>
               <Column className={NUMBER}>Findings</Column>
               <Column className="w-1/4 max-md:hidden">What became of them</Column>
-              {(Object.keys(MEASURES) as Measure[]).map((measure) => (
+              {ALL_MEASURES.map((measure) => (
                 <Column key={measure} className={NUMBER}>
                   <Explained text={MEASURES[measure].text}>{MEASURES[measure].label}</Explained>
                 </Column>
@@ -505,7 +496,7 @@ function Segments({
                     )}
                   </span>
                 </Cell>
-                {(Object.keys(MEASURES) as Measure[]).map((measure) => (
+                {ALL_MEASURES.map((measure) => (
                   <Cell key={measure} className={cn(NUMBER, "whitespace-nowrap")}>
                     <Percent part={MEASURES[measure].part(segment)} />
                     <Against measure={measure} now={segment} other={other(segment)} />

@@ -1,5 +1,3 @@
-import { runAgentLoop } from "@earendil-works/pi-agent-core";
-import { contentText } from "@earendil-works/pi-ai";
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import { FILES_ONLY } from "../../chat";
 import type { Effort } from "../../ports/model";
@@ -15,12 +13,11 @@ import { repositoryTools } from "../repository";
 import { readers } from "../repository-source";
 import { joined } from "../section";
 import { estimateContext, makeRoom, outputRoom } from "./context";
-import { ContextOverflow, descriptor, request, unusable, UNUSABLE } from "./model";
-import { declareTool, result } from "./tools";
+import { request, UNUSABLE } from "./model";
+import { MAX_DISCARDED, runSteps, SizedRequests, toolMessage } from "./steps";
+import { declareTool } from "./tools";
 
 const STEPS = 48;
-/** Cut-off or unreadable steps before it stops trying. */
-const MAX_DISCARDED = 3;
 /** What the model can do instead of a step whose tool calls cannot be run. */
 const INSTEAD: Record<keyof typeof UNUSABLE, string> = {
   malformed_tool_call: "Send it again.",
@@ -60,16 +57,19 @@ export async function investigate(input: {
 
   let done = false;
   const declarations: ToolSet = Object.create(null) as ToolSet;
-  const tools = [...repo.tools.filter(({ name }) => name in readers), submit].map(
-    (definition: AgentTool) =>
-      declareTool(declarations, definition, async (toolCallId, args) => {
-        const output = await definition.run(definition.schema.parse(args), toolCallId);
-        if (definition === submit && !output.isError) done = true;
-        return result(output.content, output.isError);
-      }),
+  const handIn: AgentTool = {
+    ...submit,
+    async run(result, toolCallId) {
+      const output = await submit.run(result, toolCallId);
+      if (!output.isError) done = true;
+      return output;
+    },
+  };
+  const tools = [...repo.tools.filter(({ name }) => name in readers), handIn].map((tool) =>
+    declareTool(declarations, tool),
   );
   const ending: ToolSet = { [submit.name]: declarations[submit.name]! };
-  const options: ModelStepOptions = { model, system, effort: input.effort, signal };
+  const options: ModelStepOptions = { model, effort: input.effort, signal };
   const messages: ModelMessage[] = [
     {
       role: "user",
@@ -82,8 +82,7 @@ export async function investigate(input: {
 
   let steps = 0;
   let discarded = 0;
-  /** The provider's count of a request, for each token estimated. Code holds more than prose. */
-  let density = 1;
+  const requests = new SizedRequests();
 
   /** One step of the model. Undefined: its output could not be used, and it was told why. */
   async function step() {
@@ -97,7 +96,7 @@ export async function investigate(input: {
       : system;
     const fit = () => {
       const context = makeRoom(messages, () =>
-        estimateContext({ ...options, system: instructions }, available, messages, density),
+        estimateContext(options, instructions, available, messages, requests.density),
       );
       if (context.used > context.limit)
         throw new AgentError(
@@ -107,18 +106,7 @@ export async function investigate(input: {
         );
       return context;
     };
-    let context = fit();
     const before = messages.length;
-    const send = (): ReturnType<typeof request> =>
-      request(options, instructions, messages, usage, outputRoom(context), available).catch(
-        (error: unknown) => {
-          if (!(error instanceof ContextOverflow) || context.used >= context.limit) throw error;
-          // It held more than estimated. Counted as full, it goes again without its oldest results.
-          density *= context.limit / context.used;
-          context = fit();
-          return send();
-        },
-      );
     const discard = (code: AgentError["diagnostic"], why: string) => {
       messages.length = before;
       if (++discarded > MAX_DISCARDED)
@@ -126,15 +114,12 @@ export async function investigate(input: {
       messages.push({ role: "user", content: `${STEP_DISCARDED} ${why}` });
       return undefined;
     };
-    const response = await send().catch((error: unknown) => {
-      const code = unusable(error);
-      if (code) return code;
-      throw error;
-    });
+    const response = await requests.send(fit, (context) =>
+      request(options, instructions, messages, usage, outputRoom(context), available),
+    );
     if (typeof response === "string")
       return discard(response, `${UNUSABLE[response]} ${INSTEAD[response]}`);
-    const { stopReason, usage: counted } = await response.result();
-    density = Math.max(1, (density * (counted.input + counted.cacheRead)) / context.used);
+    const { stopReason } = await response.result();
     if (stopReason === "length")
       return discard("output_limit", "it reached the output limit. Be brief and go on.");
     if (stopReason !== "toolUse")
@@ -145,35 +130,16 @@ export async function investigate(input: {
     return response;
   }
 
-  await runAgentLoop(
-    [{ role: "user", content: input.prompt, timestamp: Date.now() }],
-    { messages: [], tools },
-    {
-      model: descriptor,
-      convertToLlm: () => [],
-      toolExecution: "parallel",
-      finishTurn({ toolResults }) {
-        messages.push({
-          role: "tool",
-          content: toolResults.map((t) => ({
-            type: "tool-result",
-            toolCallId: t.toolCallId,
-            toolName: t.toolName,
-            output: { type: t.isError ? "error-text" : "text", value: contentText(t.content) },
-          })),
-        });
-        return done ? { action: "end" } : undefined;
-      },
-    },
-    () => {},
+  await runSteps({
+    prompt: input.prompt,
+    tools,
     signal,
-    async () => {
-      for (;;) {
-        const response = await step();
-        if (response) return response;
-      }
+    step,
+    finishTurn({ toolResults }) {
+      messages.push(toolMessage(toolResults));
+      return done ? { action: "end" } : undefined;
     },
-  );
+  });
   signal.throwIfAborted();
   if (!done) throw new AgentError("no_result", "The review has no result.", "incomplete_answer");
 }

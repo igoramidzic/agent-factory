@@ -3,6 +3,7 @@ import {
   repositoryRequestsQuery,
   requestNumberSchema,
   ROUTES,
+  usesMachineGitHub,
   usesPersonalGitLab,
   type ChatRequests,
   type Env,
@@ -30,6 +31,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { READ_MS } from "./catalog";
 import { HttpError } from "./errors";
+import { gitlabToken, type PersonalToken } from "./gitlab-accounts";
 import { parse, userOf } from "./http";
 import type { Service } from "./service";
 import type { TaskViews } from "./task-views";
@@ -75,10 +77,9 @@ export function taskRequests(
     | "AF_SCM_GITLAB_URL"
     | "GITLAB_TOKEN"
   >,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
 ) {
-  const github =
-    env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
+  const github = usesMachineGitHub(env);
   const gitlab = env.AF_GITLAB_ENABLED && (usesPersonalGitLab(env) ? !!personalToken : true);
   const instance = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
   const provider = (repo: Pick<Repo, "scmProvider">): RepositoryRequests["provider"] | undefined =>
@@ -98,8 +99,7 @@ export function taskRequests(
     const on = provider(repo);
     if (!on) throw missing();
     if (on === "github") return { on, repo, home: "https://github.com/" } as const;
-    // A missing or expired personal token must never fall back to the service account.
-    const token = usesPersonalGitLab(env) ? await personalToken?.(userId) : env.GITLAB_TOKEN;
+    const token = await gitlabToken(env, userId, personalToken);
     if (!token)
       throw new HttpError(
         409,

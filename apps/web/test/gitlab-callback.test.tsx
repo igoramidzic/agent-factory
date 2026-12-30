@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
+import { stubApi } from "./api";
 import "./dom";
 
 /** Back in the app after GitLab's own sign-in, which connects the plugin. */
@@ -24,32 +25,19 @@ const pending = {
 };
 
 async function open({ userId = "pat", refused = false, search = "?code=temporary&state=abc" }) {
-  const api = vi.fn<typeof fetch>(async (url) => {
-    switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
-      case "/v1/me":
-        return Response.json({
-          user: { id: userId, displayName: "Pat", email: "pat@example.org", isAdmin: false },
-        });
-      case "/v1/plugins/gitlab/connect":
-        return refused
-          ? Response.json(
-              { error: { code: "gitlab_in_use", message: "Someone else has it." } },
-              { status: 409 },
-            )
-          : Response.json({ ok: true });
-      case "/v1/tasks/stream":
-        return new Response('data: {"kind":"sync"}\n\n', {
-          headers: { "content-type": "text/event-stream" },
-        });
-      case "/v1/tasks":
-        return Response.json({ tasks: [] });
-      case "/v1/catalog":
-        return Response.json({ tlas: [] });
-      default:
-        return new Response(null, { status: 404 });
-    }
+  const api = stubApi({
+    "/v1/me": () =>
+      Response.json({
+        user: { id: userId, displayName: "Pat", email: "pat@example.org", isAdmin: false },
+      }),
+    "/v1/plugins/gitlab/connect": () =>
+      refused
+        ? Response.json(
+            { error: { code: "gitlab_in_use", message: "Someone else has it." } },
+            { status: 409 },
+          )
+        : Response.json({ ok: true }),
   });
-  vi.stubGlobal("fetch", api);
   localStorage.setItem("agent-factory.token", "af_verified");
   sessionStorage.setItem("af.redirect-sign-in", JSON.stringify(pending));
   history.replaceState(null, "", "/" + search);

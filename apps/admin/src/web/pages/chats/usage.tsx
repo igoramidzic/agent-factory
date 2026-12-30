@@ -1,24 +1,23 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Adoption, Ratings, Usage, UsageCounts, UsagePeriod } from "@af/admin-api";
 import { Bars, ShareBar, type Part } from "@/components/bars";
-import { Breakdown } from "@/components/breakdown";
+import { Below, Breakdown, useFirst } from "@/components/breakdown";
 import { Change, ShareChange } from "@/components/change";
-import { Model } from "@/components/chat-bits";
-import { Choice, FilterRow } from "@/components/filters";
+import { Model, TURNS } from "@/components/chat-bits";
+import { FilterRow, TimeChoice } from "@/components/filters";
 import { Cohorts, HourMap } from "@/components/heat";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Columns, Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
-import { Button } from "@/components/ui/button";
 import { address, useApi, type Json } from "@/lib/api";
 import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
-import { calendar, MONTH, timeOf, TIMES } from "@/lib/periods";
+import { calendar, MONTH, timeOf } from "@/lib/periods";
 import { COMPLAINTS, FEATURES, STEPS } from "@/lib/words";
 
 /** So many rows of a ranking show at first. */
@@ -40,13 +39,7 @@ export function UsagePage() {
       />
       <OfArea area="chats">
         <FilterRow>
-          <Choice
-            filters={filters}
-            name="time"
-            label="How far back"
-            options={TIMES}
-            standard={MONTH}
-          />
+          <TimeChoice filters={filters} standard={MONTH} />
         </FilterRow>
         <Loaded query={query}>
           {(usage) =>
@@ -77,15 +70,6 @@ const PEOPLE: Part<Period>[] = [
     className: "bg-chart-1",
   },
   { label: "New", value: ({ newPeople }) => newPeople, className: "bg-chart-3" },
-];
-const TURNS: Part<Period>[] = [
-  {
-    label: "Answered",
-    value: ({ turns, failed, stopped }) => turns - failed - stopped,
-    className: "bg-chart-1",
-  },
-  { label: "Stopped", value: ({ stopped }) => stopped, className: "bg-chart-3" },
-  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
 ];
 /** The dearest ones are the darkest. */
 const TOKENS: Part<Period>[] = [
@@ -174,7 +158,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
       />
       <Bars title="Turns" rows={periods} parts={TURNS} {...time} />
       {children}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <Bars
           title="What people thought of the answers"
           description={
@@ -198,7 +182,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
             className: "bg-negative",
           }))}
         />
-      </div>
+      </Columns>
       <Bars
         title="Tokens"
         description="Tokens that the provider kept in its cache cost least, and written ones most."
@@ -207,7 +191,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
         {...time}
         format={formatShort}
       />
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <Ranking
           title="By person"
           rows={people.map((person) => ({
@@ -239,7 +223,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
           }))}
           below="A chat counts for the model that it uses now. Default is the one that the service is set to."
         />
-      </div>
+      </Columns>
       {side.answers > 0 && (
         <p className="text-muted-foreground">
           Besides, people asked {count(side.answers, "question")} on the side of their chats, which
@@ -261,7 +245,7 @@ function Work({
   const unused = features.filter(({ chats }) => !chats);
   return (
     <>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+      <Columns>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <Breakdown
             title="From a chat to a change"
@@ -309,7 +293,7 @@ function Work({
             `Nobody used: ${unused.map(({ feature }) => FEATURES[feature].label).join(", ")}.`
           }
         />
-      </div>
+      </Columns>
       <Cohorts cohorts={cohorts} />
     </>
   );
@@ -324,7 +308,7 @@ function Ranking({
   rows: (UsageCounts & { key: string; label: ReactNode; hint: ReactNode })[];
   below?: ReactNode;
 }) {
-  const [all, setAll] = useState(false);
+  const { shown, more } = useFirst(rows, FIRST);
   const most = Math.max(1, ...rows.map(({ turns }) => turns));
   return (
     <Panel>
@@ -342,32 +326,24 @@ function Ranking({
           </Row>
         </Head>
         <Body>
-          {(all ? rows : rows.slice(0, FIRST)).map(
-            ({ key, label, hint, turns, failed, input, output }) => (
-              <Row key={key}>
-                <Cell>
-                  {label}
-                  <span className="block text-muted-foreground">{hint}</span>
-                </Cell>
-                <Cell className="w-1/4 pt-4 max-sm:hidden">
-                  <ShareBar share={turns / most} />
-                </Cell>
-                <Cell className={NUMBER}>{formatNumber(turns)}</Cell>
-                <Cell className={`${NUMBER} max-sm:hidden`}>{formatShare(failed, turns)}</Cell>
-                <Cell className={NUMBER}>{formatShort(input + output)}</Cell>
-              </Row>
-            ),
-          )}
+          {shown.map(({ key, label, hint, turns, failed, input, output }) => (
+            <Row key={key}>
+              <Cell>
+                {label}
+                <span className="block text-muted-foreground">{hint}</span>
+              </Cell>
+              <Cell className="w-1/4 pt-4 max-sm:hidden">
+                <ShareBar share={turns / most} />
+              </Cell>
+              <Cell className={NUMBER}>{formatNumber(turns)}</Cell>
+              <Cell className={`${NUMBER} max-sm:hidden`}>{formatShare(failed, turns)}</Cell>
+              <Cell className={NUMBER}>{formatShort(input + output)}</Cell>
+            </Row>
+          ))}
         </Body>
       </Table>
-      {rows.length > FIRST && (
-        <div className="border-t px-4 py-2">
-          <Button variant="link" className="px-0" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${formatNumber(rows.length)}`}
-          </Button>
-        </div>
-      )}
-      {below && <p className="border-t px-4 py-2.5 text-muted-foreground">{below}</p>}
+      {more}
+      <Below>{below}</Below>
     </Panel>
   );
 }

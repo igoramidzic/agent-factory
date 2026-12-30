@@ -1,14 +1,14 @@
 import { IndexStore, type RepositoryContent } from "@af/codebase-index";
 import { content, fill, listed } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Found } from "../src/api";
 import type { NameOverview, OwnName } from "../src/codebase-index/browser";
 import type { ListedName, NamePlaceRow } from "../src/codebase-index/names";
 import type { RepositoryDetail, RepositoryRow } from "../src/codebase-index/repositories";
 import type { Answer } from "../src/codebase-index/answers";
 import type { Listed } from "../src/http";
-import { adminOn, databaseWith, type Admin } from "../src/testing";
+import { openAdmin, type Admin } from "../src/testing";
 
 const template = "package com.acme:template @pom.xml:1";
 /** A company with a gateway, a library in several versions, and a name that many have copied. */
@@ -77,13 +77,13 @@ const company: Record<string, RepositoryContent | null> = {
 
 describe.skipIf(!hasTestDatabase)("the codebase index", () => {
   let admin: Admin;
-  let close: () => Promise<void>;
   let ids: Map<string, string>;
   const at = (slug: string) => `/index/repositories/${ids.get(slug)!}`;
 
   beforeAll(async () => {
-    const database = await databaseWith("index");
-    const store = new IndexStore(database.pools.index);
+    const opened = await openAdmin(["index"]);
+    admin = opened.admin;
+    const store = new IndexStore(opened.pools.index);
     await fill(store, company, {
       "acme/pay/limits": { description: "Limits of accounts", topics: ["payments"] },
       "other/copy1": { provider: "github" },
@@ -94,17 +94,12 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
       listed("acme/web/new"),
       listed("acme/web/empty", { branch: null, head: null }),
     ]);
-    const { rows } = await database.pools.index.query<{ id: string; slug: string }>(
+    const { rows } = await opened.pools.index.query<{ id: string; slug: string }>(
       "SELECT id,slug FROM repositories",
     );
     ids = new Map(rows.map(({ id, slug }) => [slug, id]));
-    admin = adminOn(database.databaseUrl);
-    close = async () => {
-      await admin.close();
-      await database.close();
-    };
+    return opened.close;
   });
-  afterAll(() => close());
 
   describe("the list of repositories", () => {
     const list = (query = "") => admin.get<Listed<RepositoryRow>>("/index/repositories" + query);

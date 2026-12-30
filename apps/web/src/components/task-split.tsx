@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useSideBySide, type PanelState } from "@/hooks/use-panel";
 import { cn } from "@/lib/utils";
+import { store, stored } from "@/lib/storage";
 
 /** How long the panel takes to open or close (`duration-300`). */
 export const SLIDE_MS = 300;
@@ -22,12 +23,8 @@ const KEY_STEP = 32;
 const WIDTH_KEY = "agent-factory.panel-width";
 
 function rememberedWidth(): number | null {
-  try {
-    const saved = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(saved) && saved >= NARROWEST ? saved : null;
-  } catch {
-    return null;
-  }
+  const saved = Number(stored(WIDTH_KEY));
+  return Number.isFinite(saved) && saved >= NARROWEST ? saved : null;
 }
 
 /**
@@ -82,11 +79,7 @@ export function TaskSplit({
     const room = root.current?.clientWidth ?? 0;
     const width = Math.round(Math.max(NARROWEST, Math.min(next, room - NARROWEST)));
     setDragged(width);
-    try {
-      localStorage.setItem(WIDTH_KEY, String(width));
-    } catch {
-      // It still holds until the page is left.
-    }
+    store(WIDTH_KEY, String(width));
   };
   const onDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragging || !root.current) return;
@@ -173,11 +166,7 @@ export function TaskSplit({
               onPointerCancel={() => setDragging(false)}
               onDoubleClick={() => {
                 setDragged(null);
-                try {
-                  localStorage.removeItem(WIDTH_KEY);
-                } catch {
-                  // Nothing was kept to forget.
-                }
+                store(WIDTH_KEY, null);
               }}
               onKeyDown={onKey}
             />

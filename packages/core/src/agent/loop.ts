@@ -41,6 +41,7 @@ export interface ToolOutput {
   content: string;
   isError?: boolean;
 }
+export const errorOutput = (content: string) => ({ content, isError: true as const });
 
 export interface AgentTool<Input = unknown> {
   name: string;
@@ -160,7 +161,6 @@ export function toStrictSchema(schema: unknown): unknown {
 /** What every request to a model needs, whichever feature sends it. */
 export interface ModelStepOptions {
   model: LanguageModel;
-  system: string;
   effort?: Effort;
   contextBudget?: number;
   signal?: AbortSignal;

@@ -3,7 +3,7 @@ import { initialState, parseState, StoreError, type FactoryConfig } from "@af/co
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate, syncCatalog } from "../src/index";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
-import { claim, config, finish, seedTask, seedUser, sleep, waitFor } from "./helpers";
+import { claim, config, finish, seedTask, seedUser, sleep, testDatabase, waitFor } from "./helpers";
 
 describe.skipIf(!hasTestDatabase)("PgStore", () => {
   let db: TestDatabase;
@@ -645,99 +645,94 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
 
 describe.skipIf(!hasTestDatabase)("conversation leases", () => {
   it("upgrades existing rows and hands a chat from one lease to the next", async () => {
-    const db = await createTestDatabase();
-    try {
-      const { pool, store } = db;
-      await pool.query(`ALTER TABLE tasks DROP CONSTRAINT conversation_lease;
-        DROP INDEX conversation_message_request;
-        DELETE FROM schema_migrations WHERE version='0022_conversations'`);
-      const user = await seedUser(db, "chat@example.com");
-      // Older than any chat here, and no process may take it.
-      const old = await seedTask(db, user.id);
-      await db.setTask(old.id, { options: {} });
-      expect(await migrate(pool)).toEqual(["0022_conversations"]);
-      const chat = await seedTask(db, user.id);
-      const second = await seedTask(db, user.id);
-      const owners = ["conversation:one", "conversation:two"];
-      const claims = await Promise.all(owners.map((id) => store.claimConversation(id, 60000, 1)));
-      expect(claims.filter(Boolean)).toHaveLength(1);
-      const worker = owners[claims.findIndex(Boolean)]!;
-      expect(claims.find(Boolean)?.id).toBe(chat.id);
-      const revision = { provider: "git", ref: "main", sha: "a".repeat(40) } as const;
-      expect(await store.writeConversation(chat.id, worker, { kind: "revision", revision })).toBe(
-        true,
-      );
-      await store.requestCancel(second.id);
-      await pool.query(
-        "UPDATE tasks SET lease_expires_at = now()-interval '1 second' WHERE id=$1",
-        [chat.id],
-      );
-      expect(await store.heartbeat(chat.id, worker, 60000)).toMatchObject({ owned: false });
-      expect(await store.recoverConversations(3)).toBe(1);
-      const fresh = "conversation:fresh";
-      expect(await store.claimConversation(fresh, 60000, 1)).toMatchObject({
-        id: chat.id,
-        state: { baseBranch: "main", baseSha: revision.sha },
-      });
-      expect(
-        await store.writeConversation(chat.id, fresh, {
-          kind: "revision",
-          revision: { ...revision, sha: "b".repeat(40) },
-        }),
-      ).toBe(false);
-      expect(
-        await store.writeConversation(chat.id, worker, {
-          kind: "activity",
-          activity: { tool: "read_file", summary: "late", phase: "started", toolCallId: "read-1" },
-        }),
-      ).toBe(false);
-      const delta = { kind: "delta", text: "late" } as const;
-      expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
-      const checklist = { steps: ["Read the code", "Answer"], done: 1 };
-      const listed = { kind: "checklist", checklist } as const;
-      expect(await store.writeConversation(chat.id, worker, listed)).toBe(false);
-      expect((await store.getTask(chat.id))?.state).not.toHaveProperty("checklist");
-      expect(await store.writeConversation(chat.id, fresh, listed)).toBe(true);
-      // The run that takes over goes on from it. Clients replay it as an event.
-      expect(await store.getTask(chat.id)).toMatchObject({
-        state: { checklist: { ...checklist, turn: 1 } },
-      });
-      expect((await store.listEvents(chat.id, 0, 100)).at(-1)).toMatchObject({
-        type: "agent.checklist",
-        payload: { role: "author", ...checklist },
-      });
-      expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
-      expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
-      await store.postMessage(chat.id, "later", { requestId: "later-key", queue: true });
-      await store.postMessage(chat.id, "one more thing", { requestId: "key" });
-      await store.postMessage(chat.id, "also later", { requestId: "second-key", queue: true });
-      expect(await store.listMessages(chat.id, 0)).toMatchObject([
-        { text: "one more thing", steer: true },
-      ]);
+    const db = await testDatabase();
+    const { pool, store } = db;
+    await pool.query(`ALTER TABLE tasks DROP CONSTRAINT conversation_lease;
+      DROP INDEX conversation_message_request;
+      DELETE FROM schema_migrations WHERE version='0022_conversations'`);
+    const user = await seedUser(db, "chat@example.com");
+    // Older than any chat here, and no process may take it.
+    const old = await seedTask(db, user.id);
+    await db.setTask(old.id, { options: {} });
+    expect(await migrate(pool)).toEqual(["0022_conversations"]);
+    const chat = await seedTask(db, user.id);
+    const second = await seedTask(db, user.id);
+    const owners = ["conversation:one", "conversation:two"];
+    const claims = await Promise.all(owners.map((id) => store.claimConversation(id, 60000, 1)));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const worker = owners[claims.findIndex(Boolean)]!;
+    expect(claims.find(Boolean)?.id).toBe(chat.id);
+    const revision = { provider: "git", ref: "main", sha: "a".repeat(40) } as const;
+    expect(await store.writeConversation(chat.id, worker, { kind: "revision", revision })).toBe(
+      true,
+    );
+    await store.requestCancel(second.id);
+    await pool.query("UPDATE tasks SET lease_expires_at = now()-interval '1 second' WHERE id=$1", [
+      chat.id,
+    ]);
+    expect(await store.heartbeat(chat.id, worker, 60000)).toMatchObject({ owned: false });
+    expect(await store.recoverConversations(3)).toBe(1);
+    const fresh = "conversation:fresh";
+    expect(await store.claimConversation(fresh, 60000, 1)).toMatchObject({
+      id: chat.id,
+      state: { baseBranch: "main", baseSha: revision.sha },
+    });
+    expect(
+      await store.writeConversation(chat.id, fresh, {
+        kind: "revision",
+        revision: { ...revision, sha: "b".repeat(40) },
+      }),
+    ).toBe(false);
+    expect(
       await store.writeConversation(chat.id, worker, {
-        kind: "complete",
-        through: 0,
-        text: "first",
-        messages: [],
-        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-      });
-      expect(await store.getTask(chat.id)).toMatchObject({
-        status: "queued",
-        state: { turn: 2, baseSha: null, baseBranch: null },
-      });
-      expect(await store.listMessages(chat.id, 0)).toMatchObject([
-        { text: "one more thing", steer: true },
-        { text: "later\n\nalso later", steer: false },
-      ]);
-      expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
-      await store.requestCancel(chat.id);
-      expect(await store.writeConversation(chat.id, fresh, delta)).toBe(false);
-      expect(await store.getTask(chat.id)).toMatchObject({ status: "cancelled" });
-      expect(
-        (await store.listEvents(chat.id, 0, 100)).filter((e) => e.type === "agent.message"),
-      ).toEqual([]);
-    } finally {
-      await db.cleanup();
-    }
+        kind: "activity",
+        activity: { tool: "read_file", summary: "late", phase: "started", toolCallId: "read-1" },
+      }),
+    ).toBe(false);
+    const delta = { kind: "delta", text: "late" } as const;
+    expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
+    const checklist = { steps: ["Read the code", "Answer"], done: 1 };
+    const listed = { kind: "checklist", checklist } as const;
+    expect(await store.writeConversation(chat.id, worker, listed)).toBe(false);
+    expect((await store.getTask(chat.id))?.state).not.toHaveProperty("checklist");
+    expect(await store.writeConversation(chat.id, fresh, listed)).toBe(true);
+    // The run that takes over goes on from it. Clients replay it as an event.
+    expect(await store.getTask(chat.id)).toMatchObject({
+      state: { checklist: { ...checklist, turn: 1 } },
+    });
+    expect((await store.listEvents(chat.id, 0, 100)).at(-1)).toMatchObject({
+      type: "agent.checklist",
+      payload: { role: "author", ...checklist },
+    });
+    expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
+    expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
+    await store.postMessage(chat.id, "later", { requestId: "later-key", queue: true });
+    await store.postMessage(chat.id, "one more thing", { requestId: "key" });
+    await store.postMessage(chat.id, "also later", { requestId: "second-key", queue: true });
+    expect(await store.listMessages(chat.id, 0)).toMatchObject([
+      { text: "one more thing", steer: true },
+    ]);
+    await store.writeConversation(chat.id, worker, {
+      kind: "complete",
+      through: 0,
+      text: "first",
+      messages: [],
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+    });
+    expect(await store.getTask(chat.id)).toMatchObject({
+      status: "queued",
+      state: { turn: 2, baseSha: null, baseBranch: null },
+    });
+    expect(await store.listMessages(chat.id, 0)).toMatchObject([
+      { text: "one more thing", steer: true },
+      { text: "later\n\nalso later", steer: false },
+    ]);
+    expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
+    await store.requestCancel(chat.id);
+    expect(await store.writeConversation(chat.id, fresh, delta)).toBe(false);
+    expect(await store.getTask(chat.id)).toMatchObject({ status: "cancelled" });
+    expect(
+      (await store.listEvents(chat.id, 0, 100)).filter((e) => e.type === "agent.message"),
+    ).toEqual([]);
   });
 });

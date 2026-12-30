@@ -18,10 +18,9 @@ import {
   shop,
   used,
 } from "./answers";
-import { Failure, open, where } from "./open";
+import { Failure, open, rowOf, where } from "./open";
 import { Written } from "../src/web/components/written";
 
-const rowOf = (name: string | RegExp) => screen.getByRole("link", { name }).closest("tr")!;
 const LINES = `${app.gitlabUrl}/acme/shop/-/blob/${shop.sha}`;
 
 describe("a long name", () => {

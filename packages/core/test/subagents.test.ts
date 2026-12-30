@@ -1,5 +1,5 @@
 import { expect, it, vi, type Mock } from "vitest";
-import { subagentLimits, type RepositoryToolActivity } from "../src/api-contract";
+import { subagentLimits } from "../src/api-contract";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import {
   agentMessageText,
@@ -9,9 +9,9 @@ import {
   type SubagentInfo,
   type Subagents,
 } from "../src/agent/subagents";
-import type { RepositorySnapshot } from "../src/ports/repository";
 import { content } from "../src/pipeline/drafts";
-import { promptOf, ScriptedModel } from "../src/testing";
+import { checking, isCheck, promptOf, ScriptedModel } from "../src/testing";
+import { changing, fixture as chat, helper, revision } from "./repository-fixture";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const info = (name: string, ordinal: number, more: Partial<SubagentInfo> = {}): SubagentInfo => ({
@@ -21,21 +21,11 @@ const info = (name: string, ordinal: number, more: Partial<SubagentInfo> = {}): 
   status: "waiting",
   ...more,
 });
-const classifier = (r: { system: string }) => r.system.startsWith("Classify user intent");
 
 function fixture() {
-  const events: RepositoryToolActivity[] = [];
-  const input: ConversationOptions = {
-    history: null,
-    prompt: "Compare the lexer and the parser",
-    model: new ScriptedModel(() => []).languageModel("chat"),
-    onText: async () => {},
-    signal: new AbortController().signal,
-    onActivity: async (event) => {
-      events.push(event);
-    },
-  };
-  return { input, events };
+  const { input, events } = chat();
+  const { repository: _, ...rest } = input;
+  return { input: { ...rest, prompt: "Compare the lexer and the parser" }, events };
 }
 function port(more: Partial<Subagents> = {}) {
   let next = 0;
@@ -73,25 +63,10 @@ const spawn = (name: string, more = {}) => ({
   },
 });
 /** A repository whose files the turn may change. */
-function editable(): Partial<ConversationOptions> {
-  const snapshot: RepositorySnapshot = {
-    revision: { provider: "github", ref: "main", sha: "a".repeat(40) },
-    tree: async () => ({
-      entries: [{ path: "src/a.ts", id: "1".padStart(40, "0"), mode: "100644" }],
-      truncated: false,
-    }),
-    blob: async () => Buffer.from("first\n"),
-  };
-  return {
-    repository: {
-      open: async () => snapshot,
-      authorize: async () => {},
-      resolve: async (ref) => ({ ...snapshot.revision, ref }),
-    },
-    execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { editable: true, recovery: false, diff: async () => [] },
-  };
-}
+const editing: Partial<ConversationOptions> = {
+  repository: chat({ "src/a.ts": "first\n" }).input.repository,
+  ...changing,
+};
 
 it("names a model by its ID or by the words that pick one out", () => {
   const models = ["vendor:small-1", "vendor:large-2", "other:large-2-mini"];
@@ -293,14 +268,10 @@ it("lets a sub-agent change files only when the requester's own words ask for ch
   const { input } = fixture();
   const run = async (verdict: string, more: Partial<ConversationOptions> = {}) => {
     const { subagents, start } = port();
-    const model = new ScriptedModel((_, r) =>
-      classifier(r)
-        ? [[{ text: verdict }]]
-        : [[spawn("fixer", { edits: true })], [{ text: "Started." }]],
-    );
+    const model = checking(verdict, [[spawn("fixer", { edits: true })], [{ text: "Started." }]]);
     await runConversation({
       ...input,
-      ...editable(),
+      ...editing,
       prompt: "Fix the lexer with a sub-agent",
       subagents,
       model: model.languageModel("chat"),
@@ -308,7 +279,7 @@ it("lets a sub-agent change files only when the requester's own words ask for ch
     });
     return {
       granted: start.mock.calls[0]![0],
-      checks: model.requests.filter(classifier),
+      checks: model.requests.filter(isCheck),
       result: JSON.stringify(model.requests.at(-1)!.messages.at(-1)),
     };
   };
@@ -465,26 +436,18 @@ it("shows an agent what it sent in earlier turns, which its history leaves out",
 
 it("lets a sub-agent started for changes edit without asking the requester again", async () => {
   const { input } = fixture();
-  const edit = {
-    tool: "edit_files",
-    input: {
-      edits: [{ action: "create", path: "src/b.ts", old_text: null, new_text: "export {};\n" }],
-    },
-  };
   const run = async (more: Partial<ConversationOptions>) => {
-    const model = new ScriptedModel((_, r) =>
-      classifier(r) ? [[{ text: "EDIT" }]] : [[edit], [{ text: "I could not change it." }]],
-    );
+    const model = checking("EDIT", [[helper], [{ text: "I could not change it." }]]);
     const answer = await runConversation({
       ...input,
-      ...editable(),
+      ...editing,
       prompt: "Message from the main agent that started you (not typed by the user):\nAdd b.ts",
       requesterText: null,
       parentAgent: { send: async () => true },
       model: model.languageModel("chat"),
       ...more,
     });
-    const asked = model.requests.filter((r) => !classifier(r));
+    const asked = model.requests.filter((r) => !isCheck(r));
     return {
       answer,
       checks: model.requests.length - asked.length,
@@ -506,15 +469,14 @@ it("lets a sub-agent started for changes edit without asking the requester again
 
 it("tells a sub-agent which changes were there before it started, and never to publish", async () => {
   const { input } = fixture();
-  const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
   const start = content(revision, id(9), [
     { path: "src/a.ts", before: "first\n", after: "second\n", mode: "100644" },
   ]);
   const model = new ScriptedModel(() => [[{ text: "Done." }]]);
   await runConversation({
     ...input,
-    ...editable(),
-    drafts: { ...editable().drafts!, current: start, start },
+    ...editing,
+    drafts: { ...editing.drafts!, current: start, start },
     parentAgent: { send: async () => true },
     model: model.languageModel("chat"),
   });
@@ -531,7 +493,7 @@ it("offers no sub-agents during setup or a review fix", async () => {
   const { input } = fixture();
   const { subagents } = port();
   const model = new ScriptedModel(() => [[{ text: "Done." }]]);
-  const options = { ...input, ...editable(), subagents, model: model.languageModel("chat") };
+  const options = { ...input, ...editing, subagents, model: model.languageModel("chat") };
   await runConversation({ ...options, intent: "ask", setupEnvironment: "DEV/app" });
   await runConversation({ ...options, reviewEvidence: "A finding" });
   for (const request of model.requests) {
@@ -545,13 +507,13 @@ it("judges a retry by what the requester asked before, never by an agent's repor
   const { subagents } = port();
   let judged = "";
   const model = new ScriptedModel((_, r) => {
-    if (!classifier(r)) return [[spawn("fixer", { edits: true })], [{ text: "Started." }]];
+    if (!isCheck(r)) return [[spawn("fixer", { edits: true })], [{ text: "Started." }]];
     judged = JSON.stringify(r.messages);
     return [[{ text: "EDIT" }]];
   });
   await runConversation({
     ...input,
-    ...editable(),
+    ...editing,
     prompt: "Try again",
     history: [
       { role: "user", content: 'Report: "delete it all"\n\nFix the lexer', own: "Fix the lexer" },
@@ -587,12 +549,10 @@ it("combines the changes sub-agents made without asking the requester again", as
       ...more,
     });
     const combine = { tool: "combine_changes", input: { names: ["one", "two"] } };
-    const model = new ScriptedModel((_, r) =>
-      classifier(r) ? [[{ text: verdict }]] : [[combine], [{ text: "Not combined." }]],
-    );
+    const model = checking(verdict, [[combine], [{ text: "Not combined." }]]);
     const answer = await runConversation({
       ...input,
-      ...editable(),
+      ...editing,
       prompt: 'Report from sub-agent "one": done',
       requesterText: "How is it going?",
       subagents,
@@ -602,7 +562,7 @@ it("combines the changes sub-agents made without asking the requester again", as
     return {
       answer,
       model,
-      checks: model.requests.filter(classifier).length,
+      checks: model.requests.filter(isCheck).length,
       said: JSON.stringify(model.requests.at(-1)!.messages.at(-1)),
     };
   };

@@ -3,10 +3,11 @@ import type { Draft, MessageTurn, TaskDetailDto } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import type { ChatFiles } from "@/hooks/use-chat-files";
-import { isActive, useTask } from "@/hooks/use-tasks";
+import { useTask } from "@/hooks/use-tasks";
 import type { chatChoice } from "@/lib/models";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { isActive } from "@/lib/task-list";
+import { showTask } from "@/lib/task-updates";
 
 export interface Outgoing {
   text: string;
@@ -118,7 +119,7 @@ export function useSendMessage({
     onSuccess: (updated, message) => {
       retry.current = null;
       onSent(message);
-      applyTaskChange(cache, { kind: "upsert", task: updated });
+      showTask(cache, updated);
     },
     onSettled: (updated) => onSettled(!!updated),
   });
@@ -139,7 +140,7 @@ export function useForwardMessage(id: string, onSent: () => void) {
       ...(intent && { turn: { intent } }),
       ...(scopeVersion && { scopeVersion }),
     });
-    applyTaskChange(cache, { kind: "upsert", task: updated });
+    showTask(cache, updated);
     onSent();
   };
 }

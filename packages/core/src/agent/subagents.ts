@@ -7,9 +7,9 @@ import {
   type RepositoryTool,
 } from "../api-contract";
 import { EFFORTS, type Effort, type TaskStatus } from "../domain";
-import { reported, type Report, type ReportedOutput } from "./activity";
+import { oneAtATime, reported, type Report, type ReportedOutput } from "./activity";
 import type { AgentChange } from "./combine";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import { section } from "./section";
 
 /** A sub-agent as its parent sees it. Names and models are data, never instructions. */
@@ -243,13 +243,12 @@ export function parentAgentTools(
             if (input.model) {
               model = resolveModel(input.model, agents.models);
               if (!model)
-                return {
-                  content: agents.models.length
+                return errorOutput(
+                  agents.models.length
                     ? "That model is not available. Use one of these exactly, or null for this chat's model: " +
-                      JSON.stringify(agents.models)
+                        JSON.stringify(agents.models)
                     : "Sub-agents use this chat's model here. Send model as null.",
-                  isError: true,
-                };
+                );
             }
             const edits =
               input.edits && options.work && !!options.confirmEdit && (await options.confirmEdit());
@@ -263,19 +262,16 @@ export function parentAgentTools(
             });
             if ("refused" in result) {
               if (result.refused === "exists")
-                return {
-                  content: `A sub-agent named ${JSON.stringify(result.existing.name)} already exists and is ${result.existing.status}. Use message_agent to give it more work with its context intact, or choose another name for a different task.`,
-                  isError: true,
-                };
-              return {
-                content:
-                  result.refused === "active"
-                    ? `This chat already has ${agents.max} at work, the most it can run at once. Wait for a report, or message one of them.`
-                    : result.refused === "total"
-                      ? `This chat has started all ${subagentLimits.total} sub-agents it can. Message an existing one instead.`
-                      : "Sub-agents cannot be started right now. Do the work yourself.",
-                isError: true,
-              };
+                return errorOutput(
+                  `A sub-agent named ${JSON.stringify(result.existing.name)} already exists and is ${result.existing.status}. Use message_agent to give it more work with its context intact, or choose another name for a different task.`,
+                );
+              return errorOutput(
+                {
+                  active: `This chat already has ${agents.max} at work, the most it can run at once. Wait for a report, or message one of them.`,
+                  total: `This chat has started all ${subagentLimits.total} sub-agents it can. Message an existing one instead.`,
+                  unavailable: "Sub-agents cannot be started right now. Do the work yourself.",
+                }[result.refused],
+              );
             }
             const agent = result.started;
             names.push(agent.name);
@@ -302,19 +298,17 @@ export function parentAgentTools(
         tracked(options.report, "message_agent", toolCallId, "Message " + input.name, async () => {
           const result = await agents.message(input.name, input.message);
           if ("refused" in result)
-            return {
-              content:
-                result.refused === "unknown"
-                  ? "No sub-agent has that name. Names in use: " + JSON.stringify(names)
-                  : result.refused === "stopping"
-                    ? "That sub-agent is being stopped. Try again once it has stopped."
-                    : result.refused === "publishing"
-                      ? "That sub-agent's chat is publishing. Try again once that has finished."
-                      : result.refused === "planning"
-                        ? "That sub-agent can change files, so it gets no messages in plan mode. Look into it yourself, or start another one that only reads."
-                        : "That sub-agent's chat was archived by the user. Leave it closed.",
-              isError: true,
-            };
+            return errorOutput(
+              {
+                unknown: "No sub-agent has that name. Names in use: " + JSON.stringify(names),
+                stopping: "That sub-agent is being stopped. Try again once it has stopped.",
+                publishing:
+                  "That sub-agent's chat is publishing. Try again once that has finished.",
+                planning:
+                  "That sub-agent can change files, so it gets no messages in plan mode. Look into it yourself, or start another one that only reads.",
+                closed: "That sub-agent's chat was archived by the user. Leave it closed.",
+              }[result.refused],
+            );
           return {
             agent: ref(result.sent),
             content: result.started
@@ -327,14 +321,10 @@ export function parentAgentTools(
   // Calls of one step arrive together. Running them one at a time, in the order the model
   // wrote them, keeps each sub-agent's place and icon the same on every run, and lets a
   // message reach a sub-agent started just before it.
-  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = oneAtATime();
   const inOrder = <Input>(definition: AgentTool<Input>): AgentTool<Input> => ({
     ...definition,
-    run(input, toolCallId) {
-      const next = last.then(() => definition.run(input, toolCallId));
-      last = next.catch(() => {});
-      return next;
-    },
+    run: (input, toolCallId) => inTurn(() => definition.run(input, toolCallId)),
   });
   const [start, message] = definitions;
   return [inOrder(start), inOrder(message)];
@@ -354,21 +344,16 @@ export function parentMessageTool(
     run: (input, toolCallId) =>
       tracked(report, "message_parent", toolCallId, "Message the main chat", async () => {
         if (++sent > 3)
-          return {
-            content:
-              "Enough messages for one turn. Finish with what you have and say what is open.",
-            isError: true,
-          };
+          return errorOutput(
+            "Enough messages for one turn. Finish with what you have and say what is open.",
+          );
         return (await parent.send(input.message, input.question))
           ? {
               content: input.question
                 ? "Delivered. The main agent answers in a later message. Finish your turn now and say what you are waiting for."
                 : "Delivered. The main agent was told that it needs no answer, so do not wait for one.",
             }
-          : {
-              content: "The main chat is gone. Finish the task as well as you can without it.",
-              isError: true,
-            };
+          : errorOutput("The main chat is gone. Finish the task as well as you can without it.");
       }),
   };
 }

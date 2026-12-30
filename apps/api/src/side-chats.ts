@@ -5,7 +5,6 @@ import {
   sideQuestionSchema,
   traced,
   type Env,
-  type LanguageModel,
   type ModelRegistry,
   type SideQuestion,
   type Task,
@@ -15,7 +14,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { HttpError } from "./errors";
 import { parse } from "./http";
 import { requireModel } from "./launch";
-import type { Service } from "./service";
+import type { AppOptions, Service } from "./service";
 
 export type SideChats = ReturnType<typeof createSideChats>;
 
@@ -28,7 +27,7 @@ export function createSideChats(
     "AF_AUTHOR_MODEL" | "AF_MODEL_EFFORT" | "AF_CONTEXT_BUDGET" | "AF_CONVERSATION_MAX"
   >,
   /** Names a new side chat from its first question, like a new chat. */
-  titleModel?: (tlaId: string | null, chatModel?: string) => Promise<LanguageModel>,
+  titleModel?: AppOptions["titleModel"],
 ) {
   const chats = store.sideChats;
   const mainModel = async (task: Task) =>

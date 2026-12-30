@@ -9,7 +9,7 @@ import {
   type JiraChange,
   type JiraFields,
 } from "@af/core/api-contract";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Bot, ArrowUpRight, AtSign } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
@@ -17,7 +17,8 @@ import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/
 import { Avatar, Kind } from "./jira-icons";
 import { JiraInlineField, type JiraDraft } from "./jira-inline-field";
 import { useSession } from "@/lib/session";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, repoKey } from "@/lib/format";
+import { CATALOG, useWorkspaceCatalog } from "@/hooks/use-workspace";
 
 interface Props {
   issue?: JiraIssue;
@@ -28,7 +29,7 @@ interface Props {
   pending: boolean;
 }
 export function JiraDialog({ issue, board, initial, onClose, save, pending }: Props) {
-  const { user, client } = useSession();
+  const { user } = useSession();
   const [draft, setDraft] = useState<JiraDraft>();
   const dirty = draft?.value !== draft?.original;
   // Keep mutations and Codi commands on the saved issue until the draft is resolved.
@@ -40,12 +41,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
   const composer = useRef<HTMLTextAreaElement>(null);
   const mention = text.trimStart().toLowerCase();
   const command = jiraCommand.test(text.trim());
-  const catalog = useQuery({
-    queryKey: ["catalog"],
-    queryFn: () => client.catalog(),
-    enabled: command,
-    staleTime: 60000,
-  });
+  const catalog = useWorkspaceCatalog(command);
   const repos =
     catalog.data?.tlas.flatMap((t) => t.repos.map((r) => ({ ...r, tlaKey: t.key }))) ?? [];
   const queryClient = useQueryClient();
@@ -59,7 +55,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
     try {
       await save(change);
       if (change.action === "comment") {
-        if (gitlab) void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+        if (gitlab) void queryClient.invalidateQueries({ queryKey: CATALOG });
         setText("");
         setNonce(crypto.randomUUID());
       }
@@ -263,7 +259,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                         disabled={locked}
                         value={gitlab ? { slug: gitlab } : target}
                         onChange={({ slug, ref }) => {
-                          const name = ref ? ref.tla + "/" + ref.repo : "gitlab:" + slug;
+                          const name = ref ? repoKey(ref) : "gitlab:" + slug;
                           compose(withJiraRepository(text, name));
                         }}
                       />

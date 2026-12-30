@@ -7,8 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { pluginsKey } from "../src/hooks/use-plugins";
 import * as redirect from "../src/lib/redirect-sign-in";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
 import { taskDetail } from "./task-detail";
 
 const task = taskDetail({
@@ -48,24 +47,21 @@ function open(
   given: { [Key in keyof PluginStatus]?: PluginStatus[Key] | undefined } = {},
   { shown = task, queryClient }: { shown?: typeof task; queryClient?: QueryClient } = {},
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const status = { id: "gitlab", configured: true, connected: false, site, oauth, ...given };
   const sendMessage = vi
     .fn<AgentFactoryClient["sendMessage"]>()
     .mockResolvedValue({ ...task, status: "queued" });
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
-    ...(queryClient && { queryClient }),
+  renderChat({
+    task: shown,
+    events: [answer],
     client: {
-      getTask: async () => shown,
-      listEvents: async () => ({ events: [answer] }),
       async *streamEvents() {
         yield await new Promise<EventDto>(() => {});
       },
       plugins: async () => ({ plugins: [status as PluginStatus] }),
       sendMessage,
     },
+    ...(queryClient && { queryClient }),
   });
   return { sendMessage, user: userEvent.setup() };
 }

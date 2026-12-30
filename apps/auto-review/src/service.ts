@@ -1,7 +1,13 @@
 /** The whole service: its tables, the reviews, the experiments, and an address that says it is up. */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { namesNothing, type LanguageModel, type RepositoryChoice, type WorkLoop } from "@af/core";
+import {
+  errorMessage,
+  namesNothing,
+  type LanguageModel,
+  type RepositoryChoice,
+  type WorkLoop,
+} from "@af/core";
 import { openChoice } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { reviewCases } from "@af/review-cases";
@@ -91,7 +97,7 @@ export async function startService(
           const chosen = await choice();
           if (!namesNothing(chosen)) return await start(chosen);
         } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = errorMessage(error);
           if (reason !== said) app.log.error({ reason }, "Could not start to review");
           said = reason;
         }

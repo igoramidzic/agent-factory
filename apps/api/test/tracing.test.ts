@@ -7,26 +7,17 @@ import {
   type ModelRegistry,
 } from "@af/core";
 import { createScmRegistry } from "@af/adapters";
-import { createGitFixture, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { isCheck, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
 import { createModelRegistry } from "@af/models";
 import { tracedModel } from "@af/models/traced";
 import { startTracing } from "@af/tracing";
 import { fakeBraintrust, type StoredRow } from "@af/tracing/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
 import { createSideChats } from "../src/side-chats";
-import { signIn } from "./fixture";
-
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-  setTracer(null);
-});
+import { loadCatalog, serve, signIn, testDatabase, testRepository } from "./fixture";
 
 const newId = () => crypto.randomUUID();
 const check: ScriptedTurn = [
@@ -43,35 +34,24 @@ const edit: ScriptedTurn = [
 
 /** A service that records in a Braintrust of its own, with one repository and its owner. */
 async function setup(settings: Partial<Env> = {}) {
+  onTestFinished(() => setTracer(null));
   const braintrust = await fakeBraintrust();
-  cleanup.push(() => braintrust.close());
-  const db = await createTestDatabase();
-  cleanup.push(() => db.cleanup());
-  const { store, pool } = db;
-  const fixture = await createGitFixture({ "auth.ts": "export const valid = false;\n" });
-  cleanup.push(() => fixture.cleanup());
+  onTestFinished(() => braintrust.close());
+  const { store, pool } = await testDatabase();
+  const fixture = await testRepository({ "auth.ts": "export const valid = false;\n" });
   const email = "ada@example.com";
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "git" },
-      users: [{ name: "Ada", email, admin: false, scm: {} }],
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          members: [email],
-          submission: "members",
-          repos: [
-            { name: "app", slug: fixture.path, aliases: [], description: "", readOnly: false },
-          ],
-        },
-      ],
-    },
-    { scmProvider: "git" },
-  );
+  await loadCatalog(pool, {
+    defaults: { scmProvider: "git" },
+    users: [{ name: "Ada", email }],
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members: [email],
+        repos: [{ name: "app", slug: fixture.path }],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_GITLAB_ENABLED: "false",
@@ -89,7 +69,7 @@ async function setup(settings: Partial<Env> = {}) {
     return script.splice(0, at < 0 ? script.length : at + 1) as ScriptedTurn[];
   };
   const scripted = new ScriptedModel((_, request) => {
-    if (request.system.startsWith("Classify user intent"))
+    if (isCheck(request))
       return [
         [{ text: request.system.includes("Return exactly PUBLISH") ? "PUBLISH" : "EDIT" }],
         ...upToCheck(),
@@ -117,17 +97,13 @@ async function setup(settings: Partial<Env> = {}) {
     },
   );
   const repositories = conversationRepositories(store, env);
-  const app = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: ["git"] },
     privateRepositories: repositories,
     sideChats: createSideChats(store, models, env),
     memoryModel: () => models.languageModel("memory"),
     titleModel: async () => provider.languageModel("title"),
   });
-  cleanup.push(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   const ada = await signIn(store, baseUrl, email);
 
   /** One process of the service. Stopping it sends what it has recorded. */
@@ -152,7 +128,7 @@ async function setup(settings: Partial<Env> = {}) {
       await stop();
       await tracing.stop();
     };
-    cleanup.push(end);
+    onTestFinished(end);
     return end;
   };
 

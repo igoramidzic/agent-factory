@@ -3,8 +3,7 @@ import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, vi, it } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
 import { taskDetail } from "./task-detail";
 
 const refs = ["api", "ui", "docs", "data", "sdk", "tools"].map((repo) => ({ repo, tla: "DEV" }));
@@ -40,7 +39,6 @@ function existing(
   extra?: Partial<AgentFactoryClient>,
   execute = true,
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const repos = refs.map((ref) => ({ ...ref, slug: "team/" + ref.repo }));
   const chat = {
     intent: "ask" as const,
@@ -69,52 +67,45 @@ function existing(
       edit: true,
     },
   }));
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
-    session: { gitlabAvailable: false },
+  renderChat({
+    task,
+    events: payload
+      ? [
+          {
+            type: "agent.tool",
+            seq: 1,
+            taskId: task.id,
+            createdAt: task.createdAt,
+            payload: {
+              role: "author",
+              messageId: "result",
+              tool: "search_repositories",
+              summary: "Find repositories",
+            },
+          },
+          {
+            type: "task.completed",
+            seq: 2,
+            taskId: task.id,
+            createdAt: task.createdAt,
+            payload: {
+              summary: "I found the API.",
+              turn: 1,
+              messageId: "result",
+              usage: { inputTokens: 20, outputTokens: 20, cachedInputTokens: 0 },
+              ...payload,
+            },
+          },
+        ]
+      : [],
     client: {
-      getTask: async () => task,
       sendMessage,
       setChatRepositories,
-      listEvents: async () => ({
-        events: payload
-          ? [
-              {
-                type: "agent.tool",
-                seq: 1,
-                taskId: task.id,
-                createdAt: task.createdAt,
-                payload: {
-                  role: "author",
-                  messageId: "result",
-                  tool: "search_repositories",
-                  summary: "Find repositories",
-                },
-              },
-              {
-                type: "task.completed",
-                seq: 2,
-                taskId: task.id,
-                createdAt: task.createdAt,
-                payload: {
-                  summary: "I found the API.",
-                  turn: 1,
-                  messageId: "result",
-                  usage: { inputTokens: 20, outputTokens: 20, cachedInputTokens: 0 },
-                  ...payload,
-                },
-              },
-            ]
-          : [],
-      }),
-      async *streamEvents() {
-        yield* [];
-      },
       catalog: async () => catalog,
       listTasks: async () => ({ tasks: [] }),
       ...extra,
     },
+    session: { gitlabAvailable: false },
   });
   return { sendMessage, setChatRepositories, id: task.id, user: userEvent.setup() };
 }

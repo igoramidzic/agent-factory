@@ -17,7 +17,7 @@ import {
 import { cancelTask } from "./cancel";
 import { workingElsewhere } from "./chat-repositories";
 import { type Db, transaction } from "./db";
-import { conflict, draftEvent, saveCheckpoint, versions } from "./drafts";
+import { conflict, draftEvent, sameDraft, saveCheckpoint, versions } from "./drafts";
 import { insertEvent } from "./events";
 import { closeExecution, executionRepo, failedExecution } from "./executions";
 import { claimNext } from "./leases";
@@ -76,8 +76,7 @@ export async function claimWork(
     }
     if (
       checkouts === "restore" ||
-      active?.id !== row.checkpoint.draftRevision ||
-      active?.digest !== row.checkpoint.digest
+      !sameDraft(active, { id: row.checkpoint.draftRevision, digest: row.checkpoint.digest })
     ) {
       await closeExecution(db, row, failedExecution("restore"));
       return null;
@@ -139,7 +138,7 @@ async function claimCheckouts(
     if (!repo) return "access";
     const { baseSha, baseBranch } = parseState(at.state);
     const { active } = await versions(db, at, turn);
-    if (active?.id !== draft?.id || active?.digest !== draft?.digest) return "restore";
+    if (!sameDraft(active, draft)) return "restore";
     checkouts.push({
       folder,
       repo: await withImage(db, repo),

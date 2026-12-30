@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBranches, useDefaultBranch, type useSwitchBranch } from "@/hooks/use-branches";
+import { repoKey } from "@/lib/format";
 import { repoRefLabel } from "@/lib/projects";
 import { isActive } from "@/lib/task-list";
 
@@ -273,7 +274,7 @@ export function BranchPicker({
             <ul className="no-scrollbar min-h-0 overflow-y-auto">
               {repositories.map((entry, i) => (
                 <RepositoryRow
-                  key={entry.ref.tla + "/" + entry.ref.repo}
+                  key={repoKey(entry.ref)}
                   repository={entry}
                   focused={left === i}
                   onOpen={free(entry) ? () => list(i) : undefined}

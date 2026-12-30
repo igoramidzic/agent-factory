@@ -4,13 +4,13 @@ import {
   gitlabGroupFilter,
   listGitLabRequests,
   listMyGitLabRequests,
-  projectPath,
   readGitLabActivity,
   readGitLabLog,
   readGitLabRequest,
   ScmError,
 } from "@af/scm-gitlab";
-import { GITLAB_PROVIDER } from "./gitlab-accounts";
+import { GITLAB_PROVIDER, type PersonalToken } from "./gitlab-accounts";
+import { gitlabPath } from "./remotes";
 import { failedLogs } from "./request-hosts";
 
 /** One look at GitLab, with all the calls it takes. */
@@ -47,7 +47,7 @@ export function chatGitLab(
     | "AF_SCM_GITLAB_URL"
     | "AF_SCM_GITLAB_GROUPS"
   >,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
   /** The same, asking GitLab whether it still takes it. A turn starts with this. */
   confirmedToken = personalToken,
 ): ChatGitLab | undefined {
@@ -55,14 +55,6 @@ export function chatGitLab(
     return undefined;
   const url = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
   const inGroups = gitlabGroupFilter(env.AF_SCM_GITLAB_GROUPS);
-  /** Undefined for an address that is on no such host. */
-  const pathOf = ({ slug }: Pick<Repo, "slug">) => {
-    try {
-      return projectPath(slug, url);
-    } catch {
-      return undefined;
-    }
-  };
 
   return {
     async open(userId, repos = []) {
@@ -84,7 +76,7 @@ export function chatGitLab(
         const saved = new Set(
           (await store.listReposForUser(userId))
             .filter(({ scmProvider }) => scmProvider === "gitlab")
-            .map((entry) => pathOf(entry)?.toLowerCase()),
+            .map((entry) => gitlabPath(entry, url)?.toLowerCase()),
         );
         return (path: string) => inGroups(path) || saved.has(path.toLowerCase());
       }
@@ -119,7 +111,7 @@ export function chatGitLab(
       const plugin: GitLabPlugin = {
         projects: repos
           .filter(({ scmProvider }) => scmProvider === "gitlab")
-          .flatMap((repo) => pathOf(repo) ?? []),
+          .flatMap((repo) => gitlabPath(repo, url) ?? []),
         get used() {
           return account !== undefined;
         },

@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 import type { SelectedRepo } from "@/lib/drafts";
 import type { CatalogResponse } from "@af/core/api-contract";
-import { useState, useEffect, useMemo, type ComponentProps } from "react";
+import { useState, useMemo, type ComponentProps } from "react";
 import { groupRepos, RepoPicker } from "@/components/repo-picker";
 import { useRecentTasks } from "@/hooks/use-tasks";
 import { gitlabUnavailable, useGitLab } from "@/hooks/use-gitlab";
 import { errorMessage } from "@/lib/format";
+import { useSettled } from "@/hooks/use-settled";
 
 type Props = Pick<
   ComponentProps<typeof RepoPicker>,
@@ -31,11 +32,7 @@ export function useRepositoryOptions({
 }) {
   const { client } = useSession();
   const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const search = useSettled(typed.trim(), 300);
 
   const recent = useRecentTasks();
   const discover = !chat || (!!catalog && catalog.chatGitLabDiscovery !== false);

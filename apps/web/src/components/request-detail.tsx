@@ -17,7 +17,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
-import { errorMessage, formatAge } from "@/lib/format";
+import { errorMessage, formatAge, counted } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -118,8 +118,7 @@ export function RequestDetail({
               <p className="text-xs text-muted-foreground tabular-nums">
                 <span className="text-positive">+{full.additions ?? 0}</span>{" "}
                 <span className="text-negative">−{full.deletions ?? 0}</span> ·{" "}
-                {full.files === 1 ? "1 file" : `${full.files} files`} changed · updated{" "}
-                {formatAge(full.updatedAt, now)}
+                {counted(full.files, "file")} changed · updated {formatAge(full.updatedAt, now)}
               </p>
             )}
             {item.labels.length > 0 && (
@@ -198,15 +197,10 @@ export function RequestDetail({
               )}
             </Section>
             <Section title="Approvals">
-              {full.approvedBy.length ? (
+              {full.approvedBy.length || full.approved ? (
                 <p className="flex items-center gap-1.5 text-positive">
                   <CheckIcon aria-hidden="true" className="size-4 shrink-0" />
-                  Approved by {full.approvedBy.join(", ")}
-                </p>
-              ) : full.approved ? (
-                <p className="flex items-center gap-1.5 text-positive">
-                  <CheckIcon aria-hidden="true" className="size-4 shrink-0" />
-                  Approved
+                  Approved{full.approvedBy.length > 0 && ` by ${full.approvedBy.join(", ")}`}
                 </p>
               ) : (
                 <p className="text-muted-foreground">No approvals yet.</p>

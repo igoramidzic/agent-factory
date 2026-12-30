@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -45,17 +46,15 @@ export function FilePicker({ add, disabled }: { add: ChatFiles["add"]; disabled:
           currentTarget.value = "";
         }}
       />
-      <Button
-        type="button"
+      <IconButton
         size="icon"
-        variant="ghost"
         disabled={disabled}
-        aria-label="Attach files"
+        label="Attach files"
         title="Attach files, images or long text. Uploads start immediately."
         onClick={() => input.current?.click()}
       >
         <PlusIcon />
-      </Button>
+      </IconButton>
     </>
   );
 }

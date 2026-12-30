@@ -46,8 +46,6 @@ export interface Work {
 }
 
 const EVERY_TOKEN = `t.input_tokens+t.output_tokens+t.judge_input_tokens+t.judge_output_tokens+t.lost_tokens`;
-/** What an earlier try has used whose review is replaced. */
-const REPLACED = "lost_tokens=lost_tokens+input_tokens+output_tokens";
 const WAITING = `e.stopped_at IS NULL AND (t.status='queued' OR t.status='running' AND t.lease_until<=now())`;
 
 const testedAs = ({ version, lines, size, bugs }: ReviewCase) => ({
@@ -129,24 +127,11 @@ export class TrialStore {
     run: TrialRun,
     test: ReviewCase,
     { usage: _, findings, ...review }: TrialReview,
-    { seconds, usage, served }: Work,
+    work: Work,
   ): Promise<boolean> {
     return this.holding(run, async (db) => {
       await this.add(db, run, findings);
-      await db.query(
-        `UPDATE trials SET tested=$2,review=$3,reviewer_version=$4,seconds=$5,input_tokens=$6,
-           cached_tokens=$7,output_tokens=$8,${REPLACED} WHERE id=$1`,
-        [
-          run.id,
-          testedAs(test),
-          { ...review, served },
-          REVIEWER_VERSION,
-          seconds,
-          usage.inputTokens,
-          usage.cachedInputTokens,
-          usage.outputTokens,
-        ],
-      );
+      await this.worked(db, run, test, work, review);
     });
   }
 
@@ -268,16 +253,23 @@ export class TrialStore {
     );
   }
 
-  /** What the model of a trial did when there is no review to keep. */
-  private async worked(db: Db, run: TrialRun, test: ReviewCase, work: Work) {
-    const { seconds, usage, served } = work;
+  /** What the model of a trial did, with its review if there is one to keep. */
+  private async worked(
+    db: Db,
+    run: TrialRun,
+    test: ReviewCase,
+    { seconds, usage, served }: Work,
+    review?: Omit<TrialReview, "usage" | "findings">,
+  ) {
+    // What an earlier try has used is lost, since its review is replaced.
     await db.query(
       `UPDATE trials SET tested=$2,review=$3,${run.kind === "judges" ? "judge" : "reviewer"}_version=$4,
-         seconds=$5,input_tokens=$6,cached_tokens=$7,output_tokens=$8,${REPLACED} WHERE id=$1`,
+         seconds=$5,input_tokens=$6,cached_tokens=$7,output_tokens=$8,
+         lost_tokens=lost_tokens+input_tokens+output_tokens WHERE id=$1`,
       [
         run.id,
         testedAs(test),
-        { served },
+        { ...review, served },
         run.kind === "judges" ? JUDGE_VERSION : REVIEWER_VERSION,
         seconds,
         usage.inputTokens,

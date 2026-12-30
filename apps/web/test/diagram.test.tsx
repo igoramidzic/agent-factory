@@ -4,8 +4,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import Diagram from "../src/components/diagram";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { taskDetail } from "./task-detail";
 
 const track = vi.hoisted(() => vi.fn());
@@ -261,7 +261,7 @@ it("follows the steps where the whole diagram would be too small to read", async
   const place = () => document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform;
   const zoom = () => Number(/scale\(([\d.]+)\)/.exec(place())![1]);
   // Movement takes time in a browser. Without it, the view is there at once.
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  stubMedia(() => true);
   const whole = place();
   const small = zoom();
   await user.click(button("Next"));
@@ -356,7 +356,6 @@ it("says why a diagram cannot be drawn and shows its text", () => {
 });
 
 it("opens beside the chat with its versions and its source", async () => {
-  vi.stubGlobal("scrollTo", vi.fn());
   const ref = { id: "00000000-0000-4000-8000-000000000001", name: "chat.diagram", title: "Chats" };
   const at = "2026-12-26T12:00:00.000Z";
   const taskId = "00000000-0000-4000-8000-000000000000";
@@ -384,26 +383,18 @@ it("opens beside the chat with its versions and its source", async () => {
   const taskSource = vi.fn(async (_id: string, at: number, index: number) => ({
     lines: [`event ${at}, source ${index}`, "Second", "Third"],
   }));
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${taskId}`,
+  renderChat({
+    task: taskDetail({ id: taskId, title: "Chats", workflow: "conversation", status: "completed" }),
+    events: [
+      ...saved(1, [
+        source("src/db.ts", "src/db.ts", 1, 3),
+        source("src/auth.ts:20-44", "src/auth.ts", 2, 3),
+      ]),
+      // Only one of the files was read again for it.
+      ...saved(2, [source("src/db.ts", "src/db.ts", 1, 1)]),
+    ],
     client: {
-      getTask: async () =>
-        taskDetail({ id: taskId, title: "Chats", workflow: "conversation", status: "completed" }),
       taskSource,
-      listEvents: async () => ({
-        events: [
-          ...saved(1, [
-            source("src/db.ts", "src/db.ts", 1, 3),
-            source("src/auth.ts:20-44", "src/auth.ts", 2, 3),
-          ]),
-          // Only one of the files was read again for it.
-          ...saved(2, [source("src/db.ts", "src/db.ts", 1, 1)]),
-        ],
-      }),
-      async *streamEvents() {
-        yield* [];
-      },
       document: async (_, _id, version = 2) => ({
         ...ref,
         version,

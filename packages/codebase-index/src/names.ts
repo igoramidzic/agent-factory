@@ -1,8 +1,8 @@
 /** How names are written in the index, so that every spelling of one meets the others. */
 
-import { type SharedKind } from "@af/core";
+import type { SharedKind } from "@af/core";
 
-/** A name that repositories share. Links between them come from equal keys. */
+/** A name in the code. Repositories that have the same one can be found by its key. */
 export interface SharedName {
   kind: SharedKind;
   /** The name in the one form that all of its spellings have in common. */

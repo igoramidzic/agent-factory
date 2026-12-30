@@ -33,6 +33,7 @@ import { personalReviews, ScmError } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
 import { discussionAction, withDiscussionActions, sameReviewProject } from "./discussion-actions";
 import { HttpError } from "./errors";
+import type { PersonalToken } from "./gitlab-accounts";
 import { parse, principalOf, userOf } from "./http";
 import type { Service } from "./service";
 
@@ -88,7 +89,7 @@ async function protect<T>(action: () => Promise<T>) {
 export function createReviews(
   store: PgStore,
   url: string,
-  personalToken: (user: string) => Promise<string | null>,
+  personalToken: PersonalToken,
   transport?: typeof fetch,
   options: { fixes?: boolean; ci?: boolean; traces?: boolean; discussionActions?: boolean } = {},
 ) {

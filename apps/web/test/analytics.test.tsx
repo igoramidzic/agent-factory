@@ -4,6 +4,7 @@ import path from "node:path";
 import { createClient, type AgentFactoryClient } from "@af/client/browser";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { stubApi } from "./api";
 import "./dom";
 
 const fs = vi.hoisted(() => ({ init: vi.fn(), call: vi.fn(), ready: false }));
@@ -142,25 +143,7 @@ it("keeps the page itself out of the capture", () => {
 });
 
 it.each([undefined, "o-TEST"])("follows the deployment's setting %s", async (fullstoryOrgId) => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>(async (url) => {
-      switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
-        case "/v1/me":
-          return Response.json({ user, fullstoryOrgId });
-        case "/v1/tasks/stream":
-          return new Response('data: {"kind":"sync"}\n\n', {
-            headers: { "content-type": "text/event-stream" },
-          });
-        case "/v1/tasks":
-          return Response.json({ tasks: [] });
-        case "/v1/catalog":
-          return Response.json({ tlas: [] });
-        default:
-          return new Response(null, { status: 404 });
-      }
-    }),
-  );
+  stubApi({ "/v1/me": () => Response.json({ user, fullstoryOrgId }) });
   window.history.replaceState(null, "", "/");
   const { App } = await import("../src/App");
   render(<App />);

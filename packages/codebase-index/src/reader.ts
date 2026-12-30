@@ -12,7 +12,15 @@ import type {
 } from "@af/core";
 import { transaction } from "@af/db/connection";
 import type pg from "pg";
-import { ECOSYSTEMS, endpointWords, partsOf, readName, startsOf, wordsOf } from "./names";
+import {
+  ECOSYSTEMS,
+  endpointWords,
+  partsOf,
+  readName,
+  startsOf,
+  wordsOf,
+  type SharedName,
+} from "./names";
 import type { Provider } from "./store";
 
 /** The most one query may take. An answer that comes late helps nobody and holds a connection. */
@@ -30,7 +38,7 @@ const ENOUGH = 30;
 const SAMPLES = 12;
 /** Names of one kind that are listed when they are asked for. */
 const NAMES = 100;
-/** Links of one name that are looked at, and how many of what they lead to is listed. */
+/** Links of one name that are looked at, and how many repositories or places of it are listed. */
 const LOOKED_AT = 5000;
 const LISTED = 40;
 const MENTIONS = 10;
@@ -82,7 +90,8 @@ const FILE_FIT = `${fit("words", 3, 2)}*weight`;
 /** While the host lists the commit that was read, the index is as new as that list. */
 const AS_OF = `CASE WHEN r.read_head=r.head THEN r.listed_at ELSE r.read_at END`;
 const LINK = `l.repository_id AS repository,l.role,l.kind,l.key,l.name,l.detail,l.places->0 AS place,l.files`;
-type LinkRow = Omit<RepositoryLink, "place"> & { place: CodePlace | null };
+type LinkRow = Omit<RepositoryLink, "place"> & { key: string; place: CodePlace | null };
+type Found = LinkRow & { slug: string };
 /**
  * The links `l` within the ranges `e` of keys, looked up one by one. The planner would rather
  * compare all of a kind with all of the ranges.
@@ -292,7 +301,7 @@ export class IndexReader {
       );
       const [row] = rows;
       if (!row) return;
-      const { rows: own } = await db.query<Row>(
+      const { rows: own } = await db.query<LinkRow>(
         `SELECT ${LINK} FROM links l WHERE l.repository_id=$1 ORDER BY l.files DESC,l.key`,
         [id],
       );
@@ -463,18 +472,14 @@ interface Range {
   to: string;
 }
 
-type Row = LinkRow & { key: string };
-type Found = Row & { slug: string };
-
-const provides = ({ role }: Pick<Row, "role">) => role === "provides";
-const uses = ({ role }: Pick<Row, "role">) => role === "uses";
-const idOf = ({ kind, key }: Pick<Row, "kind" | "key">) => kind + " " + key;
+const provides = ({ role }: LinkRow) => role === "provides";
+const uses = ({ role }: LinkRow) => role === "uses";
 
 /**
  * The keys that mean the same as this one. Of two paths, one can have more in front than the
  * other: a gateway or a version. Their keys start from the end, so that one starts with the other.
  */
-function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
+function rangesOf({ kind, key }: SharedName): Range[] {
   const range = (from: string, to = from) => ({ kind, from, to });
   if (kind !== "endpoint") return [range(key)];
   return [
@@ -536,11 +541,11 @@ function byRepository(links: Found[]) {
 }
 
 /** For each repository and kind the link with a version, if any, that most of its files have. */
-function distinct<T extends LinkRow>(links: T[]): T[] {
-  const worth = ({ detail, files }: T) => (/\d/.test(detail) ? 1e6 : 0) + files;
-  const best = new Map<string, T>();
+function distinct(links: Found[]): Found[] {
+  const worth = ({ detail, files }: Found) => (/\d/.test(detail) ? 1e6 : 0) + files;
+  const best = new Map<string, Found>();
   for (const entry of links) {
-    const id = idOf({ kind: entry.kind, key: entry.repository });
+    const id = entry.kind + " " + entry.repository;
     const known = best.get(id);
     if (!known || worth(entry) > worth(known)) best.set(id, entry);
   }

@@ -8,15 +8,20 @@ function priority(task: TaskDto): number {
   return task.status === "running" ? 0 : task.status === "queued" ? 1 : 2;
 }
 
-/** A task can cross a page boundary or move between active and finished during a refresh. */
-export function taskList(tasks: TaskDto[], search: string): TaskDto[] {
+/** Each task once, as it was last told: it can arrive twice, across pages or with an update. */
+export function latestTasks(tasks: readonly TaskDto[]): Map<string, TaskDto> {
   const unique = new Map<string, TaskDto>();
   for (const task of tasks) {
     const previous = unique.get(task.id);
     if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
   }
+  return unique;
+}
+
+/** The tasks that match the search: those at work first, then the latest. */
+export function taskList(tasks: readonly TaskDto[], search: string): TaskDto[] {
   const needle = search.trim().toLowerCase();
-  return [...unique.values()]
+  return [...latestTasks(tasks).values()]
     .filter(
       (task) =>
         !needle ||

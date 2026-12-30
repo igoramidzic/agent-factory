@@ -91,6 +91,11 @@ export function Panel({ children, className }: { children: ReactNode; className?
   );
 }
 
+/** Two of them side by side, where there is room. */
+export const Columns = ({ children }: { children: ReactNode }) => (
+  <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">{children}</div>
+);
+
 /** What stands in place of a list that has nothing in it. */
 export function Nothing({ children }: { children: ReactNode }) {
   return <p className="px-4 py-8 text-center text-balance text-muted-foreground">{children}</p>;

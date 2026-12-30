@@ -26,10 +26,10 @@ import { ProjectDialog, ProjectPicker } from "@/components/projects";
 import { projectsKey, useProjects } from "@/hooks/use-projects";
 import { ServiceCommandWarning } from "@/components/composer-action";
 import { Composer } from "@/components/composer-dock";
-import { useWorkspaceCatalog } from "@/hooks/use-workspace";
+import { useWorkspaceCatalog, CATALOG } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
 import { useChatFiles } from "@/hooks/use-chat-files";
-import { navigationCommands, type SlashCommand } from "@/lib/commands";
+import type { SlashCommand } from "@/lib/commands";
 import type { CatalogResponse, ChatRepository, Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
@@ -42,7 +42,7 @@ import {
   projectsAvailable,
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 const withBranch = (ref: ChatRepository, repo: SelectedRepo | undefined) => ({
   ...ref,
@@ -62,7 +62,7 @@ export function TaskComposer() {
   const { text: prompt, setText: setPrompt, clear } = draft;
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const supported = projectsAvailable(catalog.data);
   const projectTrigger = useRef<HTMLButtonElement>(null);
   const projects = useProjects(catalog.data, supported, draft.project);
@@ -89,12 +89,11 @@ export function TaskComposer() {
     );
   const models = catalog.data?.taskModels;
   const picker = useModelCommand();
-  const commands: SlashCommand[] = navigationCommands((to) => void navigate(to)).filter(
-    ({ name }) => name !== "/new",
-  );
   const { planning, on } = planChoice({}, [], draft);
-  commands.unshift(planCommand(on, (next) => draft.setPlanning(next || undefined)));
-  if (models) commands.unshift(picker.command);
+  const commands: SlashCommand[] = [
+    ...(models ? [picker.command] : []),
+    planCommand(on, (next) => draft.setPlanning(next || undefined)),
+  ];
   // `/plan` stays in the message. Alone it has nothing to say, and only turns the mode on.
   const asked = planRequest(prompt);
   const message = prompt.trim();
@@ -112,11 +111,11 @@ export function TaskComposer() {
         draft.project ? client.projects() : undefined,
       ]);
       if (!projectsAvailable(current)) {
-        queryClient.setQueryData(["catalog"], current);
+        queryClient.setQueryData(CATALOG, current);
         throw new Error("Chat settings changed. Review your message before sending.");
       }
       if (model && !current.taskModels?.available.includes(model)) {
-        queryClient.setQueryData(["catalog"], current);
+        queryClient.setQueryData(CATALOG, current);
         throw new Error("That model is no longer available. Check the model and try again.");
       }
       if (latest) {
@@ -154,13 +153,11 @@ export function TaskComposer() {
       attachments.clear();
       retry.current = null;
       clear(task.id);
-      applyTaskChange(queryClient, { kind: "upsert", task });
+      showTask(queryClient, task);
       if (stopAsked)
-        client
-          .cancel(task.id)
-          .then((task) => applyTaskChange(queryClient, { kind: "upsert", task }), notice.failure);
+        client.cancel(task.id).then((task) => showTask(queryClient, task), notice.failure);
       // Let the chat subscribe immediately, even if catalog refresh is slow.
-      void queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      void queryClient.invalidateQueries({ queryKey: CATALOG });
       await navigate(`/c/${task.id}`, { state: "focus-composer" });
     },
     onError: () => setStopAsked(false),

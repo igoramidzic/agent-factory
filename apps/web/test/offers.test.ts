@@ -1,16 +1,10 @@
-import type { Draft, EventDto, ProposalOffer, PublicationOffer } from "@af/core/api-contract";
+import type { Draft, ProposalOffer, PublicationOffer } from "@af/core/api-contract";
 import { expect, it } from "vitest";
 import { chatOffers } from "../src/lib/offers";
-import { oldTask, taskDetail } from "./task-detail";
+import { eventsOf, oldTask, taskDetail } from "./task-detail";
 
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 2 });
-const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  seq,
-  type,
-  payload,
-  taskId: task.id,
-  createdAt: task.createdAt,
-});
+const event = eventsOf(task);
 const revision = crypto.randomUUID();
 const draft: Draft = {
   id: task.id,

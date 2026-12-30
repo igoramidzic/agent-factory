@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   countChanges,
@@ -30,6 +31,7 @@ import {
   type DiffLine,
   type TreeNode,
 } from "@/lib/changes";
+import { repoKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Files with more changed lines than this start folded, as do those after the first hundred. */
@@ -436,7 +438,7 @@ export function ChangesPanel({
   target?: ChangesTarget | undefined;
 }) {
   const draft = source?.draft;
-  const place = repository && repository.tla + "/" + repository.repo;
+  const place = repository && repoKey(repository);
   // Everything edited so far, including what has been published or is still being written.
   const changes = source && { ...source, files: draft?.allChanges ?? source.files };
   // The diffs have the whole panel until someone asks for the files beside them.
@@ -456,18 +458,15 @@ export function ChangesPanel({
             <LineCounts {...counts} />
           </span>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        <IconButton
           aria-pressed={showTree}
-          aria-label="File explorer"
+          label="File explorer"
           title={showTree ? "Hide file explorer" : "Show file explorer"}
           className="aria-pressed:bg-muted"
           onClick={() => setShowTree(!showTree)}
         >
           <ListTreeIcon />
-        </Button>
+        </IconButton>
       </header>
       {repositories && repositories.length > 1 && (
         <div
@@ -477,7 +476,7 @@ export function ChangesPanel({
         >
           {repositories.map((r) => (
             <Button
-              key={r.tla + "/" + r.repo}
+              key={repoKey(r)}
               type="button"
               variant="ghost"
               size="sm"

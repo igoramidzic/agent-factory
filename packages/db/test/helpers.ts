@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { initialState, type FactoryConfig, type Task } from "@af/core";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import type { PgStore } from "../src/index";
-import type { TestDatabase } from "../src/testing";
+import { createTestDatabase, type TestDatabase } from "../src/testing";
+
+/** A database for the running test alone. It is gone when the test ends. */
+export async function testDatabase() {
+  const db = await createTestDatabase();
+  onTestFinished(() => db.cleanup());
+  return db;
+}
 
 export async function seedUser(db: TestDatabase, email: string, isAdmin = false) {
   return db.store.upsertUser({ email, displayName: email.split("@")[0]!, isAdmin, scmLogins: {} });
@@ -24,6 +31,12 @@ export async function claim(store: PgStore, task: Pick<Task, "id">) {
   const worker = "conversation:" + randomUUID();
   expect((await store.claimConversation(worker, 60_000, 100))?.id).toBe(task.id);
   return worker;
+}
+
+/** A chat whose turn is running. */
+export async function runningTask(db: TestDatabase, requesterId: string, title?: string) {
+  const task = await seedTask(db, requesterId, title);
+  return { task, worker: await claim(db.store, task) };
 }
 
 /** Answers every message a claimed chat has, which ends its turn. */

@@ -4,8 +4,8 @@ import type { Draft, EventDto, FileDiff, TaskChanges, TaskDetailDto } from "@af/
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { oldTask, taskDetail } from "./task-detail";
 
 const running = taskDetail({ status: "running", finishedAt: null });
@@ -67,25 +67,11 @@ function open(
     events?: EventDto[];
   } = {},
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: wide && media.includes("min-width"),
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  return renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
-    client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events }),
-      async *streamEvents() {
-        yield* [];
-      },
-      taskChanges: async () => changes([file("src/a.ts"), file("src/b.ts")]),
-      ...client,
-    },
+  stubMedia((media) => wide && media.includes("min-width"));
+  return renderChat({
+    task,
+    events,
+    client: { taskChanges: async () => changes([file("src/a.ts"), file("src/b.ts")]), ...client },
   });
 }
 const panel = () => screen.findByRole("complementary", { name: "Changes" });

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   type AdoptedRequest,
   commitShaSchema,
-  content,
   type ExecutionCheckpoint,
   parseState,
   type Publication,
@@ -18,11 +17,19 @@ import {
   validatePublicText,
 } from "@af/core";
 import { type Db, pgCode } from "./db";
-import { conflict, draftChecks, type DraftScope, ensureScope, versions } from "./drafts";
+import {
+  addDraft,
+  conflict,
+  draftChecks,
+  type DraftScope,
+  ensureScope,
+  sameDraft,
+  versions,
+} from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
 import { taskRepo } from "./repositories";
 import type { TaskRow } from "./rows";
-import { unlocked } from "./tasks";
+import { isTerminal, unlocked } from "./tasks";
 
 interface Row {
   receipt: Publication;
@@ -245,8 +252,7 @@ export class Publications {
     const last = await latest(db, task);
     if (input.action === "prepare") {
       await unlocked(db, task);
-      if (!paused && ["queued", "running"].includes(task.status))
-        fail("Wait for the current turn to finish.");
+      if (!paused && !isTerminal(task.status)) fail("Wait for the current turn to finish.");
       const { draft, base, repo } = await this.current();
       if (repo.readOnly) fail(NO_PUSH);
       if (input.revision !== draft.id) conflict();
@@ -326,7 +332,7 @@ export class Publications {
         if (!["stopped", "blocked"].includes(a.phase)) return;
         conflict();
       }
-      if (["queued", "running"].includes(task.status)) conflict();
+      if (!isTerminal(task.status)) conflict();
       await this.check(last);
       if (input.action === "confirm") {
         await this.reserve(a);
@@ -353,7 +359,7 @@ export class Publications {
   private async check({ receipt }: Row) {
     const { draft, repo } = await this.current();
     if (repo.readOnly) fail(NO_PUSH);
-    if (draft.id !== receipt.revision || draft.digest !== receipt.digest) conflict();
+    if (!sameDraft(draft, { id: receipt.revision, digest: receipt.digest })) conflict();
     return { repo, draft };
   }
   async claim(worker: string, lease: string): Promise<PublicationClaim | null> {
@@ -485,22 +491,9 @@ export class Publications {
       const state = parseState(task.state);
       state.baseSha = a.commit;
       state.baseBranch = a.branch;
+      const { id: repo_id, slug } = row.policy.repo;
       const base = { ...a.base, ref: a.branch, sha: a.commit };
-      const next = content(base, randomUUID(), []);
-      await db.query(
-        `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,'published',$8,'[]',clock_timestamp())`,
-        [
-          next.id,
-          task.id,
-          task.requester_id,
-          task.repo_id,
-          row.policy.repo.slug,
-          base,
-          state.turn,
-          next.digest,
-        ],
-      );
+      await addDraft(db, task, { repo_id, slug, base }, "published", []);
       await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [task.id, state]);
     } else return false;
     await this.record(a);

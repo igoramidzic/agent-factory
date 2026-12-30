@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { TestCase } from "@af/admin-api";
+import { ROW_LINK } from "@/components/code";
 import { formatRate, ShareOf } from "@/components/experiment-bits";
 import { Choice, FilterRow, Pick } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -7,6 +8,7 @@ import { Panel, Section } from "@/components/page";
 import { SeverityMark } from "@/components/review-bits";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
+import { grouped } from "@/lib/experiments";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -43,9 +45,7 @@ export function TestsPage() {
     <Frame tab="tests" title="Test pull requests">
       <Loaded query={query}>
         {(tests) => {
-          const groups = new Map<string, Test[]>();
-          for (const test of tests)
-            groups.set(test.codebase.id, [...(groups.get(test.codebase.id) ?? []), test]);
+          const groups = [...grouped(tests, (test) => test.codebase.id).values()];
           const chosen = tests.filter((test) => !codebase || test.codebase.id === codebase);
           return (
             <>
@@ -61,7 +61,7 @@ export function TestsPage() {
                   name="codebase"
                   label="Codebase"
                   all="All codebases"
-                  options={[...groups.values()].map(([test]) => ({
+                  options={groups.map(([test]) => ({
                     value: test!.codebase.id,
                     label: test!.codebase.name,
                   }))}
@@ -70,7 +70,7 @@ export function TestsPage() {
               {hardest ? (
                 <Tests tests={chosen.toSorted((a, b) => hardness(a) - hardness(b))} named />
               ) : (
-                [...groups.values()]
+                groups
                   .filter(([test]) => !codebase || test!.codebase.id === codebase)
                   .map((mine) => (
                     <Section
@@ -115,7 +115,7 @@ function Tests({ tests, named = false }: { tests: Test[]; named?: boolean }) {
                   <Link
                     to={to.test(id)}
                     data-row
-                    className="font-medium [overflow-wrap:anywhere] underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
+                    className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
                   >
                     {title}
                   </Link>

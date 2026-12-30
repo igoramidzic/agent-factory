@@ -13,7 +13,8 @@ export interface NameId {
 }
 
 /** A name as one repository has it. */
-export interface CodeLink extends NameId {
+export interface OwnName extends NameId {
+  role: Role;
   /** As it is written there. */
   name: string;
   /** Such as the version of a package. */
@@ -22,10 +23,6 @@ export interface CodeLink extends NameId {
   places: CodePlace[];
   /** How many files say so. */
   files: number;
-}
-
-export interface OwnName extends CodeLink {
-  role: Role;
 }
 
 export interface NameRow extends NameId {
@@ -50,7 +47,7 @@ export type NamePlace = OwnName & { repository: string };
 
 const VERSIONS = 40;
 
-const LINK = "l.kind,l.key,l.name,l.detail,l.places,l.files";
+const LINK = "l.role,l.kind,l.key,l.name,l.detail,l.places,l.files";
 
 export class IndexBrowser extends IndexReader {
   /** The names that a repository provides and uses. */
@@ -59,18 +56,15 @@ export class IndexBrowser extends IndexReader {
     { role, kind, text, skip }: { role?: Role; kind?: SharedKind; text?: string; skip: number },
   ): Promise<Listed<OwnName>> {
     return this.read(async (db) => {
-      const { rows } = await db.query<CodeLink & { role: Role; total: number }>(
-        `SELECT l.role,${LINK},count(*) OVER ()::int AS total FROM links l
+      const { rows } = await db.query<OwnName & { total: number }>(
+        `SELECT ${LINK},count(*) OVER ()::int AS total FROM links l
          WHERE l.repository_id=$1 AND l.name ILIKE ALL ($2::text[])
            AND ($3::text IS NULL OR l.role=$3) AND ($4::text IS NULL OR l.kind=$4)
          ORDER BY array_position($5::text[],l.kind),l.files DESC,l.name,l.key,l.role
          LIMIT ${PAGE} OFFSET $6`,
         [id, patterns(text), role ?? null, kind ?? null, KINDS, skip],
       );
-      return {
-        total: rows[0]?.total ?? 0,
-        rows: rows.map((row) => ({ ...asLink(row), role: row.role })),
-      };
+      return listOf(rows);
     });
   }
 
@@ -138,30 +132,14 @@ export class IndexBrowser extends IndexReader {
   ): Promise<Listed<NamePlace>> {
     return this.read(async (db) => {
       const { rows } = await db.query<NamePlace & { total: number }>(
-        `SELECT l.repository_id AS repository,l.role,${LINK},count(*) OVER ()::int AS total
+        `SELECT l.repository_id AS repository,${LINK},count(*) OVER ()::int AS total
          FROM links l JOIN repositories r ON r.id=l.repository_id
          WHERE l.kind=$1 AND l.key=$2 AND (r.slug||' '||l.detail||' '||l.name) ILIKE ALL ($3::text[])
            AND ($4::text IS NULL OR (l.role='uses' AND l.detail=$4))
          ORDER BY l.role,l.files DESC,r.slug,l.detail LIMIT ${PAGE} OFFSET $5`,
         [kind, key, patterns(text), version ?? null, skip],
       );
-      return {
-        total: rows[0]?.total ?? 0,
-        rows: rows.map((row) => ({
-          repository: row.repository,
-          role: row.role,
-          ...asLink(row),
-        })),
-      };
+      return listOf(rows);
     });
   }
 }
-
-const asLink = ({ kind, key, name, detail, places, files }: CodeLink): CodeLink => ({
-  kind,
-  key,
-  name,
-  detail,
-  places,
-  files,
-});

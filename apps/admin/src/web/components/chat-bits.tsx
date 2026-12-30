@@ -1,5 +1,20 @@
 /** Parts of the chats' pages. */
 
+import type { UsagePeriod } from "@af/admin-api";
+import type { Part } from "@/components/bars";
+import type { Json } from "@/lib/api";
+
+/** What became of the turns, for a chart. */
+export const TURNS: Part<Json<UsagePeriod>>[] = [
+  {
+    label: "Answered",
+    value: ({ turns, failed, stopped }) => turns - failed - stopped,
+    className: "bg-chart-1",
+  },
+  { label: "Stopped", value: ({ stopped }) => stopped, className: "bg-chart-3" },
+  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
+];
+
 /** Who, by name, with the address for those that share one. */
 export function Person({
   person,

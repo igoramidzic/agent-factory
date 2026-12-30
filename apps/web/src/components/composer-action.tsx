@@ -1,5 +1,6 @@
 import { ArrowUpIcon, ListPlusIcon, LoaderIcon, PlayIcon, SquareIcon } from "lucide-react";
 import type { ComponentProps } from "react";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 
 export function ServiceCommandWarning() {
@@ -76,13 +77,10 @@ export function ComposerAction({
     (busy || stopping || (!text && !disabled && !resume && !dictating && !transcribing))
   )
     return (
-      <Button
-        type="button"
-        variant="ghost"
+      <IconButton
         size="icon"
         className={AT_ONCE}
-        aria-label="Stop task"
-        title="Stop task"
+        label="Stop task"
         disabled={stopping}
         onClick={(event) => {
           // The second click of a double click on Send lands here.
@@ -90,7 +88,7 @@ export function ComposerAction({
         }}
       >
         <SquareIcon className="size-3.5 fill-current" />
-      </Button>
+      </IconButton>
     );
   return (
     <Button

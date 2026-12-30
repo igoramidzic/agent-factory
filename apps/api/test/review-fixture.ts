@@ -1,14 +1,10 @@
-import { createClient } from "@af/client/browser";
 import { createSecretBox, loadEnv } from "@af/core";
 import { ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase } from "@af/db/testing";
 import { currentGitLabToken, sealGitLabCredentials } from "@af/scm-gitlab";
-import { buildApp } from "../src/app";
-import { generateToken, hashToken, createTokenAuth } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { createReviews } from "../src/reviews";
-import type { WebApp } from "../src/web";
+import { onTestFinished } from "vitest";
+import { loadCatalog, serve, signIn, testDatabase, tokenFor } from "./fixture";
 
 export const instance = "https://git.example.test/company/gitlab";
 export const slug = "team/payments/ledger";
@@ -22,10 +18,9 @@ const alice = { id: 1, username: "alice" },
   bob = { id: 2, username: "bob" };
 
 export async function reviewFixture(
-  web?: WebApp,
   options: NonNullable<Parameters<typeof createReviews>[4]> = {},
 ) {
-  const db = await createTestDatabase();
+  const db = await testDatabase();
   const { pool, store } = db;
   const env = loadEnv({
     AF_GITLAB_ENABLED: "true",
@@ -310,49 +305,29 @@ export async function reviewFixture(
       }),
     };
   };
-  const app = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     ...(options.fixes && {
       chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
-    }),
-    ...(options.fixes && {
       privateRepositories: repositories,
     }),
     gitlabEnabled: true,
     maxActiveTasks: 1,
     reviews,
-    ...(web && { web }),
   });
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "gitlab" },
-      users: [alice, bob].map((p) => ({
-        name: p.username,
-        email: p.username + "@example.test",
-        admin: false,
-        scm: {},
-      })),
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          members: ["bob@example.test"],
-          submission: "members",
-          repos: [{ name: "ledger", slug, aliases: [], description: "", readOnly: false }],
-        },
-      ],
-    },
-    { scmProvider: "gitlab" },
-  );
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+  await loadCatalog(pool, {
+    users: [alice, bob].map((p) => ({ name: p.username, email: p.username + "@example.test" })),
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members: ["bob@example.test"],
+        repos: [{ name: "ledger", slug }],
+      },
+    ],
+  });
   async function account(person: typeof alice) {
-    const user = (await store.findUserByEmail(person.username + "@example.test"))!;
-    const token = generateToken();
-    await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name: "test" });
+    const email = person.username + "@example.test";
+    const user = (await store.findUserByEmail(email))!;
     async function connect(expiresAt?: number) {
       await store.saveScmAccount({
         userId: user.id,
@@ -366,7 +341,12 @@ export async function reviewFixture(
       });
     }
     await connect();
-    return { id: user.id, token, client: createClient({ token, baseUrl }), connect };
+    return {
+      id: user.id,
+      token: await tokenFor(store, email),
+      client: await signIn(store, baseUrl, email),
+      connect,
+    };
   }
   const reader = await account(alice),
     author = await account(bob);
@@ -381,7 +361,6 @@ export async function reviewFixture(
       ],
     ];
   });
-  let stop: (() => Promise<void>) | undefined;
   return {
     db,
     reader,
@@ -394,12 +373,9 @@ export async function reviewFixture(
     models,
     baseUrl,
     async start() {
-      stop = await startConversations(store, models, env, () => state.warnings++, { reviews });
-    },
-    async close() {
-      await stop?.();
-      await app.close();
-      await db.cleanup();
+      onTestFinished(
+        await startConversations(store, models, env, () => state.warnings++, { reviews }),
+      );
     },
   };
 }

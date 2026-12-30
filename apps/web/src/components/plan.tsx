@@ -13,6 +13,7 @@ import {
 import { ComposerForm, type ComposerConfig } from "@/components/composer-dock";
 import { MarkdownPage } from "@/components/documents";
 import { suggestionKeys, useSuggestionShortcut } from "@/components/next-step";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import type { SlashCommand } from "@/lib/commands";
@@ -121,17 +122,13 @@ export function PlanPanel({
             Show latest
           </Button>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Copy plan"
-          title="Copy plan"
+        <IconButton
+          label="Copy plan"
           className="ml-auto"
           onClick={() => void copyFormatted(<CopiedMarkdown text={text} />, "Plan")}
         >
           <CopyIcon />
-        </Button>
+        </IconButton>
       </div>
       <div className="min-h-0 flex-1">
         <MarkdownPage key={plan.seq} text={text} />

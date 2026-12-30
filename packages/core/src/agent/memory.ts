@@ -9,8 +9,8 @@ import {
 } from "../api-contract";
 import { sensitive } from "../file-safety";
 import type { LanguageModel } from "../ports/model";
-import { reported, type Report, type ReportedOutput } from "./activity";
-import type { AgentTool } from "./loop";
+import { oneAtATime, reported, type Report, type ReportedOutput } from "./activity";
+import { errorOutput, type AgentTool } from "./loop";
 import { joined, section, today } from "./section";
 
 /** A memory as the agent is told of it. */
@@ -134,10 +134,10 @@ export function memoryTool(
   },
 ): AgentTool<Input> {
   /** One at a time: each change builds on the list the one before it left. */
-  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = oneAtATime();
   async function change(input: Input): Promise<ReportedOutput> {
     const read = readChanges(input, memories.list);
-    if ("error" in read) return { content: read.error, isError: true };
+    if ("error" in read) return errorOutput(read.error);
     const { changes } = read;
     const text = (id: string) => memories.list.find((memory) => memory.id === id)!.text;
     const confirmed = await options.confirm({
@@ -147,13 +147,11 @@ export function memoryTool(
       ),
     });
     if (!confirmed)
-      return {
-        content:
-          "Not saved: this does not come from what the user said themselves. Continue without it. If it seems worth remembering, ask them.",
-        isError: true,
-      };
+      return errorOutput(
+        "Not saved: this does not come from what the user said themselves. Continue without it. If it seems worth remembering, ask them.",
+      );
     const result = await memories.change(changes);
-    if ("refused" in result) return { content: REFUSED[result.refused], isError: true };
+    if ("refused" in result) return errorOutput(REFUSED[result.refused]);
     memories.list = result.memories;
     const { saved, forgotten } = result.update;
     const left = memoryLimits.total - result.memories.length;
@@ -175,19 +173,15 @@ export function memoryTool(
     name: "update_memory",
     description,
     schema: input,
-    run(input, toolCallId) {
-      const call = { tool: "update_memory", toolCallId, summary: "Update memory" } as const;
-      const next = last.then(() =>
+    run: (input, toolCallId) =>
+      inTurn(() =>
         reported(
           options.report,
-          call,
+          { tool: "update_memory", toolCallId, summary: "Update memory" },
           () => change(input),
           "Memory could not be reached. Say so if the user asked for this.",
         ),
-      );
-      last = next.catch(() => {});
-      return next;
-    },
+      ),
   };
 }
 

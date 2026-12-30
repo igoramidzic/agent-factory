@@ -8,11 +8,12 @@ import {
   renderTaskDetail,
   renderTaskList,
   resolveConnection,
+  shortId,
   writeConfigFile,
   listAllEvents,
   type AgentFactoryClient,
 } from "@af/client";
-import { TERMINAL_STATUSES, type CreateTaskRequest } from "@af/core";
+import { errorMessage, TERMINAL_STATUSES, type CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
 import { UsageError } from "./errors";
 import { followUpHint } from "./hints";
@@ -302,8 +303,8 @@ export function buildProgram(): Command {
       const task = await client.sendMessage(id, { text: message, scopeVersion });
       console.log(
         before.status === "queued" || before.status === "running"
-          ? `Sent. Task ${id.slice(0, 8)} is still working; the agent reads your message at its next step.`
-          : `Sent. Task ${id.slice(0, 8)} is now ${task.status}.`,
+          ? `Sent. Task ${shortId(id)} is still working; the agent reads your message at its next step.`
+          : `Sent. Task ${shortId(id)} is now ${task.status}.`,
       );
       if (!opts.watch) return;
       const term = createTerminal({ time: true });
@@ -370,7 +371,7 @@ export function buildProgram(): Command {
       for (const idArg of idArgs) {
         const id = await resolveTaskId(client, idArg);
         const task = await client.cancel(id);
-        console.log(`Task ${id.slice(0, 8)} is now ${task.status}.`);
+        console.log(`Task ${shortId(id)} is now ${task.status}.`);
       }
     });
 
@@ -426,7 +427,7 @@ export function buildProgram(): Command {
           if (targets.length === 0) return console.log("No tasks match.");
           if (!opts.yes) {
             for (const task of targets) {
-              console.log(`${task.id.slice(0, 8)}  ${task.status.padEnd(14)}  ${task.title}`);
+              console.log(`${shortId(task.id)}  ${task.status.padEnd(14)}  ${task.title}`);
             }
             console.log(
               `\n${targets.length} task(s) would be deleted. Run again with --yes to delete them.`,
@@ -442,15 +443,13 @@ export function buildProgram(): Command {
 
         let failed = 0;
         for (const task of targets) {
-          const short = task.id.slice(0, 8);
+          const short = shortId(task.id);
           try {
             await deleteStopped(client, task.id);
             console.log(`Deleted ${short}  ${task.title}`);
           } catch (error) {
             failed++;
-            console.error(
-              `Could not delete ${short}: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            console.error(`Could not delete ${short}: ${errorMessage(error)}`);
           }
         }
         if (failed > 0) throw new Error(`${failed} task(s) were not deleted.`);
@@ -474,5 +473,5 @@ export function exitCodeFor(error: unknown): { code: number; message: string } {
     }
     return { code: 1, message: `${error.message}${hint}` };
   }
-  return { code: 1, message: error instanceof Error ? error.message : String(error) };
+  return { code: 1, message: errorMessage(error) };
 }

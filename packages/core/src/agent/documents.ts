@@ -10,12 +10,11 @@ import {
   pendingSections,
   type DocumentContent,
   type DocumentRef,
-  type DocumentSource,
   type RepositoryTool,
 } from "../api-contract";
-import type { Report } from "./activity";
+import { oneAtATime, shownCalls, type Report, type ReportedOutput } from "./activity";
 import { fileSources, unseenFiles, type ReadFiles } from "./citations";
-import type { AgentTool, ToolOutput } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import { section } from "./section";
 
 /** A document as the chat's agent is told of it. Names and titles are data, never instructions. */
@@ -145,8 +144,6 @@ export function editDocument(
   return { content };
 }
 
-type Output = ToolOutput & { document?: DocumentRef; sources?: DocumentSource[] };
-
 const ref = ({ id, name, title, version, pending }: DocumentRef): DocumentRef => ({
   id,
   name,
@@ -186,85 +183,43 @@ export function documentTools(
   report?: Report,
   read: ReadFiles = { evidence: [] },
 ): DocumentTools {
-  const open = new Map<string, { tool: RepositoryTool; summary: string; at: number }>();
+  // Its problems are told whole: they name what to correct in a document.
+  const calls = shownCalls(report, (content) => content);
+  /** What the model wrote so far of the calls that are not shown yet. */
   const written = new Map<string, string>();
-  const callId = (toolCallId: string, tool: string) => toolCallId.slice(0, 200) || tool;
-
-  async function begin(tool: RepositoryTool, id: string, summary: string, document?: DocumentRef) {
-    if (open.has(id)) return;
-    open.set(id, { tool, summary, at: Date.now() });
-    await report?.({
-      tool,
-      toolCallId: id,
-      summary,
-      phase: "started",
-      ...(document && { document }),
-    });
-  }
-  async function end(id: string, output: Output) {
-    const call = open.get(id);
-    if (!call) return;
-    open.delete(id);
-    await report?.({
-      tool: call.tool,
-      toolCallId: id,
-      summary: call.summary,
-      phase: "finished",
-      durationMs: Math.max(0, Date.now() - call.at),
-      isError: !!output.isError,
-      ...(output.isError && { error: output.content.slice(0, 300) }),
-      ...(output.document && { document: output.document }),
-      ...(output.sources?.length && { sources: output.sources }),
-    });
-  }
-  /** One at a time, in the order the model wrote them: two edits of a step build on each other. */
-  let last: Promise<unknown> = Promise.resolve();
-  function run(
+  const inTurn = oneAtATime();
+  const run = (
     tool: RepositoryTool,
     toolCallId: string,
-    name: string,
-    work: () => Promise<Output>,
-  ) {
-    const next = last.then(async (): Promise<ToolOutput> => {
-      const id = callId(toolCallId, tool);
-      written.delete(id);
-      await begin(tool, id, name);
-      let output: Output;
-      try {
-        output = await work();
-      } catch {
-        output = {
-          content: "The document could not be reached. Say so in the answer.",
-          isError: true,
-        };
-      }
-      await end(id, output);
-      return { content: output.content, ...(output.isError && { isError: true }) };
+    summary: string,
+    work: () => Promise<ReportedOutput>,
+  ) =>
+    inTurn(() => {
+      written.delete(toolCallId);
+      return calls.run(
+        { tool, toolCallId, summary },
+        work,
+        "The document could not be reached. Say so in the answer.",
+      );
     });
-    last = next.catch(() => {});
-    return next;
-  }
 
-  async function save(input: Parameters<Documents["save"]>[0]): Promise<Output> {
+  async function save(input: Parameters<Documents["save"]>[0]): Promise<ReportedOutput> {
     const drawn = documentKind(input.name) === "diagram" ? parseDiagram(input.content) : undefined;
     if (drawn && "problems" in drawn)
-      return {
-        content:
-          "This diagram cannot be drawn, so nothing was saved. Correct this and send it again:" +
+      return errorOutput(
+        "This diagram cannot be drawn, so nothing was saved. Correct this and send it again:" +
           drawn.problems.map((problem) => "\n- " + problem).join(""),
-        isError: true,
-      };
+      );
     const result = await documents.save(input);
     if ("refused" in result)
-      return {
-        content: {
+      return errorOutput(
+        {
           documents: `This chat already has ${documentLimits.perChat} documents, the most it can keep. Update an existing one instead.`,
           versions:
             "This document has as many versions as it can keep. Start one with another name.",
           changed: "The document changed in the meantime. Read it again before editing.",
         }[result.refused],
-        isError: true,
-      };
+      );
     const { saved, unchanged } = result;
     const known = documents.list.findIndex(({ id }) => id === saved.id);
     if (known < 0) documents.list.push(saved);
@@ -272,9 +227,10 @@ export function documentTools(
     const left = pendingSections(input.name, input.content);
     const files = drawn?.diagram.parts.flatMap((part) => part.files ?? []) ?? [];
     const unseen = unseenFiles(files, read);
+    const sources = fileSources(files, read);
     return {
       document: ref(saved),
-      sources: fileSources(files, read),
+      ...(sources.length && { sources }),
       content: unchanged
         ? `${JSON.stringify(saved.name)} already says exactly this. It is still version ${saved.version}.`
         : `Saved ${JSON.stringify(saved.name)} as version ${saved.version}. The user sees it beside the chat. ${
@@ -296,14 +252,13 @@ export function documentTools(
           const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
           const instead = BINARY[extension];
           if (instead)
-            return {
-              content: `Documents are text, so .${extension} cannot be written directly. Write .${instead} instead.${instead === "md" ? " The user can download that as Word or PDF." : ""}`,
-              isError: true,
-            };
+            return errorOutput(
+              `Documents are text, so .${extension} cannot be written directly. Write .${instead} instead.${instead === "md" ? " The user can download that as Word or PDF." : ""}`,
+            );
           if (!content.trim() || content.includes("\0"))
-            return { content: "Send the document's text, without null characters.", isError: true };
+            return errorOutput("Send the document's text, without null characters.");
           if (documentKind(name) === "svg" && !/<svg[\s>]/i.test(content))
-            return { content: "An .svg document needs one <svg> element.", isError: true };
+            return errorOutput("An .svg document needs one <svg> element.");
           return save({ name, title, content });
         }),
     },
@@ -317,16 +272,15 @@ export function documentTools(
           const current = await documents.read(name);
           if (!current) return missing(name);
           const edited = editDocument(current.content, edits);
-          if ("error" in edited) return { content: edited.error, isError: true };
+          if ("error" in edited) return errorOutput(edited.error);
           if (
             !edited.content.trim() ||
             edited.content.includes("\0") ||
             edited.content.length > documentLimits.characters
           )
-            return {
-              content: `The result would be empty or too long. A document holds up to ${documentLimits.characters} characters. Nothing was changed.`,
-              isError: true,
-            };
+            return errorOutput(
+              `The result would be empty or too long. A document holds up to ${documentLimits.characters} characters. Nothing was changed.`,
+            );
           return save({
             name: current.name,
             title: current.title,
@@ -363,38 +317,35 @@ export function documentTools(
     },
     async onInput(toolCallId, tool, delta) {
       if (tool !== "write_document" && tool !== "edit_document") return;
-      const id = callId(toolCallId, tool);
-      if (open.has(id)) return;
-      const text = (written.get(id) ?? "") + delta;
+      if (calls.isOpen(toolCallId, tool)) return;
+      const text = (written.get(toolCallId) ?? "") + delta;
       // The name comes first. A call that puts it last shows its line once it runs.
       if (text.length > 4000) return;
-      written.set(id, text);
+      written.set(toolCallId, text);
       const name = documentNameSchema.safeParse(field(text, "name")).data;
       if (!name) return;
-      if (tool === "edit_document") return begin(tool, id, name);
+      if (tool === "edit_document") return calls.begin({ tool, toolCallId, summary: name });
       const title = documentTitleSchema.safeParse(field(text, "title")).data;
       if (!title) return;
       const isNew = documentKind(name) === "markdown" && !named(documents, name);
       const output = isNew
         ? await save({ name, title, content: opening(title) }).catch(() => undefined)
         : undefined;
-      await begin(tool, id, name, output?.document);
+      const document = output?.document;
+      await calls.begin({ tool, toolCallId, summary: name }, document && { document });
     },
     async settle() {
       written.clear();
-      for (const id of [...open.keys()])
-        await end(id, { content: "This call was not completed.", isError: true });
+      await calls.settle();
     },
   };
 
-  function missing(name: string, version?: number | null): Output {
-    return {
-      content:
-        version && named(documents, name)
-          ? `There is no version ${version} of that document.`
-          : "No document has that name. Documents in this chat: " +
+  function missing(name: string, version?: number | null): ReportedOutput {
+    return errorOutput(
+      version && named(documents, name)
+        ? `There is no version ${version} of that document.`
+        : "No document has that name. Documents in this chat: " +
             JSON.stringify(documents.list.map((document) => document.name)),
-      isError: true,
-    };
+    );
   }
 }

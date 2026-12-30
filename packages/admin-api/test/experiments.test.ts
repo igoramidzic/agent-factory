@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
 import { reviewCases } from "@af/review-cases";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   AdminParts,
   ExperimentDetail,
@@ -17,7 +17,7 @@ import type {
   TestCaseDetail,
   TrialDetail,
 } from "../src";
-import { adminOn, databaseWith } from "../src/testing";
+import { adminWith } from "../src/testing";
 import {
   BIG,
   CLEAN,
@@ -30,11 +30,9 @@ import {
 } from "./trials";
 
 async function setup(parts: Partial<AdminParts> = {}, tables = true) {
-  const { databaseUrl, pools, close } = await databaseWith(...(tables ? ["reviews" as const] : []));
-  const admin = adminOn(databaseUrl, { who: () => ({ id: "u1", name: "Ada" }), ...parts });
-  onTestFinished(async () => {
-    await admin.close();
-    await close();
+  const { admin, pools } = await adminWith(tables ? ["reviews"] : [], {
+    who: () => ({ id: "u1", name: "Ada" }),
+    ...parts,
   });
   const pool = pools.reviews;
   return {

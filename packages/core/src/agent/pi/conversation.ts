@@ -1,4 +1,3 @@
-import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
 import { z } from "zod";
@@ -17,7 +16,6 @@ import { consent as consentOf } from "../consent";
 import {
   AgentError,
   STEP_DISCARDED,
-  type AgentTool,
   type ConversationOptions,
   type ModelStepOptions,
 } from "../loop";
@@ -30,21 +28,12 @@ import { planTurn, type Progress } from "../turn";
 import { turnTools } from "../turn-tools";
 import { compactHistory, type ChatMessage } from "./compact";
 import { estimateContext, makeRoom, MAX_OUTPUT, outputRoom } from "./context";
-import {
-  ContextOverflow,
-  descriptor,
-  modelKey,
-  portable,
-  request,
-  unusable,
-  UNUSABLE,
-} from "./model";
+import { modelKey, portable, request, UNUSABLE } from "./model";
 import { startingMessages } from "./resume";
-import { declareTool, result } from "./tools";
+import { MAX_DISCARDED, runSteps, SizedRequests, toolMessage } from "./steps";
+import { declareTool } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
-/** Cut-off or unreadable steps in one run before it stops trying. */
-const MAX_DISCARDED = 3;
 
 /**
  * The message with its files before it: a question about long material reads best after it. Only
@@ -72,6 +61,7 @@ function requestMessage(text: string, attachment?: ChatAttachment): UserModelMes
  * the base64 transport as prompt text or checkpoint content. */
 function measureConversation(
   options: ModelStepOptions,
+  instructions: string,
   tools: ToolSet,
   messages: ModelMessage[],
   density: number,
@@ -88,7 +78,7 @@ function measureConversation(
       }),
     };
   });
-  const context = estimateContext(options, tools, text, density);
+  const context = estimateContext(options, instructions, tools, text, density);
   const vision = Math.ceil(images * 2048 * density);
   context.messages += vision;
   context.used += vision;
@@ -206,7 +196,6 @@ export async function answer(input: ConversationOptions) {
   let finishReason: string | undefined;
   const options: ModelStepOptions = {
     model: input.model,
-    system: "",
     signal,
     effort: input.effort,
     contextBudget: input.contextBudget,
@@ -248,14 +237,8 @@ export async function answer(input: ConversationOptions) {
     earlier,
   );
   const system = systemPrompt(turn, reading.length + acting.length > 0);
-  options.system = system;
   const declarations: ToolSet = Object.create(null) as ToolSet;
-  const tools = [...reading, ...acting].map((definition: AgentTool) =>
-    declareTool(declarations, definition, async (toolCallId, args) => {
-      const output = await definition.run(definition.schema.parse(args), toolCallId);
-      return result(output.content, output.isError);
-    }),
-  );
+  const tools = [...reading, ...acting].map((tool) => declareTool(declarations, tool));
   const actions = Object.fromEntries(acting.map(({ name }) => [name, declarations[name]!]));
   /** What the last step may still call. A turn in plan mode ends with a call, not with words. */
   const ending = turn.planning ? { [planTool]: declarations[planTool]! } : undefined;
@@ -273,7 +256,8 @@ export async function answer(input: ConversationOptions) {
   const history: ChatMessage[] = transcript.parse(input.history ?? []);
   history.push({ role: "user", content: prompt });
   await repo.checkAccess();
-  await compactHistory(options, history, usage, estimateContext(options, declarations, history));
+  const size = estimateContext(options, system, declarations, history);
+  await compactHistory(options, history, usage, size);
 
   let messages = startingMessages({
     execution,
@@ -296,8 +280,7 @@ export async function answer(input: ConversationOptions) {
     checkpoint?.steps ??
     Math.max(0, (checkpoint?.timing.modelMs?.length ?? 0) - Number(editChecked));
   let discarded = 0;
-  /** The provider's count of a request, for each token estimated. Code holds more than prose. */
-  let density = 1;
+  const requests = new SizedRequests();
   let selecting = false;
   let reply: ReturnType<typeof splitReply> = { text: "" };
 
@@ -305,13 +288,7 @@ export async function answer(input: ConversationOptions) {
   async function fit(instructions: string, available: ToolSet | undefined) {
     const context = makeRoom(
       messages,
-      () =>
-        measureConversation(
-          { ...options, system: instructions },
-          available ?? {},
-          messages,
-          density,
-        ),
+      () => measureConversation(options, instructions, available ?? {}, messages, requests.density),
       useSkillTool,
     );
     await input.onContext?.(context);
@@ -340,7 +317,7 @@ export async function answer(input: ConversationOptions) {
           messages = portable(messages);
           options.model = model;
           // It counts tokens in its own way.
-          density = 1;
+          requests.density = 1;
         }
         if (effort) options.effort = effort;
         progress.steered = true;
@@ -361,7 +338,6 @@ export async function answer(input: ConversationOptions) {
     const last = !available || available === ending;
     const instructions =
       system + stepNotice({ tools: !!tools.length, last, planning: !!available, exhausted });
-    let context = await fit(instructions, available);
 
     let output = "";
     let sent = 0;
@@ -395,36 +371,27 @@ export async function answer(input: ConversationOptions) {
       messages.push({ role: "user", content: STEP_DISCARDED + " " + why });
       return undefined;
     }
-    const send = (): ReturnType<typeof request> =>
-      request(options, instructions, messages, usage, outputRoom(context), available, {
-        async onText(delta) {
-          if (delta.trim()) timing.firstAnswerMs ??= elapsed();
-          output += delta;
-          if (streams() && (Date.now() - shown >= 60 || output.length - sent >= 1024))
-            await flush(splitReply(output, false).text);
-        },
-        onFirstOutput() {
-          timing.firstTokenMs ??= elapsed();
-        },
-        onToolInput: writing?.onInput,
-        onToolCall: checklist?.onCall,
-      }).catch(async (error: unknown) => {
-        if (!(error instanceof ContextOverflow) || context.used >= context.limit) throw error;
-        // It held more than estimated. Counted as full, it goes again without its oldest results.
-        density *= context.limit / context.used;
-        context = await fit(instructions, available);
-        return send();
-      });
-    const response = await send().catch((error: unknown) => {
-      const code = unusable(error);
-      if (code) return code;
-      throw error;
-    });
+    const response = await requests.send(
+      () => fit(instructions, available),
+      (context) =>
+        request(options, instructions, messages, usage, outputRoom(context), available, {
+          async onText(delta) {
+            if (delta.trim()) timing.firstAnswerMs ??= elapsed();
+            output += delta;
+            if (streams() && (Date.now() - shown >= 60 || output.length - sent >= 1024))
+              await flush(splitReply(output, false).text);
+          },
+          onFirstOutput() {
+            timing.firstTokenMs ??= elapsed();
+          },
+          onToolInput: writing?.onInput,
+          onToolCall: checklist?.onCall,
+        }),
+    );
     if (typeof response === "string") return discard(response);
     reply = turn.setup ? { text: output } : splitReply(output, true);
     if (streams()) await flush(reply.text);
-    const { stopReason, content, usage: counted } = await response.result();
-    density = Math.max(1, (density * (counted.input + counted.cacheRead)) / context.used);
+    const { stopReason, content } = await response.result();
     const text = reply.text.trim();
     if (stopReason === "length") return discard("output_limit");
     if (stopReason === "stop" && !text) return discard("incomplete_answer");
@@ -442,50 +409,27 @@ export async function answer(input: ConversationOptions) {
     return response;
   }
 
-  await runAgentLoop(
-    [{ role: "user", content: prompt, timestamp: Date.now() }],
-    { messages: [], tools },
-    {
-      model: descriptor,
-      convertToLlm: () => [],
-      toolExecution: "parallel",
-      async finishTurn({ toolResults }) {
-        await writing?.settle();
-        const target = selecting || progress.steered ? undefined : repo.discovery?.workIn;
-        if (target && input.selectTarget) {
-          selecting = true;
-          if (await input.selectTarget(target)) return { action: "end" };
-        }
-        if ((prepare && progress.offer) || progress.plan) return { action: "end" };
-        const waits = !!progress.pending || !!progress.publishing;
-        // What the run stops for is answered once it goes on. A checklist beside it has its answer.
-        const results = waits
-          ? toolResults.filter((t) => t.toolName === checklistTool)
-          : toolResults;
-        if (results.length)
-          messages.push({
-            role: "tool",
-            content: results.map((t) => ({
-              type: "tool-result",
-              toolCallId: t.toolCallId,
-              toolName: t.toolName,
-              output: { type: t.isError ? "error-text" : "text", value: contentText(t.content) },
-            })),
-          });
-        return waits || !results.length ? { action: "end" } : undefined;
-      },
-    },
-    () => {
-      repo.checkReporting();
-    },
+  await runSteps({
+    prompt,
+    tools,
     signal,
-    async () => {
-      for (;;) {
-        const response = await step();
-        if (response) return response;
+    step,
+    onEvent: () => repo.checkReporting(),
+    async finishTurn({ toolResults }) {
+      await writing?.settle();
+      const target = selecting || progress.steered ? undefined : repo.discovery?.workIn;
+      if (target && input.selectTarget) {
+        selecting = true;
+        if (await input.selectTarget(target)) return { action: "end" };
       }
+      if ((prepare && progress.offer) || progress.plan) return { action: "end" };
+      const waits = !!progress.pending || !!progress.publishing;
+      // What the run stops for is answered once it goes on. A checklist beside it has its answer.
+      const results = waits ? toolResults.filter((t) => t.toolName === checklistTool) : toolResults;
+      if (results.length) messages.push(toolMessage(results));
+      return waits || !results.length ? { action: "end" } : undefined;
     },
-  );
+  });
   signal.throwIfAborted();
   await repo.checkAccess();
   timing.repository =

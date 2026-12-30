@@ -205,7 +205,7 @@ function Signed({
       jiraDemo: identity.jiraDemo,
       gitlabAvailable: identity.gitlabAvailable,
       reviewsAvailable: identity.reviewsAvailable,
-      ...clients,
+      client: clients.client,
       signOut: token
         ? () => {
             // Revoked at the API too, so the token is worthless once it leaves this browser.

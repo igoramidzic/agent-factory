@@ -1,20 +1,13 @@
-import type { AddressInfo } from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import { createAccountClient, ApiError, createClient, type AgentFactoryClient } from "@af/client";
-import {
-  initialState,
-  loadEnv,
-  taskUpdateSchema,
-  type EventDto,
-  type FactoryConfig,
-  type ChatTurn,
-} from "@af/core";
-import { syncCatalog } from "@af/db";
+import { initialState, loadEnv, taskUpdateSchema, type EventDto, type ChatTurn } from "@af/core";
 import { createModelRegistry } from "@af/models";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { promptOf, ScriptedModel } from "@af/core/testing";
 import { startConversations } from "../src/conversations";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createGitHubConnect } from "../src/github";
 import { buildApp } from "../src/app";
 import { titleOptions } from "../src/bootstrap";
@@ -25,41 +18,27 @@ import {
   generateToken,
   hashToken,
 } from "../src/auth";
+import { loadCatalog, serve, signIn, testDatabase, tokenFor } from "./fixture";
 
-const catalog: FactoryConfig = {
-  version: 1,
-  defaults: { scmProvider: "gitlab" },
+const catalog = {
   users: [
-    { email: "ada@example.com", name: "Ada", admin: false, scm: { gitlab: "ada" } },
-    { email: "eve@example.com", name: "Eve", admin: false, scm: {} },
-    { email: "root@example.com", name: "Root", admin: true, scm: {} },
+    { email: "ada@example.com", name: "Ada", scm: { gitlab: "ada" } },
+    { email: "eve@example.com", name: "Eve" },
+    { email: "root@example.com", name: "Root", admin: true },
   ],
   tlas: [
     {
       key: "PAY",
       name: "Payments",
       description: "Money in and out",
-      submission: "members",
       members: ["ada@example.com"],
-      repos: [
-        {
-          name: "ledger",
-          slug: "acme/ledger",
-          description: "",
-          aliases: ["books"],
-          readOnly: false,
-        },
-      ],
+      repos: [{ name: "ledger", slug: "acme/ledger", aliases: ["books"] }],
     },
     {
       key: "OPS",
       name: "Operations",
-      description: "",
-      submission: "members",
       members: [],
-      repos: [
-        { name: "runbooks", slug: "acme/runbooks", description: "", aliases: [], readOnly: false },
-      ],
+      repos: [{ name: "runbooks", slug: "acme/runbooks" }],
     },
   ],
 };
@@ -95,9 +74,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   let adaToken: string;
 
   async function clientFor(email: string): Promise<{ client: AgentFactoryClient; token: string }> {
-    const user = await db.store.findUserByEmail(email);
-    const token = generateToken();
-    await db.store.createApiToken({ userId: user!.id, name: "test", tokenHash: hashToken(token) });
+    const token = await tokenFor(db.store, email);
     return { client: createClient({ baseUrl, token }), token };
   }
 
@@ -122,7 +99,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+    await loadCatalog(db.pool, catalog);
     app = await buildApp({
       store: db.store,
       auth: createAuthProvider("token", db.store),
@@ -130,8 +107,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       pingIntervalMs: 200,
       gitlabUrl: "https://gitlab.example.test/code/",
     });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
     ({ client: ada, token: adaToken } = await clientFor("ada@example.com"));
     ({ client: eve } = await clientFor("eve@example.com"));
     ({ client: root } = await clientFor("root@example.com"));
@@ -272,42 +248,33 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   it("publishes approved models, pins the default and rejects unlisted selections", async () => {
     const taskModels = { available: ["gemini-a", "claude-b"], default: "claude-b" };
-    const service = await buildApp({
-      store: db.store,
-      auth: createTokenAuth(db.store),
-      taskModels,
-    });
+    const baseUrl = await serve(db.store, { taskModels });
     const work = { repo: "books", prompt: "Fix the issue" };
-    try {
-      const baseUrl = await service.listen({ host: "127.0.0.1", port: 0 });
-      const client = createClient({ baseUrl, token: adaToken });
-      expect((await client.catalog()).taskModels).toEqual(taskModels);
-      expect(await status(ada.createTask({ ...work, model: "gemini-a" }))).toBe(400);
-      expect(await status(client.createTask({ ...work, model: "anthropic:unknown" }))).toBe(400);
-      const first = await client.createTask(work);
-      expect(first.model).toBe("claude-b");
-      await client.deleteTask(first.id);
-      const request = { ...work, model: "gemini-a", requestId: crypto.randomUUID() };
-      const task = await client.createTask(request);
-      expect((await client.getTask(task.id)).model).toBe("gemini-a");
-      expect((await db.store.getTask(task.id))?.options.model).toBe("gemini-a");
-      expect((await client.createTask(request)).id).toBe(task.id);
-      expect(await status(client.createTask({ ...request, model: "claude-b" }))).toBe(409);
-      expect(await status(client.createTask({ ...request, effort: "high" }))).toBe(409);
-      await client.deleteTask(task.id);
-      const thorough = await client.createTask({ ...work, model: "gemini-a", effort: "high" });
-      expect(thorough.effort).toBe("high");
-      expect((await db.store.getTask(thorough.id))?.options).toMatchObject({
-        model: "gemini-a",
-        effort: "high",
-      });
-      expect(
-        await status(client.createTask({ ...work, effort: "extreme" as unknown as "high" })),
-      ).toBe(400);
-      await client.deleteTask(thorough.id);
-    } finally {
-      await service.close();
-    }
+    const client = createClient({ baseUrl, token: adaToken });
+    expect((await client.catalog()).taskModels).toEqual(taskModels);
+    expect(await status(ada.createTask({ ...work, model: "gemini-a" }))).toBe(400);
+    expect(await status(client.createTask({ ...work, model: "anthropic:unknown" }))).toBe(400);
+    const first = await client.createTask(work);
+    expect(first.model).toBe("claude-b");
+    await client.deleteTask(first.id);
+    const request = { ...work, model: "gemini-a", requestId: crypto.randomUUID() };
+    const task = await client.createTask(request);
+    expect((await client.getTask(task.id)).model).toBe("gemini-a");
+    expect((await db.store.getTask(task.id))?.options.model).toBe("gemini-a");
+    expect((await client.createTask(request)).id).toBe(task.id);
+    expect(await status(client.createTask({ ...request, model: "claude-b" }))).toBe(409);
+    expect(await status(client.createTask({ ...request, effort: "high" }))).toBe(409);
+    await client.deleteTask(task.id);
+    const thorough = await client.createTask({ ...work, model: "gemini-a", effort: "high" });
+    expect(thorough.effort).toBe("high");
+    expect((await db.store.getTask(thorough.id))?.options).toMatchObject({
+      model: "gemini-a",
+      effort: "high",
+    });
+    expect(
+      await status(client.createTask({ ...work, effort: "extreme" as unknown as "high" })),
+    ).toBe(400);
+    await client.deleteTask(thorough.id);
   });
 
   it("streams the service title while still queued without blocking creation or exposing it to others", async () => {
@@ -327,16 +294,13 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         return response;
       },
     });
-    const service = await buildApp({
-      store: db.store,
-      auth: createTokenAuth(db.store),
+    const baseUrl = await serve(db.store, {
       ticketPattern: "#\\d+",
       ...titleOptions(env, db.store, models),
     });
     const abort = new AbortController();
     try {
-      const url = await service.listen({ host: "127.0.0.1", port: 0 });
-      const client = createClient({ baseUrl: url, token: adaToken });
+      const client = createClient({ baseUrl, token: adaToken });
       const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
       expect((await feed.next()).value).toEqual({ kind: "sync" });
       const request = {
@@ -368,7 +332,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     } finally {
       respond(new Response(null, { status: 503 }));
       abort.abort();
-      await service.close();
     }
   });
 
@@ -385,14 +348,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         ANTHROPIC_API_KEY: "test",
       });
       const fetch = vi.fn<typeof globalThis.fetch>(() => response);
-      const service = await buildApp({
-        store: db.store,
-        auth: createTokenAuth(db.store),
+      const baseUrl = await serve(db.store, {
         ...(kind === "repository" && { taskModels: { available: [selected], default: selected } }),
         ...titleOptions(env, db.store, createModelRegistry(env, { fetch })),
       });
       try {
-        const baseUrl = await service.listen({ host: "127.0.0.1", port: 0 });
         const client = createClient({ baseUrl, token: adaToken });
         const prompt = "How do payment retreis work?";
         const request = {
@@ -450,7 +410,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         await client.deleteTask(chat.id);
       } finally {
         respond(new Response(null, { status: 503 }));
-        await service.close();
       }
     },
   );
@@ -461,20 +420,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       const env = loadEnv({ AF_PROFILE: "local", AF_TITLE_MODEL });
       const titles = titleOptions(env, db.store, createModelRegistry(env));
       expect(Boolean(titles.titleModel)).toBe(AF_TITLE_MODEL !== "off");
-      const service = await buildApp({
-        store: db.store,
-        auth: createTokenAuth(db.store),
-        ...titles,
-      });
-      const result = await service.inject({
-        method: "POST",
-        url: "/v1/tasks",
-        headers: { authorization: `Bearer ${adaToken}` },
-        payload: { repo: "books", prompt: "Please fix rounding." },
-      });
-      await service.close();
-      expect(result.statusCode).toBe(201);
-      const id = result.json<{ id: string }>().id;
+      const client = createClient({ baseUrl: await serve(db.store, titles), token: adaToken });
+      const { id } = await client.createTask({ repo: "books", prompt: "Please fix rounding." });
       expect((await db.store.getTask(id))?.title).toBe("Fix rounding");
       await ada.deleteTask(id);
     },
@@ -497,16 +444,16 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       auth: createTokenAuth(db.store),
       ...titleOptions(env, db.store, models),
     });
-    const result = await service.inject({
-      method: "POST",
-      url: "/v1/tasks",
-      headers: { authorization: `Bearer ${adaToken}` },
-      payload: { repo: "books", prompt: "PAY-77\n### Please fix rounding." },
+    const client = createClient({
+      baseUrl: await service.listen({ host: "127.0.0.1", port: 0 }),
+      token: adaToken,
     });
+    const prompt = "PAY-77\n### Please fix rounding.";
+    const { id } = await client.createTask({ repo: "books", prompt });
+    // Waits for the title, which is asked for in the background.
     await service.close();
-    expect(result.statusCode).toBe(201);
     expect(calls).toBe(1);
-    const task = await db.store.getTask(result.json<{ id: string }>().id);
+    const task = await db.store.getTask(id);
     expect(task).toMatchObject({ title: "PAY-77 - Fix rounding", status: "queued" });
     await ada.deleteTask(task!.id);
   });
@@ -560,18 +507,9 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("keeps task threads private", async () => {
-    const open = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
     const abort = new AbortController();
     try {
-      await open.listen({ host: "127.0.0.1", port: 0 });
-      const at = `http://127.0.0.1:${(open.server.address() as AddressInfo).port}`;
-      const as = async (email: string) =>
-        createClient({ baseUrl: at, token: (await clientFor(email)).token });
-      const [owner, other, admin] = [
-        await as("ada@example.com"),
-        await as("eve@example.com"),
-        await as("root@example.com"),
-      ];
+      const [owner, other, admin] = [ada, eve, root];
       const feed = admin
         .streamTaskUpdates(AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]))
         [Symbol.asyncIterator]();
@@ -650,7 +588,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       await admin.deleteTask(mine.id);
     } finally {
       abort.abort();
-      await open.close();
     }
   });
 
@@ -704,11 +641,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     ] as const)
       expect(await status(ada.sendMessage(id, { text: "Go on", ...message }))).toBe(code);
 
-    await syncCatalog(
-      db.pool,
-      { ...catalog, tlas: catalog.tlas.map((tla) => ({ ...tla, members: [] })) },
-      { scmProvider: "gitlab" },
-    );
+    const nobody = catalog.tlas.map((tla) => ({ ...tla, members: [] }));
+    await loadCatalog(db.pool, { ...catalog, tlas: nobody });
     try {
       const turn = { intent: "ask" } as const;
       await expect(ada.sendMessage(id, { text: "Go on", requestId, turn })).rejects.toMatchObject({
@@ -716,7 +650,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         message: "Repository access is unavailable.",
       });
     } finally {
-      await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+      await loadCatalog(db.pool, catalog);
     }
     expect((await ada.listEvents(id)).events.map(({ type }) => type)).toEqual(["task.created"]);
     await ada.deleteTask(id);
@@ -1119,7 +1053,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+    await loadCatalog(db.pool, catalog);
     app = await buildApp({
       store: db.store,
       auth: createAuthProvider("local", db.store, { email: "me@laptop.test", displayName: "Me" }),
@@ -1137,11 +1071,8 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
         },
       }),
     });
-    await app.listen({ host: "127.0.0.1", port: 0 });
     // No token at all.
-    client = createClient({
-      baseUrl: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
-    });
+    client = createClient({ baseUrl: await app.listen({ host: "127.0.0.1", port: 0 }) });
   });
 
   afterAll(async () => {
@@ -1189,7 +1120,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
   });
 
   it("answers using a saved GitHub selection with GitLab disabled and no provider tools", async () => {
-    const localDb = await createTestDatabase();
+    const localDb = await testDatabase();
     const lookup = vi.fn(async (slug: string) => ({
       slug,
       description: "",
@@ -1207,41 +1138,32 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       }),
     });
     const scripted = new ScriptedModel(() => [[{ text: "Hello" }]]);
-    const close = await startConversations(
-      localDb.store,
-      scripted,
-      loadEnv({ AF_PROFILE: "local" }),
-      vi.fn(),
-    );
-    try {
-      const api = createClient({ baseUrl: await local.listen({ host: "127.0.0.1", port: 0 }) });
-      const ref = await api.addGitHubRepo("chat/test");
-      lookup.mockClear();
-      const chat = await api.createConversation({
-        ...ref,
-        prompt: "Hi",
-        requestId: crypto.randomUUID(),
-      });
-      await vi.waitFor(async () => expect((await api.getTask(chat.id)).status).toBe("completed"), {
-        timeout: 5000,
-      });
-      // Sub-agents, documents and memory are all a chat without a repository has.
-      expect(scripted.requests[0]?.tools).toEqual([
-        { name: "spawn_agent" },
-        { name: "message_agent" },
-        { name: "write_document" },
-        { name: "edit_document" },
-        { name: "read_document" },
-        { name: "update_checklist" },
-        { name: "update_memory" },
-      ]);
-      expect(lookup).not.toHaveBeenCalled();
-      await api.deleteTask(chat.id);
-    } finally {
-      await close();
-      await local.close();
-      await localDb.cleanup();
-    }
+    onTestFinished(() => local.close());
+    const settings = loadEnv({ AF_PROFILE: "local" });
+    onTestFinished(await startConversations(localDb.store, scripted, settings, vi.fn()));
+    const api = createClient({ baseUrl: await local.listen({ host: "127.0.0.1", port: 0 }) });
+    const ref = await api.addGitHubRepo("chat/test");
+    lookup.mockClear();
+    const chat = await api.createConversation({
+      ...ref,
+      prompt: "Hi",
+      requestId: crypto.randomUUID(),
+    });
+    await vi.waitFor(async () => expect((await api.getTask(chat.id)).status).toBe("completed"), {
+      timeout: 5000,
+    });
+    // Sub-agents, documents and memory are all a chat without a repository has.
+    expect(scripted.requests[0]?.tools).toEqual([
+      { name: "spawn_agent" },
+      { name: "message_agent" },
+      { name: "write_document" },
+      { name: "edit_document" },
+      { name: "read_document" },
+      { name: "update_checklist" },
+      { name: "update_memory" },
+    ]);
+    expect(lookup).not.toHaveBeenCalled();
+    await api.deleteTask(chat.id);
   });
 
   it("treats every request as the one local user, who may use every TLA", async () => {
@@ -1332,60 +1254,47 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
 
 describe.skipIf(!hasTestDatabase)("event streams", () => {
   it("ends a stream whose client left while its task was being looked up", async () => {
-    const db = await createTestDatabase();
-    const user = await db.store.upsertUser({
+    const { store } = await testDatabase();
+    const user = await store.upsertUser({
       email: "gone@example.com",
       displayName: "Gone",
       isAdmin: false,
       scmLogins: {},
     });
-    const token = generateToken();
-    await db.store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
-    const task = await db.store.createTask({
+    const token = await tokenFor(store, user.email);
+    const task = await store.createTask({
       requesterId: user.id,
       prompt: "p",
       title: "p",
       options: {},
     });
-    // A slow lookup, and a count of the reads a live stream makes on every ping.
-    let reads = 0;
-    const store = new Proxy(db.store, {
-      get(target, key) {
-        if (key === "getTaskForUser") {
-          return async (taskId: string, userId: string) => {
-            await new Promise((resolve) => setTimeout(resolve, 300));
-            return target.getTaskForUser(taskId, userId);
-          };
-        }
-        if (key === "listEvents") {
-          return (taskId: string, after: number, limit: number) => {
-            reads += 1;
-            return target.listEvents(taskId, after, limit);
-          };
-        }
-        const value: unknown = Reflect.get(target, key, target);
-        return typeof value === "function" ? (value as () => unknown).bind(target) : value;
-      },
+    let found!: () => void;
+    const held = new Promise<void>((resolve) => {
+      found = resolve;
     });
-    const app = await buildApp({ store, auth: createTokenAuth(db.store), pingIntervalMs: 50 });
-    try {
-      await app.listen({ host: "127.0.0.1", port: 0 });
-      const abort = new AbortController();
-      const request = fetch(
-        `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/v1/tasks/${task.id}/events/stream`,
-        { headers: { authorization: `Bearer ${token}` }, signal: abort.signal },
-      ).catch(() => null);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      abort.abort();
-      await request;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const settled = reads;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(reads).toBe(settled);
-    } finally {
-      await app.close();
-      await db.cleanup();
-    }
+    const find = store.getTaskForUser.bind(store);
+    const lookup = vi.spyOn(store, "getTaskForUser").mockImplementation(async (...args) => {
+      await held;
+      return find(...args);
+    });
+    const app = await buildApp({ store, auth: createTokenAuth(store), pingIntervalMs: 50 });
+    onTestFinished(() => app.close());
+    const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    const abort = new AbortController();
+    const request = fetch(`${baseUrl}/v1/tasks/${task.id}/events/stream`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: abort.signal,
+    }).catch(() => null);
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled());
+    abort.abort();
+    await request;
+    const connections = promisify(app.server.getConnections.bind(app.server));
+    await expect.poll(() => connections()).toBe(0);
+    // A stream reads the events when it starts and again on every ping.
+    const reads = vi.spyOn(store, "listEvents");
+    found();
+    await wait(300);
+    expect(reads).not.toHaveBeenCalled();
   });
 });
 
@@ -1399,10 +1308,15 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
   const warn = vi.fn();
   const models = new ScriptedModel((run) => [[{ text: "Answer " }, { text: String(run) }]]);
   const settings = loadEnv({ AF_CONVERSATION_MAX: "1" });
-  let stop: (() => Promise<void>) | undefined;
+  /** Answers chats until the test ends, or until the function this returns is called. */
+  async function answer(models: ScriptedModel, report = warn) {
+    const stop = await startConversations(db.store, models, settings, report);
+    onTestFinished(stop);
+    return stop;
+  }
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+    await loadCatalog(db.pool, catalog);
     app = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
@@ -1410,21 +1324,10 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       maxActiveTasks: 1,
     });
     const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-    async function client(email: string) {
-      const user = await db.store.findUserByEmail(email);
-      const token = generateToken();
-      await db.store.createApiToken({
-        userId: user!.id,
-        name: "test",
-        tokenHash: hashToken(token),
-      });
-      return createClient({ baseUrl, token });
-    }
-    owner = await client("ada@example.com");
-    other = await client("root@example.com");
+    owner = await signIn(db.store, baseUrl, "ada@example.com");
+    other = await signIn(db.store, baseUrl, "root@example.com");
   });
   afterAll(async () => {
-    await stop?.();
     await app.close();
     await db.cleanup();
   });
@@ -1456,59 +1359,56 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       (e) => e.type === "message.queued",
     )!.seq;
     await owner.actOnQueuedMessage(id, { seq, action: "remove" });
-    stop = await startConversations(db.store, worker, settings, warn);
-    try {
-      await wait(2);
-      expect(worker.requests[0]?.model).toBe("first");
-      expect(worker.requests[1]).toMatchObject({ model: "second", reasoning: "high" });
-      expect(JSON.stringify(worker.requests[1]?.messages)).toContain("Reply 1");
-      expect(await owner.getTask(id)).toMatchObject({ model: "second", effort: "high" });
-      expect(
-        await status(
-          owner.sendMessage(id, { ...follow, turn: { ...follow.turn, model: "unknown" } }),
-        ),
-      ).toBe(400);
-      const light = { intent: "ask", effort: "low" } as const;
-      await owner.sendMessage(id, { text: "Briefly", turn: light, requestId: crypto.randomUUID() });
-      await wait(3);
-      expect(worker.requests[2]).toMatchObject({ model: "second", reasoning: "low" });
-      const back = {
-        ...follow,
-        requestId: crypto.randomUUID(),
-        turn: { intent: "ask", model: "first" },
-      } as const;
-      await owner.sendMessage(id, back);
-      await owner.sendMessage(id, back);
-      expect(await status(owner.sendMessage(id, { ...back, turn: light }))).toBe(409);
-      await wait(4);
-      expect(worker.requests[3]).toMatchObject({ model: "first", reasoning: "low" });
-      const messages = (await owner.listEvents(id)).events.filter((e) => e.type === "user.message");
-      expect(messages).toHaveLength(3);
-      expect(messages[0]?.payload).toMatchObject({
-        previousModel: "first",
-        model: "second",
-        queuedCount: 1,
-      });
-      expect(messages[1]?.payload).not.toHaveProperty("previousModel");
-      expect(messages[1]?.payload).toMatchObject({ previousEffort: "high", effort: "low" });
-      expect(messages[2]?.payload).not.toHaveProperty("previousEffort");
-      expect(messages[2]?.payload).toMatchObject({ previousModel: "second", model: "first" });
-      await owner.deleteTask(id);
-    } finally {
-      await stop();
-      stop = undefined;
-    }
+    await answer(worker);
+    await wait(2);
+    expect(worker.requests[0]?.model).toBe("first");
+    expect(worker.requests[1]).toMatchObject({ model: "second", reasoning: "high" });
+    expect(JSON.stringify(worker.requests[1]?.messages)).toContain("Reply 1");
+    expect(await owner.getTask(id)).toMatchObject({ model: "second", effort: "high" });
+    expect(
+      await status(
+        owner.sendMessage(id, { ...follow, turn: { ...follow.turn, model: "unknown" } }),
+      ),
+    ).toBe(400);
+    const light = { intent: "ask", effort: "low" } as const;
+    await owner.sendMessage(id, { text: "Briefly", turn: light, requestId: crypto.randomUUID() });
+    await wait(3);
+    expect(worker.requests[2]).toMatchObject({ model: "second", reasoning: "low" });
+    const back = {
+      ...follow,
+      requestId: crypto.randomUUID(),
+      turn: { intent: "ask", model: "first" },
+    } as const;
+    await owner.sendMessage(id, back);
+    await owner.sendMessage(id, back);
+    expect(await status(owner.sendMessage(id, { ...back, turn: light }))).toBe(409);
+    await wait(4);
+    expect(worker.requests[3]).toMatchObject({ model: "first", reasoning: "low" });
+    const messages = (await owner.listEvents(id)).events.filter((e) => e.type === "user.message");
+    expect(messages).toHaveLength(3);
+    expect(messages[0]?.payload).toMatchObject({
+      previousModel: "first",
+      model: "second",
+      queuedCount: 1,
+    });
+    expect(messages[1]?.payload).not.toHaveProperty("previousModel");
+    expect(messages[1]?.payload).toMatchObject({ previousEffort: "high", effort: "low" });
+    expect(messages[2]?.payload).not.toHaveProperty("previousEffort");
+    expect(messages[2]?.payload).toMatchObject({ previousModel: "second", model: "first" });
+    await owner.deleteTask(id);
   });
 
   it("answers soon after a chat that was being written when its turn was claimed", async () => {
     const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
+    // Once nothing answers any more.
+    onTestFinished(() => owner.deleteTask(id));
     // Holds the chat as a message being saved does.
     const writer = await db.pool.connect();
     try {
       await writer.query("BEGIN");
       await writer.query("SELECT 1 FROM tasks WHERE id=$1 FOR UPDATE", [id]);
       const claim = vi.spyOn(db.store, "claimConversation");
-      stop = await startConversations(db.store, new ScriptedModel(() => []), settings, warn);
+      await answer(new ScriptedModel(() => []));
       await vi.waitFor(() => expect(claim).toHaveBeenCalled());
       expect(await claim.mock.results[0]!.value).toBeNull();
       await writer.query("COMMIT");
@@ -1519,9 +1419,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     } finally {
       vi.restoreAllMocks();
       writer.release();
-      await stop?.();
-      stop = undefined;
-      await owner.deleteTask(id).catch(() => {});
     }
   });
 
@@ -1541,7 +1438,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     expect(await status(other.sendMessage(chat.id, { text: "hello" }))).toBe(404);
     expect((await other.listTasks()).tasks).toEqual([]);
 
-    stop = await startConversations(store, models, settings, warn);
+    const stop = await answer(models);
     const signal = AbortSignal.timeout(10000);
     let cursor = 0;
     for await (const event of owner.streamEvents(chat.id, { signal })) {
@@ -1564,7 +1461,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     await owner.sendMessage(chat.id, message);
     await owner.sendMessage(chat.id, message);
     expect(await status(owner.sendMessage(chat.id, { ...message, text: "different" }))).toBe(409);
-    stop = await startConversations(store, models, settings, warn);
+    await answer(models);
     await vi.waitFor(
       async () =>
         expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns: 2 }),
@@ -1597,13 +1494,10 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     });
     await other.cancel(own.id);
     await feed.return?.();
-    await stop();
-    stop = undefined;
   }, 15000);
   it.each(["fails", "is stopped", "fails on the first message"])(
     "still knows what was asked after a turn %s",
     async (how) => {
-      const { store } = db;
       const ask = "WRITE_TESTS for the ledger";
       let broken = true;
       const worker = new ScriptedModel((_, r) =>
@@ -1618,7 +1512,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       const send = (id: string, text: string) =>
         owner.sendMessage(id, { text, requestId: crypto.randomUUID() });
       const warn = vi.fn();
-      stop = await startConversations(store, worker, settings, warn);
+      const stop = await answer(worker, warn);
       const first = how === "fails on the first message";
       const { id } = await owner.createConversation({
         prompt: first ? ask : "Explain the ledger",
@@ -1630,7 +1524,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
         await send(id, ask);
         await owner.cancel(id);
         await until(id, "cancelled");
-        stop = await startConversations(store, worker, settings, warn);
+        await answer(worker, warn);
       } else if (!first) {
         await send(id, ask);
         await until(id, "failed");
@@ -1651,8 +1545,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       );
       expect(JSON.stringify(seen)).toContain(how === "is stopped" ? "stopped" : "cut off");
       await owner.deleteTask(id);
-      await stop();
-      stop = undefined;
     },
   );
   it("keeps the request of a turn that was given up after repeated crashes", async () => {
@@ -1686,7 +1578,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       return [[{ text: "Too late" }]];
     });
     const warn = vi.fn();
-    stop = await startConversations(db.store, worker, settings, warn);
+    await answer(worker, warn);
     try {
       const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
       await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("failed"));
@@ -1695,8 +1587,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       await owner.deleteTask(id);
     } finally {
       timeout.mockRestore();
-      await stop();
-      stop = undefined;
     }
   });
   it("stops an in-flight answer, resumes from saved context and keeps failures private", async () => {
@@ -1721,7 +1611,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       if (args[2].kind === "delta") await held;
       return ok;
     });
-    stop = await startConversations(store, workerModels, settings, warning);
+    await answer(workerModels, warning);
     try {
       const chat = await owner.createConversation({ ...input, requestId: crypto.randomUUID() });
       await vi.waitFor(() =>
@@ -1768,8 +1658,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     } finally {
       release();
       batch.mockRestore();
-      await stop();
-      stop = undefined;
     }
   });
 });

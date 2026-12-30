@@ -7,6 +7,10 @@ export const JOB = ["/index/job"];
 /** While a run goes on. */
 export const FOLLOW_MS = 1500;
 
+/** A run that was asked to stop has still something to put away. */
+export const goesOn = (job: Json<JobView> | undefined) =>
+  job?.state === "running" || job?.state === "stopping";
+
 /**
  * The run that this app started, with all that it wrote. Asks only for the lines that are new. A
  * deployment starts none.
@@ -26,7 +30,6 @@ export function useJob() {
         return get<JobView>("/index/job", {}, signal);
       return { ...view, lines: [...known, ...view.lines] };
     },
-    refetchInterval: ({ state: { data } }) =>
-      data?.state === "running" || data?.state === "stopping" ? FOLLOW_MS : LIVE_MS,
+    refetchInterval: ({ state: { data } }) => (goesOn(data) ? FOLLOW_MS : LIVE_MS),
   });
 }

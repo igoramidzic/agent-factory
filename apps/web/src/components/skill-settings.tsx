@@ -6,10 +6,11 @@ import { notice } from "@/lib/notice";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
 import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
 import { useNow } from "@/hooks/use-now";
-import { errorMessage, formatAge } from "@/lib/format";
+import { formatAge } from "@/lib/format";
 import { undoToast } from "@/lib/undo-toast";
 
 /** Makes a skill, or edits the one with this id. */
@@ -59,13 +60,8 @@ export function SkillDialog({
           onClose={onClose}
         />
       ) : skill.error ? (
-        <div className="grid justify-items-start gap-2 p-4">
-          <p role="alert" className="text-destructive">
-            {errorMessage(skill.error)}
-          </p>
-          <Button type="button" variant="outline" onClick={() => void skill.refetch()}>
-            Try again
-          </Button>
+        <div className="p-4">
+          <LoadError error={skill.error} retry={skill.refetch} />
         </div>
       ) : (
         <p role="status" className="p-4">
@@ -125,27 +121,21 @@ function SkillRow({
             <MessageSquarePlusIcon />
           </Link>
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        <IconButton
           title="Edit"
-          aria-label={"Edit skill: " + skill.name}
+          label={"Edit skill: " + skill.name}
           onClick={(event) => onEdit(event.currentTarget)}
         >
           <PencilIcon />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        </IconButton>
+        <IconButton
           title="Delete"
-          aria-label={"Delete skill: " + skill.name}
+          label={"Delete skill: " + skill.name}
           disabled={remove.isPending}
           onClick={() => void forget()}
         >
           <Trash2Icon />
-        </Button>
+        </IconButton>
       </div>
     </Row>
   );

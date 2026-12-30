@@ -2,7 +2,7 @@
 import type { EventDto } from "@af/core/api-contract";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "./dom";
+import { stubMedia } from "./dom";
 import { FOLD_MS, Timeline } from "../src/components/timeline";
 import { buildTimeline } from "../src/lib/timeline";
 
@@ -144,12 +144,7 @@ it("keeps the branch a task from before chats pushed in view, with its steps fol
 it.each(["opened later", "less motion"])("does not animate a finished turn: %s", (reason) => {
   const events = script(tool("a", "started"), tool("a", "finished"), completed("It is fixed."));
   if (reason === "less motion") {
-    vi.stubGlobal("matchMedia", (media: string) => ({
-      media,
-      matches: true,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
+    stubMedia(() => true);
     render(view(events.slice(0, 2), true)).rerender(view(events, false));
   } else render(view(events, false));
   expect(fold()).not.toBeNull();

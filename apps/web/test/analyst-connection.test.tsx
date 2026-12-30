@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
+import { stubApi } from "./api";
 import "./dom";
 
 afterEach(() => {
@@ -47,40 +48,28 @@ async function setup({
   silent = Promise.resolve<typeof pendingLogin | null>(null),
   callback = "?code=temporary&state=abc",
 } = {}) {
-  const api = vi.fn<typeof fetch>(async (url, options) => {
-    switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
-      case "/v1/me":
+  const api = stubApi({
+    "/v1/me": () =>
+      Response.json({
+        user: { id: userId, displayName: "Pat", email: "pat@example.org", isAdmin: false },
+        analyst: { connected, ...(root && { rootRedirectUri: location.origin + "/" }) },
+      }),
+    [route]: (options) => {
+      if (root && options?.method === "GET")
         return Response.json({
-          user: { id: userId, displayName: "Pat", email: "pat@example.org", isAdmin: false },
-          analyst: { connected, ...(root && { rootRedirectUri: location.origin + "/" }) },
+          clientId: "root-spa",
+          scope: "openid email",
+          authorizationEndpoint: "https://issuer.example.test/v1/authorize",
         });
-      case route:
-        if (root && options?.method === "GET")
-          return Response.json({
-            clientId: "root-spa",
-            scope: "openid email",
-            authorizationEndpoint: "https://issuer.example.test/v1/authorize",
-          });
-        if (mismatch)
-          return Response.json(
-            { error: { code: "analyst_identity", message: "private details" } },
-            { status: 403 },
-          );
-        if (options?.method === "POST" && status === 200) return Response.json({ ok: true });
-        return new Response("private details", { status: 403 });
-      case "/v1/tasks/stream":
-        return new Response('data: {"kind":"sync"}\n\n', {
-          headers: { "content-type": "text/event-stream" },
-        });
-      case "/v1/tasks":
-        return Response.json({ tasks: [] });
-      case "/v1/catalog":
-        return Response.json({ tlas: [] });
-      default:
-        return new Response(null, { status: 404 });
-    }
+      if (mismatch)
+        return Response.json(
+          { error: { code: "analyst_identity", message: "private details" } },
+          { status: 403 },
+        );
+      if (options?.method === "POST" && status === 200) return Response.json({ ok: true });
+      return new Response("private details", { status: 403 });
+    },
   });
-  vi.stubGlobal("fetch", api);
   localStorage.setItem("agent-factory.token", "af_verified");
   if (callback) sessionStorage.setItem("af.redirect-sign-in", JSON.stringify(pending));
   history.replaceState(null, "", "/" + callback);

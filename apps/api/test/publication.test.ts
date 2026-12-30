@@ -1,9 +1,6 @@
 import { createScmRegistry } from "@af/adapters";
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
-import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
-import { createClient } from "@af/client/browser";
 import {
   type Publication,
   type PublicationAction,
@@ -17,15 +14,12 @@ import { ScriptedModel } from "@af/core/testing";
 import { migrate } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
 import { openGitRepository } from "@af/scm-git";
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories, type ConversationRepositories } from "../src/repositories";
 import { publicationFixture } from "./publication-fixture";
+import { serve, signIn } from "./fixture";
 
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const close of cleanup.splice(0).reverse()) await close();
-});
 const limits = { max: 2, perUser: 2 };
 const branch = "agent-factory/sample";
 const prepare = (revision: string) => ({
@@ -57,13 +51,10 @@ const evidence: PublicationEvidence = {
 };
 async function setup(provider: "git" | "github" | "gitlab" = "git") {
   const f = await publicationFixture(provider);
-  cleanup.push(() => f.cleanup());
   const { store, owner } = f;
   const { id, draft } = await f.chat();
   const providers: string[] = [provider];
-  const app = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: providers },
     privateRepositories: (task, signal) => ({
       async authorize() {
@@ -75,16 +66,8 @@ async function setup(provider: "git" | "github" | "gitlab" = "git") {
       open: () => openGitRepository(f.path, f.sha, signal),
     }),
   });
-  cleanup.push(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-  async function client(name: string) {
-    const token = generateToken();
-    const user = (await store.findUserByEmail(name + "@example.com"))!;
-    await store.createApiToken({ userId: user.id, name, tokenHash: hashToken(token) });
-    return createClient({ token, baseUrl });
-  }
-  const api = await client("one");
-  const other = await client("two");
+  const api = await signIn(store, baseUrl, "one@example.com");
+  const other = await signIn(store, baseUrl, "two@example.com");
   const runner = store;
   const claim = async () => (await runner.claimWork("runner", 30000, limits))!.publication!;
   const update = (
@@ -170,7 +153,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", { timeout: 20_000 }, ()
         revision: { provider: "gitlab", ref: "main", sha },
       }),
     });
-    cleanup.push(await startConversations(store, models, env, vi.fn(), { repositories }));
+    onTestFinished(await startConversations(store, models, env, vi.fn(), { repositories }));
     // They did not say to open a request, so they would see it first.
     await api.sendMessage(id, {
       requestId: randomUUID(),

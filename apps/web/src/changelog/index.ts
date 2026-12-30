@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
+import { store, storedJson } from "@/lib/storage";
 
 export const KINDS = ["new", "improved", "fixed"] as const;
 
@@ -51,12 +52,8 @@ export function changelogKey(base: string, email: string) {
 
 /** The ids of the entries seen in this browser, or null when it has never shown any. */
 export function readSeen(key: string): string[] | null {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : null;
-  } catch {
-    return null;
-  }
+  const saved = storedJson(key);
+  return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : null;
 }
 
 /**
@@ -65,10 +62,7 @@ export function readSeen(key: string): string[] | null {
  */
 export function writeSeen(key: string, ids: readonly string[]): string[] {
   const all = [...new Set([...(readSeen(key) ?? []), ...ids])];
-  try {
-    localStorage.setItem(key, JSON.stringify(all));
-  } catch {
-    // Without storage they stay seen until the page is reloaded.
-  }
+  // Without storage they stay seen until the page is reloaded.
+  store(key, JSON.stringify(all));
   return all;
 }

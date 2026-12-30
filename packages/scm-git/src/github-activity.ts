@@ -7,12 +7,13 @@ import {
   type RequestActivity,
 } from "@af/core";
 import {
-  CONCLUSIONS,
+  checkOf,
   GitHubError,
   githubPost,
   githubProject,
   githubQuery,
   githubText,
+  stateOf,
   type CheckContext,
 } from "./github";
 
@@ -219,7 +220,7 @@ export async function readGitHubActivity(
     number: pr.number,
     title: pr.title,
     url: pr.url,
-    state: pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed",
+    state: stateOf(pr.state),
     draft: pr.isDraft,
     mine: mine(pr.author),
     sameRepo: !pr.isCrossRepository,
@@ -229,21 +230,8 @@ export async function readGitHubActivity(
     headAt: head?.committedDate ?? null,
     description: pr.body.slice(0, REQUEST_TEXT_LIMIT),
     checks: (head?.statusCheckRollup?.contexts.nodes ?? []).map((run) => {
-      const url = (run.__typename === "CheckRun" ? run.detailsUrl : run.targetUrl) ?? "";
-      return {
-        name: run.name ?? run.context ?? "",
-        status:
-          run.__typename === "CheckRun"
-            ? run.conclusion
-              ? (CONCLUSIONS[run.conclusion] ?? "failed")
-              : run.status === "IN_PROGRESS"
-                ? "running"
-                : "pending"
-            : (CONCLUSIONS[run.state ?? ""] ?? "pending"),
-        optional: false,
-        url: /^https?:\/\//.test(url) ? url : null,
-        log: log.exec(url)?.[1] ?? null,
-      };
+      const check = checkOf(run);
+      return { ...check, optional: false, log: log.exec(check.url ?? "")?.[1] ?? null };
     }),
     threads: pr.reviewThreads.nodes.flatMap((thread) => {
       const root = thread.root.nodes[0];
