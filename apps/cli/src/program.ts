@@ -13,7 +13,7 @@ import {
   listAllEvents,
   type AgentFactoryClient,
 } from "@af/client";
-import { TERMINAL_STATUSES, type CreateTaskRequest } from "@af/core";
+import { errorMessage, TERMINAL_STATUSES, type CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
 import { UsageError } from "./errors";
 import { followUpHint } from "./hints";
@@ -449,9 +449,7 @@ export function buildProgram(): Command {
             console.log(`Deleted ${short}  ${task.title}`);
           } catch (error) {
             failed++;
-            console.error(
-              `Could not delete ${short}: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            console.error(`Could not delete ${short}: ${errorMessage(error)}`);
           }
         }
         if (failed > 0) throw new Error(`${failed} task(s) were not deleted.`);
@@ -475,5 +473,5 @@ export function exitCodeFor(error: unknown): { code: number; message: string } {
     }
     return { code: 1, message: `${error.message}${hint}` };
   }
-  return { code: 1, message: error instanceof Error ? error.message : String(error) };
+  return { code: 1, message: errorMessage(error) };
 }

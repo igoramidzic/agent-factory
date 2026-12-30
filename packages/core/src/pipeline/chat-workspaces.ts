@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { errorMessage } from "../agent/loop";
 import {
   commandSchema,
   commitShaSchema,
@@ -238,8 +239,7 @@ const placeKey = ({ folder, repo, revision }: RepositoryCheckout) =>
 const now = () => Date.now();
 const elapsed = (start: number) => Math.max(0, Math.round(Date.now() - start));
 /** Sanitized for the log. */
-const text = (error: unknown) =>
-  sanitizeExecutionText(error instanceof Error ? error.message : String(error)).slice(0, 1000);
+const text = (error: unknown) => sanitizeExecutionText(errorMessage(error)).slice(0, 1000);
 
 /** How many files the drafts hold, with what a command left in place of what was there. */
 export const savedFiles = (checkouts: RepositoryCheckout[], left: SavedDrafts = []) =>

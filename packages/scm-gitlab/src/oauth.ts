@@ -8,7 +8,7 @@
  * that can be used once: refreshing gives a new pair and retires the old one.
  */
 
-import type { AccountStore, SecretBox } from "@af/core";
+import { errorMessage, type AccountStore, type SecretBox } from "@af/core";
 import { ScmError } from "./api";
 
 export interface GitLabOAuthClient {
@@ -55,7 +55,7 @@ async function tokenRequest(
     });
   } catch (error) {
     throw new ScmError(
-      `GitLab sign-in: could not reach ${endpoint} (${error instanceof Error ? error.message : String(error)}).`,
+      `GitLab sign-in: could not reach ${endpoint} (${errorMessage(error)}).`,
       undefined,
       { cause: error },
     );

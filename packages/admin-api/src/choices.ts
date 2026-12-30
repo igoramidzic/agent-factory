@@ -2,6 +2,7 @@
 
 import {
   covered,
+  errorMessage,
   namesNothing,
   repositoryChoice,
   type HostBrowser,
@@ -122,7 +123,7 @@ export function addChoices(
       } catch (error) {
         throw new Failed(
           `${HOSTS[provider]} did not list this. The log says why. You can still add a path by hand.`,
-          `Could not look around on ${HOSTS[provider]}: ${error instanceof Error ? error.message : String(error)}`,
+          `Could not look around on ${HOSTS[provider]}: ${errorMessage(error)}`,
         );
       }
     };

@@ -1,5 +1,6 @@
 /** Starts the job of the index where it is deployed: as a Cloud Run job, with its own account. */
 
+import { errorMessage } from "@af/core";
 import { Failed, Refused } from "../http";
 import type { Database } from "../database";
 import { newestRun, runningRun } from "./runs";
@@ -32,8 +33,6 @@ const TIMEOUT_MS = 30_000;
 /** Cloud Run gets a container and the job connects to its database within this time. */
 const LATE_MS = 3 * 60_000;
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 export function cloudRunJob({
   job,
   token,
@@ -58,7 +57,7 @@ export function cloudRunJob({
     } catch (error) {
       throw new Failed(
         "Cloud Run could not be asked to start the job. The log of this service says why.",
-        `Could not ask Cloud Run to start ${job}: ${messageOf(error)}`,
+        `Could not ask Cloud Run to start ${job}: ${errorMessage(error)}`,
       );
     }
     if (!response.ok)

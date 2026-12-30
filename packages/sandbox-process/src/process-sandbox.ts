@@ -20,13 +20,14 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { cp, mkdir, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type {
-  ExecOptions,
-  ExecResult,
-  Sandbox,
-  SandboxAbandoned,
-  SandboxProvider,
-  SandboxSpec,
+import {
+  errorMessage,
+  type ExecOptions,
+  type ExecResult,
+  type Sandbox,
+  type SandboxAbandoned,
+  type SandboxProvider,
+  type SandboxSpec,
 } from "@af/core";
 import {
   checkEnvNames,
@@ -64,10 +65,6 @@ const META_FILE = "meta.json";
 // A login shell resets PATH, which would hide the tools the machine's image puts on
 // it through its environment. They are put back in front, as the container adapter does.
 const LOGIN_COMMAND = 'PATH="$AF_IMAGE_PATH:$PATH"; unset AF_IMAGE_PATH; ';
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** Kills a process group: the command, and everything it started that stayed in its session. */
 function killGroup(pid: number | undefined): void {
@@ -185,9 +182,12 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         try {
           return new Uint8Array(await readFile(absolute));
         } catch (error) {
-          throw new SandboxError(`Cannot read ${absolute} in sandbox ${id}: ${message(error)}`, {
-            cause: error,
-          });
+          throw new SandboxError(
+            `Cannot read ${absolute} in sandbox ${id}: ${errorMessage(error)}`,
+            {
+              cause: error,
+            },
+          );
         }
       },
 
@@ -223,7 +223,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         }
       } catch (error) {
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        throw new SandboxError(`Could not create sandbox ${id}: ${message(error)}`, {
+        throw new SandboxError(`Could not create sandbox ${id}: ${errorMessage(error)}`, {
           cause: error,
         });
       }
