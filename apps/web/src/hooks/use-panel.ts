@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { track } from "@/lib/analytics";
+import { store, stored, storedJson } from "@/lib/storage";
 
 /** The panel beside a chat: put away, next to the conversation, or over all of it. */
 export type PanelState = "closed" | "open" | "full";
@@ -7,12 +8,8 @@ export type PanelState = "closed" | "open" | "full";
 const stateKey = (taskId: string) => `agent-factory.changes-panel:${taskId}`;
 
 function rememberedState(taskId: string): PanelState {
-  try {
-    const saved = sessionStorage.getItem(stateKey(taskId));
-    return saved === "open" || saved === "full" ? saved : "closed";
-  } catch {
-    return "closed";
-  }
+  const saved = stored(stateKey(taskId), "sessionStorage");
+  return saved === "open" || saved === "full" ? saved : "closed";
 }
 
 /** How a chat's panel was left, for this visit. */
@@ -22,11 +19,7 @@ export function usePanelState(taskId: string) {
     (change: (now: PanelState) => PanelState) =>
       setState((now) => {
         const next = change(now);
-        try {
-          sessionStorage.setItem(stateKey(taskId), next);
-        } catch {
-          // It is still remembered until the page is left.
-        }
+        store(stateKey(taskId), next, "sessionStorage");
         return next;
       }),
     [taskId],
@@ -37,12 +30,9 @@ export function usePanelState(taskId: string) {
 /** The first time this visit that a chat's plan can be shown by itself. It then stays put away. */
 export function showsPlan(taskId: string, seq: number): boolean {
   const key = `agent-factory.plan-shown:${taskId}`;
-  try {
-    if (sessionStorage.getItem(key) === String(seq)) return false;
-    sessionStorage.setItem(key, String(seq));
-  } catch {
-    // Without storage it can only show again.
-  }
+  if (stored(key, "sessionStorage") === String(seq)) return false;
+  // Without storage it can only show again.
+  store(key, String(seq), "sessionStorage");
   return true;
 }
 
@@ -93,14 +83,10 @@ function placed({ tabs, active }: Tabs, tab: PanelTab, replacing?: string): Tabs
 }
 
 function rememberedTabs(taskId: string): Tabs {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(tabKey(taskId)) ?? "null") as Tabs | null;
-    const tabs = Array.isArray(saved?.tabs) ? saved.tabs.filter(isTab) : [];
-    const active = tabs.some((tab) => tab.id === saved?.active) ? saved!.active : null;
-    return { tabs, active: active ?? tabs.at(-1)?.id ?? null };
-  } catch {
-    return { tabs: [], active: null };
-  }
+  const saved = storedJson(tabKey(taskId), "sessionStorage") as Tabs | null;
+  const tabs = Array.isArray(saved?.tabs) ? saved.tabs.filter(isTab) : [];
+  const active = tabs.some((tab) => tab.id === saved?.active) ? saved!.active : null;
+  return { tabs, active: active ?? tabs.at(-1)?.id ?? null };
 }
 
 /** Drops the last tab that was closed. */
@@ -125,12 +111,7 @@ export function usePanelTabs(
       setState((current) => {
         const next = change(settled(current));
         const saved = settled(next);
-        try {
-          if (saved.tabs.length) sessionStorage.setItem(tabKey(taskId), JSON.stringify(saved));
-          else sessionStorage.removeItem(tabKey(taskId));
-        } catch {
-          // They are still remembered until the page is left.
-        }
+        store(tabKey(taskId), saved.tabs.length ? JSON.stringify(saved) : null, "sessionStorage");
         return next;
       }),
     [taskId],

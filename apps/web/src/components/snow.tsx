@@ -13,6 +13,7 @@ import {
   type Snow as SnowState,
 } from "@/lib/snow";
 import { reducedMotion } from "@/lib/utils";
+import { store } from "@/lib/storage";
 
 const SNOW_KEY = "agent-factory.snow";
 /** About 30 frames a second: plenty for something this slow, at half the work. */
@@ -35,11 +36,7 @@ function useSnowing() {
     // Turned off, it is cleared away.
     kept = null;
     setSnowing(!snowing);
-    try {
-      localStorage.setItem(SNOW_KEY, snowing ? "off" : "on");
-    } catch {
-      // It still holds until the page is left.
-    }
+    store(SNOW_KEY, snowing ? "off" : "on");
   };
   return [snowing, toggle] as const;
 }

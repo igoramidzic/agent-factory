@@ -1,5 +1,6 @@
 import { repositoryRefSchema, type CatalogResponse } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
+import { store, storedJson } from "@/lib/storage";
 
 export interface SelectedRepo {
   slug: string;
@@ -52,48 +53,36 @@ function readRepo(value: unknown): SelectedRepo | null {
 }
 
 export function readDraft(key: string): Draft {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw) {
-      // Projects were saved environments before, under the same IDs.
-      const saved = JSON.parse(raw) as (Partial<Draft> & { environment?: { id?: string } }) | null;
-      if (typeof saved?.text === "string") {
-        const project = saved.project ?? saved.environment?.id;
-        const repo = readRepo(saved.repo);
-        const contextRepos =
-          repo && Array.isArray(saved.contextRepos)
-            ? saved.contextRepos
-                .slice(0, MAX_CONTEXT_REPOS)
-                .map(readRepo)
-                .filter((r): r is SelectedRepo => !!r)
-            : [];
-        return {
-          text: saved.text,
-          repo,
-          ...(contextRepos.length && { contextRepos }),
-          ...(typeof project === "string" && project && { project }),
-          ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
-          ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
-          ...(saved.pinned === true && { pinned: true }),
-          ...(typeof saved.planning === "boolean" && { planning: saved.planning }),
-        };
-      }
-    }
-  } catch {
-    // Storage can be disabled or contain an unreadable draft.
+  // Projects were saved environments before, under the same IDs.
+  const saved = storedJson(key) as (Partial<Draft> & { environment?: { id?: string } }) | null;
+  if (typeof saved?.text === "string") {
+    const project = saved.project ?? saved.environment?.id;
+    const repo = readRepo(saved.repo);
+    const contextRepos =
+      repo && Array.isArray(saved.contextRepos)
+        ? saved.contextRepos
+            .slice(0, MAX_CONTEXT_REPOS)
+            .map(readRepo)
+            .filter((r): r is SelectedRepo => !!r)
+        : [];
+    return {
+      text: saved.text,
+      repo,
+      ...(contextRepos.length && { contextRepos }),
+      ...(typeof project === "string" && project && { project }),
+      ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
+      ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
+      ...(saved.pinned === true && { pinned: true }),
+      ...(typeof saved.planning === "boolean" && { planning: saved.planning }),
+    };
   }
   return EMPTY_DRAFT;
 }
 
 export function saveDraft(key: string, draft: Draft) {
-  try {
-    const { text, repo, project, model, pinned, planning } = draft;
-    if (!text && !repo && !project && !model && !pinned && planning === undefined)
-      window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-    // Keep editing in memory when browser storage is unavailable or full.
-  }
+  const { text, repo, project, model, pinned, planning } = draft;
+  const empty = !text && !repo && !project && !model && !pinned && planning === undefined;
+  store(key, empty ? null : JSON.stringify(draft));
 }
 
 /** Reject a stale selection if the same catalog name now points to a different project. */

@@ -8,7 +8,7 @@ import {
   ListIcon,
   SearchIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { artifactDocument, ArtifactCard, ArtifactRow, KIND_LABELS } from "@/components/artifacts";
 import { DocumentPanel } from "@/components/documents";
@@ -36,6 +36,8 @@ import { useArtifact, useArtifacts } from "@/hooks/use-artifacts";
 import { useNow } from "@/hooks/use-now";
 import { chatPath } from "@/lib/agents";
 import { cn } from "@/lib/utils";
+import { store, stored } from "@/lib/storage";
+import { useSettled } from "@/hooks/use-settled";
 
 const VIEWS = [
   { id: "grid", label: "Show as cards", icon: LayoutGridIcon },
@@ -46,20 +48,10 @@ const VIEW_KEY = "agent-factory.artifacts-view";
 
 /** Cards or a list, remembered in this browser. */
 function useView() {
-  const [view, setView] = useState<View>(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid";
-    } catch {
-      return "grid";
-    }
-  });
+  const [view, setView] = useState<View>(() => (stored(VIEW_KEY) === "list" ? "list" : "grid"));
   const change = (next: View) => {
     setView(next);
-    try {
-      localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      // It is still remembered until the page is left.
-    }
+    store(VIEW_KEY, next);
   };
   return [view, change] as const;
 }
@@ -70,11 +62,7 @@ export function ArtifactsPage() {
   // The kind is in the address. What is searched for is not: addresses hold no content.
   const kind = DOCUMENT_KINDS.find((kind) => kind === params.get("type"));
   const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const search = useSettled(typed.trim());
   const [view, setView] = useView();
   const now = useNow(60_000);
   const list = useArtifacts({ kind, search });

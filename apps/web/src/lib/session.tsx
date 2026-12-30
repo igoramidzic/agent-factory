@@ -8,6 +8,7 @@ import { API_PREFIX, type MeResponse } from "@af/core/api-contract";
 import { TOKEN_KEY } from "@af/core/browser-session";
 import { createContext, useContext } from "react";
 import { trackedClient } from "@/lib/analytics";
+import { store, stored } from "@/lib/storage";
 
 /**
  * The API is on this page's own origin: it serves this page (in development the
@@ -17,22 +18,10 @@ import { trackedClient } from "@/lib/analytics";
 export const API_BASE_URL =
   typeof document === "undefined" ? "" : new URL(document.baseURI).pathname.replace(/\/+$/, "");
 
-export function readToken(): string | null {
-  try {
-    return window.localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
+export const readToken = () => stored(TOKEN_KEY);
 
-export function writeToken(token: string | null): void {
-  try {
-    if (token === null) window.localStorage.removeItem(TOKEN_KEY);
-    else window.localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // Storage is off (private mode): the sign-in lasts until the tab closes.
-  }
-}
+/** Without storage, the sign-in lasts until the tab closes. */
+export const writeToken = (token: string | null) => store(TOKEN_KEY, token);
 
 export interface Session {
   user: MeResponse["user"];
@@ -59,27 +48,19 @@ export interface Clients {
  * `onUnauthorized` runs when the API does not accept what it was given.
  */
 export function clientsFor(token: string | null, onUnauthorized: () => void): Clients {
-  const allowedOrigins = [window.location.origin];
   const watched: typeof fetch = async (input, init) => {
     // A base path beginning with // would turn a relative API route into a host.
     const url = new URL(input instanceof Request ? input.url : input, window.location.origin);
-    if (allowedOrigins.includes(url.origin)) {
-      if (
-        !url.pathname.startsWith(`${API_BASE_URL}${API_PREFIX}/`) ||
-        url.pathname.startsWith("//")
-      ) {
-        throw new Error("Unexpected API path.");
-      }
-      const path = url.pathname + url.search;
-      const response = await fetch(path, {
-        ...init,
-        mode: "same-origin",
-        redirect: "error",
-      });
-      if (response.status === 401) onUnauthorized();
-      return response;
-    }
-    throw new Error("Unexpected API origin.");
+    if (url.origin !== window.location.origin) throw new Error("Unexpected API origin.");
+    if (!url.pathname.startsWith(`${API_BASE_URL}${API_PREFIX}/`) || url.pathname.startsWith("//"))
+      throw new Error("Unexpected API path.");
+    const response = await fetch(url.pathname + url.search, {
+      ...init,
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (response.status === 401) onUnauthorized();
+    return response;
   };
   const options = { baseUrl: API_BASE_URL, ...(token ? { token } : {}), fetch: watched };
   return { client: trackedClient(createClient(options)), account: createAccountClient(options) };

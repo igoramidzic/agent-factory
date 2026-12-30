@@ -9,12 +9,10 @@ describe("task drafts", () => {
   const entries = new Map<string, string>();
   beforeEach(() => {
     entries.clear();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => entries.get(key) ?? null,
-        setItem: (key: string, value: string) => entries.set(key, value),
-        removeItem: (key: string) => entries.delete(key),
-      },
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
     });
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -77,7 +75,7 @@ describe("task drafts", () => {
     expect(readDraft(key)).toEqual({ text: "Keep me", repo: null });
     entries.set(key, "not json");
     expect(readDraft(key)).toEqual(EMPTY_DRAFT);
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", undefined);
     expect(() => saveDraft(key, draft)).not.toThrow();
     expect(readDraft(key)).toEqual(EMPTY_DRAFT);
   });

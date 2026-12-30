@@ -1,6 +1,7 @@
 import type { TaskDetailDto } from "@af/core/api-contract";
 import { API_BASE_URL } from "@/lib/session";
 import type { TimelineItem } from "@/lib/timeline";
+import { store, stored } from "@/lib/storage";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -40,20 +41,13 @@ export function isCheckInDue(
 const keyOf = (userId: string) => `agent-factory.check-in-quiet:${API_BASE_URL}:${userId}`;
 
 export function isQuiet(userId: string, now = Date.now()): boolean {
-  try {
-    return Number(localStorage.getItem(keyOf(userId))) > now;
-  } catch {
-    // It could not be remembered that this was asked, so it never is.
-    return true;
-  }
+  return Number(stored(keyOf(userId))) > now;
 }
 
-/** Asks nothing for this long. Returns whether the browser will remember. */
+/**
+ * Asks nothing for this long. Returns whether the browser will remember, since nothing may be
+ * asked where that is forgotten.
+ */
 export function keepQuiet(userId: string, ms: number, now = Date.now()): boolean {
-  try {
-    localStorage.setItem(keyOf(userId), String(now + ms));
-    return true;
-  } catch {
-    return false;
-  }
+  return store(keyOf(userId), String(now + ms));
 }

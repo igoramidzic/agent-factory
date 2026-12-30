@@ -1,4 +1,5 @@
 import type { TaskDto } from "@af/core/api-contract";
+import { store, stored } from "@/lib/storage";
 
 type Status = TaskDto["status"];
 type TaskLike = Pick<TaskDto, "id" | "title" | "status" | "agent" | "planReady">;
@@ -72,20 +73,11 @@ const PREF_KEY = "agent-factory.notifications";
 
 /** Whether the person turned browser notifications on here. */
 export function readNotifyPref(): boolean {
-  try {
-    return window.localStorage.getItem(PREF_KEY) === "on";
-  } catch {
-    return false;
-  }
+  return stored(PREF_KEY) === "on";
 }
 
 export function writeNotifyPref(on: boolean): void {
-  try {
-    if (on) window.localStorage.setItem(PREF_KEY, "on");
-    else window.localStorage.removeItem(PREF_KEY);
-  } catch {
-    // Storage is off (private mode): the choice lasts until the tab closes.
-  }
+  store(PREF_KEY, on ? "on" : null);
 }
 
 export type NotifyPermission = NotificationPermission | "unsupported";

@@ -45,6 +45,7 @@ import { knownDocuments } from "@/lib/documents";
 import { isActive } from "@/lib/task-list";
 import { chatMarkdown, sourceName } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
+import { store, stored } from "@/lib/storage";
 
 /** The request as asked: a few lines, the rest a click away. */
 export function Request({
@@ -149,20 +150,10 @@ const DETAILS_KEY = "agent-factory.chat-details";
 
 /** Whether a chat's details stay listed beside it. They do until they are hidden, in every chat. */
 function useDetailsShown() {
-  const [shown, setShown] = useState(() => {
-    try {
-      return localStorage.getItem(DETAILS_KEY) !== "hidden";
-    } catch {
-      return true;
-    }
-  });
+  const [shown, setShown] = useState(() => stored(DETAILS_KEY) !== "hidden");
   const toggle = () => {
     setShown(!shown);
-    try {
-      localStorage.setItem(DETAILS_KEY, shown ? "hidden" : "shown");
-    } catch {
-      // It still holds until the page is left.
-    }
+    store(DETAILS_KEY, shown ? "hidden" : "shown");
   };
   return [shown, toggle] as const;
 }

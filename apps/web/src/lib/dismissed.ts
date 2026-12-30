@@ -1,5 +1,6 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import { API_BASE_URL, useSession } from "@/lib/session";
+import { store, stored, storedChanged, useStored } from "@/lib/storage";
 
 const KEPT = 500;
 const keyOf = (userId: string) => `agent-factory.dismissed:${API_BASE_URL}:${userId}`;
@@ -7,14 +8,7 @@ const keyOf = (userId: string) => `agent-factory.dismissed:${API_BASE_URL}:${use
 /** What the browser would not store. It lasts as long as the page. */
 const unsaved = new Map<string, string>();
 
-function stored(userId: string): string | null {
-  const key = keyOf(userId);
-  try {
-    return unsaved.get(key) ?? localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+const current = (key: string) => unsaved.get(key) ?? stored(key);
 
 function read(saved: string | null): string[] {
   try {
@@ -26,40 +20,20 @@ function read(saved: string | null): string[] {
   return [];
 }
 
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  // Dismissed in another tab.
-  window.addEventListener("storage", listener);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", listener);
-  };
-}
-
 /** Remembers that the person said no to a suggestion. Its id names what it belongs to. */
 export function dismiss(userId: string, id: string) {
   const key = keyOf(userId);
   const next = JSON.stringify(
-    [id, ...read(stored(userId)).filter((one) => one !== id)].slice(0, KEPT),
+    [id, ...read(current(key)).filter((one) => one !== id)].slice(0, KEPT),
   );
-  try {
-    localStorage.setItem(key, next);
-    unsaved.delete(key);
-  } catch {
-    unsaved.set(key, next);
-  }
-  for (const listener of listeners) listener();
+  if (store(key, next)) unsaved.delete(key);
+  else unsaved.set(key, next);
+  storedChanged();
 }
 
 /** The suggestions that the person said no to, kept in this browser so a reload does not ask again. */
 export function useDismissed(userId: string): ReadonlySet<string> {
-  const saved = useSyncExternalStore(
-    subscribe,
-    () => stored(userId),
-    () => null,
-  );
+  const saved = useStored(() => current(keyOf(userId)));
   return useMemo(() => new Set(read(saved)), [saved]);
 }
 
