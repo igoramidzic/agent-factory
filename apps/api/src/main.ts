@@ -12,6 +12,7 @@ import {
 import {
   ChatWorkspaces,
   chatCapabilities,
+  createSecretBox,
   errorMessage,
   jiraPersonalGitLab,
   loadDotEnv,
@@ -49,7 +50,6 @@ import { createGitHubConnect } from "./github";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabAccounts, type GitLabAccounts, type PersonalToken } from "./gitlab-accounts";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
-import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
 import { chatGitLab } from "./gitlab-requests";
 import { requestHosts } from "./request-hosts";
@@ -106,15 +106,15 @@ if (needsSecrets && env.AF_AUTO_MIGRATE) await migrate(pool);
 const secret = needsSecrets ? await resolveSecretKey(pool, env.AF_SECRET_KEY) : undefined;
 const secrets = secret && createSecretBox(secret.key);
 const { board: jiraDemo, plugin: jira } = configureJira(env, pool, secrets);
+/** Who may sign in for the first time, with GitLab or OIDC. */
+const signup = { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) };
 if (usesPersonalGitLab(env) && secrets) {
   gitlabAccounts = createGitLabAccounts({
     url: env.AF_SCM_GITLAB_URL,
     groups: env.AF_SCM_GITLAB_GROUPS,
     store,
     secrets,
-    ...(env.AF_GITLAB_SIGNIN && {
-      signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
-    }),
+    ...(env.AF_GITLAB_SIGNIN && { signup }),
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
     onRefreshError: (error) =>
       app.log.warn(`GitLab did not renew a person's token: ${errorMessage(error)}`),
@@ -135,7 +135,7 @@ if (env.AF_OIDC_ISSUER && env.AF_OIDC_CLIENT_ID) {
     allowedGroups: env.AF_OIDC_ALLOWED_GROUPS.split(",")
       .map((group) => group.trim())
       .filter(Boolean),
-    signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    signup,
     store,
   });
 }
@@ -175,6 +175,7 @@ const reviews =
       })
     : undefined;
 const models = createModelRegistry(env);
+const titles = titleOptions(env, store, models);
 const repositories = conversationRepositories(store, env, conversationToken);
 const github = env.AF_GITHUB_ENABLED ? createGitHubConnect(store) : undefined;
 const discovery = conversationDiscovery(store, env, repositories, conversationToken, {
@@ -193,7 +194,7 @@ let suggestions: WorkLoop | undefined;
 const app = await buildApp({
   requestHosts: hosts,
   ...(suggests && { suggestions: { wake: () => suggestions?.wake() } }),
-  sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
+  sideChats: createSideChats(store, models, env, titles.titleModel),
   memoryModel: () => models.languageModel(env.AF_AUTHOR_MODEL),
   chat,
   privateRepositories: repositories,
@@ -207,7 +208,7 @@ const app = await buildApp({
     },
   }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
-  ...titleOptions(env, store, models),
+  ...titles,
   ...transcriptionOptions(env, models),
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
