@@ -6,6 +6,7 @@ import {
   RepositoryError,
   repositoryRequests,
   sensitive,
+  usesMachineGitHub,
   usesPersonalGitLab,
   type DiscoveryRepository,
   type Env,
@@ -25,6 +26,7 @@ import {
 } from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
+import type { PersonalToken } from "./gitlab-accounts";
 import { githubPath, gitlabPath } from "./remotes";
 import { withoutGitLab, type ConversationRepositories } from "./repositories";
 
@@ -55,14 +57,13 @@ export function conversationDiscovery(
   store: Pick<PgStore, "listReposForUser">,
   env: Env,
   repositories: ConversationRepositories,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
   connectors?: {
     github?: Pick<ReturnType<typeof createGitHubConnect>, "add">;
     gitlab?: Pick<GitLabConnect, "select" | "recheck" | "perUser">;
   },
 ) {
-  const github =
-    env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
+  const github = usesMachineGitHub(env);
   const gitlab = env.AF_GITLAB_ENABLED && usesPersonalGitLab(env);
   const url = env.AF_SCM_GITLAB_URL;
   return (user: string, signal: AbortSignal): RepositoryDiscovery => {

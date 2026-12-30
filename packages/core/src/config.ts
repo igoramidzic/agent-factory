@@ -577,12 +577,7 @@ export function chatCapabilities(
     publishes: [
       ...(git ? ["git"] : []),
       // The GitHub CLI's account is this machine's user.
-      ...(git &&
-      env.AF_PROFILE === "local" &&
-      env.AF_AUTH_PROVIDER === "local" &&
-      env.AF_GITHUB_ENABLED
-        ? ["github"]
-        : []),
+      ...(git && usesMachineGitHub(env) ? ["github"] : []),
       // A push needs GitLab's own address, not another one its repositories are fetched from.
       ...(env.AF_GITLAB_ENABLED &&
       env.AF_SCM_GITLAB_MODE === "read-write" &&
@@ -592,6 +587,15 @@ export function chatCapabilities(
     ],
   };
 }
+
+/**
+ * Whether GitHub work is done with the GitHub CLI's account on this machine. Only its one user
+ * may use it, so never where people sign in.
+ */
+export const usesMachineGitHub = (
+  env: Pick<Env, "AF_PROFILE" | "AF_AUTH_PROVIDER" | "AF_GITHUB_ENABLED">,
+): boolean =>
+  env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
 
 /**
  * Whether GitLab work is done with an account of each person's own, from their sign-in or the

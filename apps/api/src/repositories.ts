@@ -6,6 +6,7 @@ import {
   repositoryRequests,
   repositoryRevisionSchema,
   snapshotCache,
+  usesMachineGitHub,
   usesPersonalGitLab,
   type Env,
   type Repo,
@@ -22,6 +23,7 @@ import {
   resolveRemoteUrl,
 } from "@af/scm-git";
 import { listGitLabBranches, openGitLabRepository } from "@af/scm-gitlab";
+import { gitlabToken, type PersonalToken } from "./gitlab-accounts";
 
 export type ConversationRepositories = WorkspaceRepositories;
 
@@ -33,7 +35,7 @@ export const withoutGitLab = (env: Pick<Env, "AF_GITLAB_PLUGIN">) =>
 export function conversationRepositories(
   store: Pick<PgStore, "getAccessibleRepo">,
   env: Env,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
 ): ConversationRepositories {
   const cached = snapshotCache();
   return (task, signal) => {
@@ -70,11 +72,7 @@ export function conversationRepositories(
     }> {
       switch (repo.scmProvider) {
         case "github":
-          if (
-            env.AF_PROFILE === "local" &&
-            env.AF_AUTH_PROVIDER === "local" &&
-            env.AF_GITHUB_ENABLED
-          )
+          if (usesMachineGitHub(env))
             return {
               open: (ref) => openGitHubRepository(repo.slug, ref, signal, request),
               branches: (search) => listGitHubBranches(repo.slug, search, signal, request),
@@ -82,8 +80,7 @@ export function conversationRepositories(
           break;
         case "gitlab": {
           if (!env.AF_GITLAB_ENABLED) break;
-          // A missing or expired personal token must never fall back to the service account.
-          const token = usesPersonalGitLab(env) ? await personalToken?.(user) : env.GITLAB_TOKEN;
+          const token = await gitlabToken(env, user, personalToken);
           if (!token) throw withoutGitLab(env);
           if (personal && token !== personal) throw new RepositoryError("unavailable");
           if (usesPersonalGitLab(env)) personal = token;

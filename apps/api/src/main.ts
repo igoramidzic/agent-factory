@@ -47,7 +47,7 @@ import {
 } from "./bootstrap";
 import { createGitHubConnect } from "./github";
 import { createGitLabConnect } from "./gitlab";
-import { createGitLabAccounts, type GitLabAccounts } from "./gitlab-accounts";
+import { createGitLabAccounts, type GitLabAccounts, type PersonalToken } from "./gitlab-accounts";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
@@ -99,7 +99,7 @@ const sandboxes = chat.shell ? createSandboxProvider(env) : undefined;
 // Personal OAuth grants share the factory's secret box. The fallback key lives
 // in the database, so the schema comes first.
 let gitlabAccounts: GitLabAccounts | undefined;
-let conversationToken: ((userId: string) => Promise<string | null>) | undefined;
+let conversationToken: PersonalToken | undefined;
 const needsSecrets =
   usesPersonalGitLab(env) || (env.AF_JIRA_PLUGIN_MODE === "cloud" && env.AF_JIRA_CLIENT_ID);
 if (needsSecrets && env.AF_AUTO_MIGRATE) await migrate(pool);

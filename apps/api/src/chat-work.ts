@@ -20,7 +20,7 @@ import {
   sanitizeExecutionText,
   savedFiles,
   startWorkLoop,
-  usesPersonalGitLab,
+  usesMachineGitHub,
   type Env,
   type ExecutionClaim,
   type ExecutionResult,
@@ -35,6 +35,7 @@ import {
 } from "@af/core";
 import { openGitHubRepository, openGitRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
+import { gitlabToken, type PersonalToken } from "./gitlab-accounts";
 
 /** Only local owners can be checked without contacting another host. */
 export function abandonedChatOwner(owner: string) {
@@ -63,7 +64,7 @@ export interface ChatWorkOptions {
   /** Absent where chats run no commands. Edits and publication need no workspace. */
   workspaces?: ChatWorkspaces;
   /** The requester's own GitLab token, where people sign in with GitLab. */
-  personalToken?: (userId: string) => Promise<string | null>;
+  personalToken?: PersonalToken;
   warn: (message: string) => void;
   /** Test seam: how often the queue is looked at without a notification. */
   pollMs?: number;
@@ -92,11 +93,7 @@ export async function startChatWork(options: ChatWorkOptions) {
   /** A GitLab repository is read with the requester's own token where people have one. */
   async function credential(provider: string, userId: string) {
     if (provider !== "gitlab") return undefined;
-    const token = !env.AF_GITLAB_ENABLED
-      ? null
-      : usesPersonalGitLab(env)
-        ? await options.personalToken?.(userId)
-        : env.GITLAB_TOKEN;
+    const token = env.AF_GITLAB_ENABLED && (await gitlabToken(env, userId, options.personalToken));
     if (!token) throw new Error("Missing credential");
     return token;
   }
@@ -114,8 +111,7 @@ export async function startChatWork(options: ChatWorkOptions) {
     }
     if (revision.provider === "github") {
       // The GitHub CLI's account is this machine's user: one person, one machine.
-      if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local" || !env.AF_GITHUB_ENABLED)
-        throw new Error("GitHub unavailable");
+      if (!usesMachineGitHub(env)) throw new Error("GitHub unavailable");
       return openGitHubRepository(slug, ref, signal);
     }
     return openGitRepository(

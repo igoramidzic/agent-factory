@@ -14,9 +14,11 @@
 
 import {
   errorMessage,
+  usesPersonalGitLab,
   type AccountStore,
   type ConnectGitLabRequest,
   type DirectoryStore,
+  type Env,
   type GitLabLoginResponse,
   type GitLabOAuthConfig,
   type GitLabOAuthLoginRequest,
@@ -41,6 +43,19 @@ export const GITLAB_PROVIDER = "gitlab";
 /** How long GitLab has to say whether it still takes a token, before a chat goes on without. */
 const CONFIRM_MS = 5000;
 
+/** Someone's own GitLab token, renewed when it is due. Null: they have none that works. */
+export type PersonalToken = (userId: string) => Promise<string | null>;
+
+/**
+ * What GitLab is asked with for this person. A missing or expired personal token must never fall
+ * back to the service account.
+ */
+export const gitlabToken = async (
+  env: Pick<Env, "AF_GITLAB_SIGNIN" | "AF_GITLAB_PLUGIN" | "GITLAB_TOKEN">,
+  userId: string,
+  personalToken?: PersonalToken,
+) => (usesPersonalGitLab(env) ? personalToken?.(userId) : env.GITLAB_TOKEN);
+
 export interface GitLabAccountsOptions {
   url: string;
   store: AccountStore & DirectoryStore;
@@ -59,7 +74,7 @@ export interface GitLabAccountsOptions {
 }
 
 /** The OAuth scope asked for: the API, which also covers reading the person's own user. */
-export const GITLAB_OAUTH_SCOPE = "api";
+const GITLAB_OAUTH_SCOPE = "api";
 
 export interface GitLabAccounts {
   signIn(gitlabToken: string): Promise<GitLabLoginResponse>;
@@ -75,12 +90,12 @@ export interface GitLabAccounts {
    * This person's GitLab token, refreshed when it is about to expire. Everything
    * that acts for them goes through here. Null when they must sign in or connect again.
    */
-  tokenForUser: (userId: string) => Promise<string | null>;
+  tokenForUser: PersonalToken;
   /**
    * The same, once GitLab was asked whether it still takes the token. One that ran out or was
    * revoked there is forgotten, so that the person is asked to connect again.
    */
-  confirmedToken: (userId: string) => Promise<string | null>;
+  confirmedToken: PersonalToken;
   /** GitLab as this person's stored token sees it. Null when they have none that opens. */
   directoryForUser(userId: string): Promise<GitLabDirectory | null>;
 }

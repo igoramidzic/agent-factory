@@ -9,7 +9,7 @@ import {
   readGitLabRequest,
   ScmError,
 } from "@af/scm-gitlab";
-import { GITLAB_PROVIDER } from "./gitlab-accounts";
+import { GITLAB_PROVIDER, type PersonalToken } from "./gitlab-accounts";
 import { gitlabPath } from "./remotes";
 import { failedLogs } from "./request-hosts";
 
@@ -47,7 +47,7 @@ export function chatGitLab(
     | "AF_SCM_GITLAB_URL"
     | "AF_SCM_GITLAB_GROUPS"
   >,
-  personalToken?: (userId: string) => Promise<string | null>,
+  personalToken?: PersonalToken,
   /** The same, asking GitLab whether it still takes it. A turn starts with this. */
   confirmedToken = personalToken,
 ): ChatGitLab | undefined {
