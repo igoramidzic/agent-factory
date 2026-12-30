@@ -48,19 +48,18 @@ If several runs share one PostgreSQL, its connection limit can fail them with "t
 
 Start with the smallest real boundary that would expose the change. For a fix, first see the test fail against the old behavior, for the expected reason.
 
-| Change                             | Evidence                                                                                                                                                                                                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain rule or agent protocol      | A table of valid, invalid and boundary inputs, incomplete model output included. Check decisions and saved state with a scripted model                                                                                                                        |
-| Queue, migration, API or chat work | The real PostgreSQL store. Check ownership, denial for other people and retries. [The end-to-end suite](../apps/api/test/chat-work.test.ts) is for behavior that crosses components                                                                           |
-| External provider                  | A simulated remote with local Git repositories and the shared contracts. Never depend on a public repository                                                                                                                                                  |
-| Prompt or tool                     | What the model was sent and what its calls did, never the wording for its own sake. [The repository suite](../packages/core/test/repository.test.ts) shows how                                                                                                |
-| Web or terminal                    | The real control, the visible result and the request it sent, with cancelling and recovery. See [the composer](../apps/web/test/task-composer.test.tsx) and [terminal input](../apps/cli/test/prompt.test.ts). Use a real browser for layout and browser APIs |
+| Change                             | Evidence                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain rule or agent protocol      | A table of valid, invalid and boundary inputs, incomplete model output included. Check decisions and saved state with a scripted model                                                                  |
+| Queue, migration, API or chat work | The real PostgreSQL store. Check ownership, denial for other people and retries. [The end-to-end suite](../apps/api/test/chat-work.test.ts) is for behavior that crosses components                     |
+| External provider                  | A simulated remote with local Git repositories and the shared contracts. Never depend on a public repository                                                                                            |
+| Prompt or tool                     | What the model was sent and what its calls did, never the wording for its own sake. [The repository suite](../packages/core/test/repository.test.ts) shows how                                          |
+| Web                                | The real control, the visible result and the request it sent, with cancelling and recovery. See [the composer](../apps/web/test/task-composer.test.tsx). Use a real browser for layout and browser APIs |
 
 These helpers save most of the setup.
 
 - **`@af/core/testing`**: `ScriptedModel` plays the model, turn by turn, and records its requests. `promptOf` and `messageOf` read them. `createGitFixture` makes a repository.
 - **`@af/db/testing`**: `createTestDatabase` makes a migrated database. Its `setTask` and `addEvent` put a chat in a state that would take long to reach.
-- **`@af/client/testing`**: tasks and events for clients.
 - **`apps/api/test`**: fixtures for [publishing](../apps/api/test/publication-fixture.ts) to a bare repository, for [two people in GitLab reviews](../apps/api/test/review-fixture.ts) and for [OIDC](../apps/api/test/oidc-fixture.ts).
 - **`apps/web/test`**: `renderPage` shows a page with a simulated client.
 

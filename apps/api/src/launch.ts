@@ -244,7 +244,7 @@ export function createLauncher(
     /** With everything the web app can choose for a chat. */
     startChat: (principal: Principal, input: unknown) =>
       submit(principal, parse(createConversationSchema, input), true),
-    /** What the command line sends: a prompt and a repository. */
+    /** What a simple client sends: a prompt and a repository. */
     startTask: (principal: Principal, input: unknown) =>
       submit(principal, parse(createTaskRequestSchema, input)),
     /** Works on the branch of an open request, so that what it changes is added to that request. */

@@ -1,5 +1,5 @@
 /**
- * The parts of the client that run in a browser: no file system, no terminal.
+ * The parts of the client that run in a browser: no file system.
  * They import only the API contract, so a web bundle carries none of the server.
  */
 export * from "./account";

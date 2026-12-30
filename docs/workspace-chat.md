@@ -1,6 +1,6 @@
 # Chats
 
-Ask about code, have it changed, run its checks and publish the result, all in one conversation. Chats run on the service, so they go on when you close the browser. The web app, the [`af` command](../README.md#the-af-command), [other agents](agent-integrations.md) and the [Jira demo board](agent-integrations.md#jira-demo) all start the same kind of chat. Only you see yours.
+Ask about code, have it changed, run its checks and publish the result, all in one conversation. Chats run on the service, so they go on when you close the browser. The web app, [other agents](agent-integrations.md) and the [Jira demo board](agent-integrations.md#jira-demo) all start the same kind of chat. Only you see yours.
 
 Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [feedback](#give-feedback) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [many repositories](#ask-about-many-repositories) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
 
@@ -78,7 +78,7 @@ In plan mode the agent looks around and proposes a plan before it changes anythi
 - **Accepting covers the edits, not a push.** The changes land in the [private draft](#changes-and-commands). [Publishing](#publish-deliberately) still takes your word.
 - **While the agent works**, a message that turns the mode on or off waits for the next turn.
 
-A question in plan mode gets an answer rather than a plan. The command line shows plans, and accepting one takes the web app or the Mac app.
+A question in plan mode gets an answer rather than a plan. A plan is accepted in the web app or the Mac app.
 
 ## Changes and commands
 
@@ -189,7 +189,7 @@ Feedback is stored in the `chat_feedback` table, for the operator to read with S
 
 ## Delete a chat
 
-A chat stays until you delete it, archived or not. The web app only archives. Delete with [`af delete`](../README.md#the-af-command) or [the API](workspace-api.md#routes), after stopping the chat and its sub-agents and settling a push whose result is not known.
+A chat stays until you delete it, archived or not. The web app only archives. Delete with [the API](workspace-api.md#routes), after stopping the chat and its sub-agents and settling a push whose result is not known.
 
 - **What goes:** messages, answers, activity, files, drafts, documents, review questions, side chats, sub-agents, feedback and the shared link. This cannot be undone.
 - **What stays:** branches, requests and comments on the code host, changes in Jira, and your memories and skills. A receipt of a comment that you posted in a review stays too, without its text.

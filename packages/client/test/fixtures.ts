@@ -1,6 +1,5 @@
 import type { EventDto, TaskDetailDto } from "@af/core";
 
-/** Shared with the tests of the command line, as `@af/client/testing`. */
 export function ev(
   seq: number,
   type: EventDto["type"],

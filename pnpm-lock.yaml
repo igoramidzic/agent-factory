@@ -390,18 +390,6 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
 
-  apps/cli:
-    dependencies:
-      '@af/client':
-        specifier: workspace:*
-        version: link:../../packages/client
-      '@af/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      commander:
-        specifier: ^15.1.0
-        version: 15.1.0
-
   apps/codebase-index:
     dependencies:
       '@af/codebase-index':
@@ -2906,10 +2894,6 @@ packages:
 
   comma-separated-tokens@2.0.3:
     resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
-
-  commander@15.1.0:
-    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
-    engines: {node: '>=22.12.0'}
 
   content-disposition@2.0.1:
     resolution: {integrity: sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==}
@@ -7107,8 +7091,6 @@ snapshots:
   cn@0.5.2: {}
 
   comma-separated-tokens@2.0.3: {}
-
-  commander@15.1.0: {}
 
   content-disposition@2.0.1:
     optional: true

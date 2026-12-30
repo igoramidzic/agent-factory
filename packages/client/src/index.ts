@@ -1,5 +1,2 @@
-/** The client on a server or in a terminal: what a browser gets, and the parts for Node. */
+/** The client on a server: the same as a browser gets. */
 export * from "./browser";
-export * from "./config";
-export * from "./render";
-export * from "./style";

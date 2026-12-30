@@ -1,6 +1,6 @@
 # Chat API
 
-For people who build a client. The web app, the CLI and the macOS app all use this API. The [contract](../packages/core/src/api-contract.ts) defines every request, response and event, so this page says what they mean and when a call is refused.
+For people who build a client. The web app and the macOS app both use this API. The [contract](../packages/core/src/api-contract.ts) defines every request, response and event, so this page says what they mean and when a call is refused.
 
 In TypeScript, use `@af/client`, or `@af/client/browser` in a page. It checks what comes back and exports the types. `createClient` has a method for each route, except that signing in and out, usage and the Codebase Analyst connection are in `createAccountClient`. For other languages, [the HTTP examples](agent-integrations.md#http) show the first calls. Reviews have [a page of their own](gitlab-reviews.md#for-client-authors).
 

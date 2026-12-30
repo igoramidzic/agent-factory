@@ -25,7 +25,6 @@
     "environments:build": "node scripts/build-profiles.mjs",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:web": "pnpm --filter @af/web run dev",
-    "af": "pnpm --filter @af/cli run --silent af",
     "admin": "pnpm --filter @af/api run --silent admin",
     "admin:web": "node --import tsx apps/admin/src/main.ts --build",
     "auto-review": "pnpm --filter @af/auto-review run --silent start",

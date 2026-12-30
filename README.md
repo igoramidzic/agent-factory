@@ -45,7 +45,6 @@ Plain Git, which pushes branches, works in both.
 | `apps/codebase-index`        | The nightly job that reads repositories into the codebase index, with an image of its own                                          |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/admin`                 | The admin app for operators: its pages, and a small server for one machine. A deployment serves them from `apps/api`               |
-| `apps/cli`                   | The `af` command                                                                                                                   |
 | `apps/macos`                 | A native macOS client                                                                                                              |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |
@@ -91,29 +90,7 @@ For GitLab and token sign-in without a deployment. You need Node.js 24, pnpm (`c
    pnpm admin token create ada@example.com
    ```
 
-4. Paste it into the web app, or sign in with the CLI. The CLI saves the login in `~/.config/agent-factory/config.json`.
-
-   ```sh
-   pnpm af login --token <token>
-   ```
-
-## The `af` command
-
-`pnpm af` opens a chat in the terminal. Type a request and pick a repository. `/help` lists its commands, and leaving it with Ctrl-D stops nothing. Every action is also a command of its own.
-
-| Command                             | What it does                                                                                                                                                                       |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `af login`, `af logout`             | Save or revoke a login. `--url` selects the API, and `--token` takes a factory token or, where the factory signs in with those, your GitLab token                                  |
-| `af whoami`, `af repos`             | Who you are, and the repositories you can use                                                                                                                                      |
-| `af submit --repo <name> <text...>` | Start a chat and follow it. `--tla` tells equal names apart, `--base` selects a branch, `--no-watch` returns at once                                                               |
-| `af send <id> <text...>`            | Send a message and follow the answer. `--no-watch` returns at once                                                                                                                 |
-| `af resume [id]`                    | Go on with a chat in the terminal. Without an ID it lists the recent ones                                                                                                          |
-| `af watch <id>`                     | Replay recent history and follow. `--from-start` replays all of it, `-v` shows command output                                                                                      |
-| `af list`, `af status <id>`         | Your chats, newest first (`--status`, `--limit`, `--all`), or one of them                                                                                                          |
-| `af cancel <id...>`                 | Stop chats                                                                                                                                                                         |
-| `af delete <id...>`                 | Delete chats and their history. Or select them with `--stopped`, `--status` and `--older-than 7d`: they are listed, and `--yes` deletes them. Published branches and requests stay |
-
-An ID can be shortened to a unique start of six or more characters. `whoami`, `repos`, `list` and `status` take `--json`. `AF_API_URL` and `AF_API_TOKEN` override the saved login.
+4. Paste it into the web app.
 
 ## Operator commands
 
@@ -165,7 +142,7 @@ A team can set `scmProvider`, `authorModel`, `sandboxImage`, and `submission`: `
 - **Source control.** Implement [the SCM port](packages/core/src/ports/scm.ts) with a snapshot transport for commands, a [repository reader](packages/core/src/ports/repository.ts) for chats and a [publication transport](packages/core/src/ports/publication.ts) for writes. Register it in [`providers.ts`](packages/adapters/src/providers.ts) and add its settings. [`github.ts`](packages/scm-git/src/github.ts) adds pull requests to plain Git.
 - **Sandbox.** Implement [`SandboxProvider`](packages/core/src/ports/sandbox.ts), add its name to `AF_SANDBOX_PROVIDER` in the settings and register it in `providers.ts`. Run `describeSandboxContract` from `@af/core/testing/sandbox-contract` against it. [`sandbox-process`](packages/sandbox-process) is the smallest one to read.
 - **Sign-in.** Implement [`AuthProvider`](packages/core/src/ports/auth.ts), which turns a request's headers into a person, and register it in [`auth.ts`](apps/api/src/auth.ts). Okta and similar providers need no code: use [OIDC sign-in](docs/cloud-run.md#signing-in).
-- **Client**, such as a chat bot. Use [`@af/client`](packages/client/src/client.ts) with a token per person. Start with `POST /v1/tasks`, follow the chat with `followTask`, show `task.completed.summary`, and send messages to `POST /v1/tasks/:id/messages` with a new UUID for each. The CLI is a worked example.
+- **Client**, such as a chat bot. Use [`@af/client`](packages/client/src/client.ts) with a token per person. Start with `POST /v1/tasks`, follow the chat with `followTask`, show `task.completed.summary`, and send messages to `POST /v1/tasks/:id/messages` with a new UUID for each.
 
 ## Development
 

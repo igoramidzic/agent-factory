@@ -39,8 +39,8 @@ export default tseslint.config(
     },
   },
   {
-    // Command-line programs talk to the terminal.
-    files: ["apps/cli/**/*.ts", "apps/api/src/admin.ts"],
+    // The operator commands talk to the terminal.
+    files: ["apps/api/src/admin.ts"],
     rules: { "no-console": "off" },
   },
   {

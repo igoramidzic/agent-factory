@@ -240,9 +240,9 @@ export const envSchema = z.object({
   AF_CHAT_WORKSPACE_IDLE_MINUTES: int(30),
 
   /**
-   * People sign in by giving the API a GitLab access token of their own (api
-   * scope): `af login --token <it>`, or the sign-in page. It says who they are,
-   * and the service uses it for their chats, so the factory needs no GITLAB_TOKEN.
+   * People sign in by giving the sign-in page a GitLab access token of their own
+   * (api scope). It says who they are, and the service uses it for their chats,
+   * so the factory needs no GITLAB_TOKEN.
    * Who may sign up: AF_SIGNUP and AF_SIGNUP_ALLOW, by GitLab username.
    * Not together with AF_OIDC_ISSUER, where GitLab is a plugin.
    */
