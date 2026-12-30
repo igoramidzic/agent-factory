@@ -1,6 +1,6 @@
 /**
  * Starts the admin app on this machine. `--build` builds its pages first, and `--dev` serves them
- * from their source. In a deployment the service of the chats serves it instead.
+ * from their source, as `dev.ts` asks for. In a deployment the service of the chats serves it instead.
  */
 
 import { Database, databaseOf } from "@af/admin-api";
@@ -8,6 +8,7 @@ import { loadDotEnv } from "@af/core";
 import { createApp } from "./server/app";
 import { ChatChecks } from "./server/chat-checks";
 import { Evaluations } from "./server/evaluations";
+import { endWhenChanged } from "./server/fresh";
 import { Job } from "./server/job";
 import { buildPages, serveBuiltPages, serveSource } from "./server/pages";
 import { loadSettings } from "./server/settings";
@@ -22,7 +23,7 @@ const evaluations = new Evaluations(settings, { env });
 const checks = new ChatChecks(settings, { env });
 const app = createApp({ settings, database, job, evaluations, checks });
 if (process.argv.includes("--build")) await buildPages();
-if (process.argv.includes("--dev")) await serveSource(app);
+if (process.argv.includes("--dev")) await serveSource(app, settings.AF_ADMIN_URL);
 else serveBuiltPages(app);
 
 app.addHook("onClose", async () => {
@@ -30,10 +31,18 @@ app.addHook("onClose", async () => {
   await Promise.all([job.stop(), evaluations.stop(), checks.stop()]);
   await database.close();
 });
+const end = () => void app.close().then(() => process.exit());
 // Ctrl-C can come twice: from the terminal, and from whoever started this process. The second must
 // not end the app before what it started has ended.
-for (const signal of ["SIGINT", "SIGTERM"] as const)
-  process.on(signal, () => void app.close().then(() => process.exit()));
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, end);
+if (process.send)
+  endWhenChanged(
+    () =>
+      ["running", "stopping"].includes(job.look().state) ||
+      evaluations.look().running ||
+      checks.look().running,
+    end,
+  );
 
 // Fastify would log each address that it listens on. The lines below say it to a person.
 app.log.level = "silent";

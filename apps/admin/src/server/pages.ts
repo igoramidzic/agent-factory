@@ -51,11 +51,15 @@ export function serveBuiltPages(app: FastifyInstance, folder = join(root, "dist"
 }
 
 /** Lets Vite answer in place of the built pages, which then change as their source does. */
-export async function serveSource(app: FastifyInstance): Promise<void> {
+export async function serveSource(app: FastifyInstance, publicUrl?: string): Promise<void> {
   const { createServer } = await import("vite");
   const vite = await createServer({
     root,
-    server: { middlewareMode: true, hmr: { server: app.server } },
+    server: {
+      middlewareMode: true,
+      hmr: { server: app.server },
+      allowedHosts: publicUrl ? [new URL(publicUrl).hostname] : [],
+    },
   });
   // The connections that tell open pages about changes would keep the server from ending.
   app.addHook("preClose", () => vite.close());
