@@ -106,11 +106,10 @@ export function loadFactoryConfig(path: string): FactoryConfig {
 // ---------------------------------------------------------------------------
 
 const int = (fallback: number) => z.coerce.number().int().positive().default(fallback);
-const flag = (fallback: boolean) =>
-  z
-    .enum(["true", "false", "1", "0"])
-    .default(fallback ? "true" : "false")
-    .transform((value) => value === "true" || value === "1");
+const bool = z
+  .enum(["true", "false", "1", "0"])
+  .transform((value) => value === "true" || value === "1");
+const flag = (fallback: boolean) => bool.default(fallback);
 /** An address of the site this app is served under, exactly as its Okta client has it registered. */
 const registeredRedirect = z.string().refine((value) => {
   const url = URL.parse(value);
@@ -209,10 +208,7 @@ export const envSchema = z.object({
    * service's own container, with its network and identity. `true` accepts
    * that for a development deployment and needs AF_DEPLOYMENT_ENV=dev.
    */
-  AF_CHAT_SHELL: z
-    .enum(["true", "false", "1", "0"])
-    .optional()
-    .transform((value) => (value === undefined ? undefined : value === "true" || value === "1")),
+  AF_CHAT_SHELL: bool.optional(),
   /** Whether a chat can read public web pages. They are fetched by the service. */
   AF_CHAT_WEB: flag(true),
   /**
@@ -257,10 +253,7 @@ export const envSchema = z.object({
    * Connecting one needs AF_GITLAB_OAUTH_CLIENT_ID.
    * Unset: on, unless people sign in with GitLab or GITLAB_TOKEN does the GitLab work.
    */
-  AF_GITLAB_PLUGIN: z
-    .enum(["true", "false", "1", "0"])
-    .optional()
-    .transform((value) => (value === undefined ? undefined : value === "true" || value === "1")),
+  AF_GITLAB_PLUGIN: bool.optional(),
   AF_GITHUB_ENABLED: flag(false),
   AF_GITLAB_ENABLED: flag(true),
   /**
@@ -608,6 +601,82 @@ export const usesPersonalGitLab = (
   env: Pick<Env, "AF_GITLAB_SIGNIN" | "AF_GITLAB_PLUGIN">,
 ): boolean => env.AF_GITLAB_SIGNIN || !!env.AF_GITLAB_PLUGIN;
 
+/** Checks the settings of the Jira plugin and its board, and fills in what follows from them. */
+function settleJira(env: Env, given: Record<string, string | undefined>) {
+  // Preserve configured OAuth deployments and the standalone board flag. An
+  // explicit mode also sets board visibility unless the operator overrides it.
+  if (given.AF_JIRA_PLUGIN_MODE === undefined) {
+    if (env.AF_PROFILE === "local" && env.AF_JIRA_DEMO && !env.AF_JIRA_CLIENT_ID)
+      env.AF_JIRA_PLUGIN_MODE = "demo";
+  } else if (given.AF_JIRA_DEMO === undefined) {
+    env.AF_JIRA_DEMO = env.AF_JIRA_PLUGIN_MODE === "demo";
+  }
+  if (env.AF_JIRA_PLUGIN_MODE === "demo" && !env.AF_JIRA_DEMO)
+    throw new Error("AF_JIRA_PLUGIN_MODE=demo requires the board. Remove AF_JIRA_DEMO=false.");
+  if (
+    !env.AF_JIRA_CLIENT_ID &&
+    !env.AF_JIRA_CLIENT_SECRET &&
+    !env.AF_JIRA_REDIRECT_URI &&
+    !env.AF_JIRA_SITE
+  )
+    return;
+  if (!env.AF_JIRA_CLIENT_ID || !env.AF_JIRA_CLIENT_SECRET || !env.AF_JIRA_REDIRECT_URI)
+    throw new Error(
+      "Set AF_JIRA_CLIENT_ID, AF_JIRA_CLIENT_SECRET and AF_JIRA_REDIRECT_URI together.",
+    );
+  const callback = URL.parse(env.AF_JIRA_REDIRECT_URI);
+  if (
+    !callback ||
+    (callback.protocol !== "https:" &&
+      !(
+        callback.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(callback.hostname)
+      )) ||
+    callback.username ||
+    callback.password ||
+    !/^\/(?:[A-Za-z0-9._~-]+\/)*v1\/plugins\/jira\/callback$/.test(callback.pathname) ||
+    env.AF_JIRA_REDIRECT_URI !== callback.origin + callback.pathname
+  )
+    throw new Error(
+      "AF_JIRA_REDIRECT_URI must be an HTTPS callback ending in /v1/plugins/jira/callback. HTTP is allowed on loopback.",
+    );
+  if (env.AF_JIRA_SITE) {
+    const site = URL.parse(env.AF_JIRA_SITE);
+    if (site?.protocol !== "https:" || ![site.origin, site.origin + "/"].includes(env.AF_JIRA_SITE))
+      throw new Error("AF_JIRA_SITE must be an HTTPS origin.");
+    env.AF_JIRA_SITE = site.origin;
+  }
+}
+
+/** Checks the settings of Codebase Analyst, and completes its address. */
+function settleAnalyst(env: Env) {
+  const base = env.AF_CODEBASE_ANALYST_URL;
+  if (!base) return;
+  const url = URL.parse(base);
+  if (!url || url.protocol !== "https:" || url.username || url.password || /[?#\\\s]/.test(base))
+    throw new Error(
+      "AF_CODEBASE_ANALYST_URL must be an HTTPS service URL without credentials, query or fragment.",
+    );
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path.endsWith("/chat/stream") ? path : path + "/chat/stream";
+  env.AF_CODEBASE_ANALYST_URL = url.href;
+  const issuer = env.AF_CODEBASE_ANALYST_OIDC_ISSUER;
+  if (
+    !issuer?.startsWith("https://") ||
+    /[?#@\\\s]/.test(issuer) ||
+    !env.AF_CODEBASE_ANALYST_OIDC_CLIENT_ID ||
+    !(env.AF_CODEBASE_ANALYST_SECRET_KEY ?? env.AF_SECRET_KEY)
+  )
+    throw new Error(
+      "Codebase Analyst needs an HTTPS AF_CODEBASE_ANALYST_OIDC_ISSUER, AF_CODEBASE_ANALYST_OIDC_CLIENT_ID and AF_CODEBASE_ANALYST_SECRET_KEY or AF_SECRET_KEY.",
+    );
+  if (
+    env.AF_AUTH_PROVIDER !== "token" ||
+    !(env.AF_OIDC_ISSUER || (env.AF_GITLAB_ENABLED && env.AF_GITLAB_SIGNIN))
+  )
+    throw new Error("Codebase Analyst requires that people sign in, with OIDC or GitLab.");
+}
+
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
   // Do not silently route prompts through a default provider on a stale deployment.
@@ -627,78 +696,8 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
   const env = envSchema.parse({ ...PROFILES[profile], ...cleaned });
-  // Preserve configured OAuth deployments and the standalone board flag. An
-  // explicit mode also sets board visibility unless the operator overrides it.
-  if (cleaned.AF_JIRA_PLUGIN_MODE === undefined) {
-    if (profile === "local" && env.AF_JIRA_DEMO && !env.AF_JIRA_CLIENT_ID)
-      env.AF_JIRA_PLUGIN_MODE = "demo";
-  } else if (cleaned.AF_JIRA_DEMO === undefined) {
-    env.AF_JIRA_DEMO = env.AF_JIRA_PLUGIN_MODE === "demo";
-  }
-  if (env.AF_JIRA_PLUGIN_MODE === "demo" && !env.AF_JIRA_DEMO)
-    throw new Error("AF_JIRA_PLUGIN_MODE=demo requires the board. Remove AF_JIRA_DEMO=false.");
-  if (
-    env.AF_JIRA_CLIENT_ID ||
-    env.AF_JIRA_CLIENT_SECRET ||
-    env.AF_JIRA_REDIRECT_URI ||
-    env.AF_JIRA_SITE
-  ) {
-    if (!env.AF_JIRA_CLIENT_ID || !env.AF_JIRA_CLIENT_SECRET || !env.AF_JIRA_REDIRECT_URI)
-      throw new Error(
-        "Set AF_JIRA_CLIENT_ID, AF_JIRA_CLIENT_SECRET and AF_JIRA_REDIRECT_URI together.",
-      );
-    const callback = URL.parse(env.AF_JIRA_REDIRECT_URI);
-    if (
-      !callback ||
-      (callback.protocol !== "https:" &&
-        !(
-          callback.protocol === "http:" &&
-          ["localhost", "127.0.0.1", "[::1]"].includes(callback.hostname)
-        )) ||
-      callback.username ||
-      callback.password ||
-      !/^\/(?:[A-Za-z0-9._~-]+\/)*v1\/plugins\/jira\/callback$/.test(callback.pathname) ||
-      env.AF_JIRA_REDIRECT_URI !== callback.origin + callback.pathname
-    )
-      throw new Error(
-        "AF_JIRA_REDIRECT_URI must be an HTTPS callback ending in /v1/plugins/jira/callback. HTTP is allowed on loopback.",
-      );
-    if (env.AF_JIRA_SITE) {
-      const site = URL.parse(env.AF_JIRA_SITE);
-      if (
-        site?.protocol !== "https:" ||
-        ![site.origin, site.origin + "/"].includes(env.AF_JIRA_SITE)
-      )
-        throw new Error("AF_JIRA_SITE must be an HTTPS origin.");
-      env.AF_JIRA_SITE = site.origin;
-    }
-  }
-  if (env.AF_CODEBASE_ANALYST_URL) {
-    const base = env.AF_CODEBASE_ANALYST_URL;
-    const url = URL.parse(base);
-    if (!url || url.protocol !== "https:" || url.username || url.password || /[?#\\\s]/.test(base))
-      throw new Error(
-        "AF_CODEBASE_ANALYST_URL must be an HTTPS service URL without credentials, query or fragment.",
-      );
-    const path = url.pathname.replace(/\/+$/, "");
-    url.pathname = path.endsWith("/chat/stream") ? path : path + "/chat/stream";
-    env.AF_CODEBASE_ANALYST_URL = url.href;
-    const issuer = env.AF_CODEBASE_ANALYST_OIDC_ISSUER;
-    if (
-      !issuer?.startsWith("https://") ||
-      /[?#@\\\s]/.test(issuer) ||
-      !env.AF_CODEBASE_ANALYST_OIDC_CLIENT_ID ||
-      !(env.AF_CODEBASE_ANALYST_SECRET_KEY ?? env.AF_SECRET_KEY)
-    )
-      throw new Error(
-        "Codebase Analyst needs an HTTPS AF_CODEBASE_ANALYST_OIDC_ISSUER, AF_CODEBASE_ANALYST_OIDC_CLIENT_ID and AF_CODEBASE_ANALYST_SECRET_KEY or AF_SECRET_KEY.",
-      );
-    if (
-      env.AF_AUTH_PROVIDER !== "token" ||
-      !(env.AF_OIDC_ISSUER || (env.AF_GITLAB_ENABLED && env.AF_GITLAB_SIGNIN))
-    )
-      throw new Error("Codebase Analyst requires that people sign in, with OIDC or GitLab.");
-  }
+  settleJira(env, cleaned);
+  settleAnalyst(env);
   if (!env.AF_OIDC_ISSUER !== !env.AF_OIDC_CLIENT_ID)
     throw new Error("AF_OIDC_ISSUER and AF_OIDC_CLIENT_ID go together: set both, or neither.");
   if (env.AF_OIDC_REDIRECT_URI && !env.AF_OIDC_ISSUER)
