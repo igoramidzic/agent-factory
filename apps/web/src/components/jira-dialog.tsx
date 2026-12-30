@@ -17,7 +17,7 @@ import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/
 import { Avatar, Kind } from "./jira-icons";
 import { JiraInlineField, type JiraDraft } from "./jira-inline-field";
 import { useSession } from "@/lib/session";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, repoKey } from "@/lib/format";
 import { CATALOG, useWorkspaceCatalog } from "@/hooks/use-workspace";
 
 interface Props {
@@ -259,7 +259,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                         disabled={locked}
                         value={gitlab ? { slug: gitlab } : target}
                         onChange={({ slug, ref }) => {
-                          const name = ref ? ref.tla + "/" + ref.repo : "gitlab:" + slug;
+                          const name = ref ? repoKey(ref) : "gitlab:" + slug;
                           compose(withJiraRepository(text, name));
                         }}
                       />

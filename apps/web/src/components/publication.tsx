@@ -18,6 +18,7 @@ import {
   PencilIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { ErrorText } from "@/components/error-text";
 import { NextStep, suggestionKeys, useSuggestionShortcut } from "@/components/next-step";
 import { PublicationChecks, PublicationReview, PublishForm } from "@/components/publish-dialog";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { status } from "@/components/publication-step";
-import { errorMessage } from "@/lib/format";
 import { publicationPrompts, publicationRefusals } from "@/lib/publication-prompts";
 import { publishing } from "@/lib/changes";
 import { taskChangesKey } from "@/hooks/use-changes";
@@ -68,6 +68,29 @@ const publishKind = ({ published, base }: Pick<Draft, "base" | "published">) =>
 const publishPrompt = (draft: Pick<Draft, "base" | "published">) =>
   publicationPrompts[publishKind(draft)];
 
+/** Asks the service for the next step of publishing a draft, and shows the changes as they are then. */
+function usePublicationAction(
+  id: string,
+  repository?: ChatRepository,
+  done?: (input: PublicationAction) => void,
+) {
+  const { client } = useSession();
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PublicationAction) =>
+      repository ? client.publication(id, input, repository) : client.publication(id, input),
+    onSuccess: (changes, input) => {
+      done?.(input);
+      cache.setQueryData(taskChangesKey(id, repository), changes);
+    },
+    onSettled: () =>
+      Promise.all([
+        cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
+        cache.invalidateQueries({ queryKey: taskKey(id) }),
+      ]),
+  });
+}
+
 /**
  * The next step under the latest answer. Yes and no each send the agent a message, as if the
  * person had typed it, and never open anything. A push whose result is not known is looked up again.
@@ -91,19 +114,9 @@ export function PublishSuggestion({
   onDismiss: () => void;
   onPrompt: (text: string, revision: string) => void;
 }) {
-  const { client } = useSession();
-  const cache = useQueryClient();
   const { id, current, publication: a } = draft;
   const primary = useRef<HTMLButtonElement>(null);
-  const lookup = useMutation({
-    mutationFn: (input: PublicationAction) => client.publication(id, input),
-    onSuccess: (changes) => cache.setQueryData(taskChangesKey(id), changes),
-    onSettled: () =>
-      Promise.all([
-        cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
-        cache.invalidateQueries({ queryKey: taskKey(id) }),
-      ]),
-  });
+  const lookup = usePublicationAction(id);
   const unknown = a?.phase === "missing" || a?.phase === "uncertain" ? a : undefined;
   const blocked = a?.phase === "blocked" && a.revision === current?.id ? a : undefined;
   const verb = publishVerb(draft);
@@ -181,11 +194,7 @@ export function PublishSuggestion({
           </Button>
         )}
       </NextStep>
-      {lookup.error && (
-        <p role="alert" className="text-negative">
-          {errorMessage(lookup.error)}
-        </p>
-      )}
+      <ErrorText error={lookup.error} className="text-negative" />
     </div>
   );
 }
@@ -234,25 +243,12 @@ export function PublishButton({
   variant?: "outline" | "secondary";
   onPrompt: (text: string, revision: string) => void;
 }) {
-  const { client } = useSession();
-  const cache = useQueryClient();
   const { id, base, current, published, publication } = draft;
   const [editing, setEditing] = useState<string>();
   const [open, setOpen] = useState(false);
-  const mutation = useMutation({
-    mutationFn: (input: PublicationAction) =>
-      repository ? client.publication(id, input, repository) : client.publication(id, input),
-    onSuccess: (changes, input) => {
-      setEditing(undefined);
-      if (input.action !== "stop") setOpen(false);
-      cache.setQueryData(taskChangesKey(id, repository), changes);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
-        cache.invalidateQueries({ queryKey: taskKey(id) }),
-      ]);
-    },
+  const mutation = usePublicationAction(id, repository, ({ action }) => {
+    setEditing(undefined);
+    if (action !== "stop") setOpen(false);
   });
   if (!draft.publishable && !publication) return null;
 
@@ -339,9 +335,7 @@ export function PublishButton({
         )}
       </div>
       {!open && mutation.error && (
-        <p role="alert" className="w-full text-negative">
-          {errorMessage(mutation.error)}
-        </p>
+        <ErrorText error={mutation.error} className="w-full text-negative" />
       )}
       <Dialog
         open={open}
@@ -388,11 +382,7 @@ export function PublishButton({
               onPrepare={mutation.mutate}
             />
           )}
-          {mutation.error && (
-            <p role="alert" className="text-negative">
-              {errorMessage(mutation.error)}
-            </p>
-          )}
+          <ErrorText error={mutation.error} className="text-negative" />
         </DialogContent>
       </Dialog>
     </>

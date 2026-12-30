@@ -6,6 +6,7 @@ import {
 } from "@af/core/api-contract";
 import { CheckIcon, PlusIcon, ThumbsDownIcon, ThumbsUpIcon, Undo2Icon, XIcon } from "lucide-react";
 import { createContext, useContext, useId, useRef, useState } from "react";
+import { ErrorText } from "@/components/error-text";
 import { suggestionKeys } from "@/components/next-step";
 import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,6 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import type { CheckIn } from "@/hooks/use-check-in";
 import { useChatFeedback, useSaveFeedback } from "@/hooks/use-chat-feedback";
-import { errorMessage } from "@/lib/format";
 import { notice } from "@/lib/notice";
 
 /** The chat whose responses can be rated. Unset, as in a demo, nothing offers to. */
@@ -286,11 +286,7 @@ export function ShareFeedback({
             <DialogDescription>
               The people who run Boxes can read this. Your messages in the chat are not included.
             </DialogDescription>
-            {save.error && (
-              <p role="alert" className="text-destructive">
-                {errorMessage(save.error)}
-              </p>
-            )}
+            <ErrorText error={save.error} />
           </DialogBody>
           <DialogFooter>
             <Button

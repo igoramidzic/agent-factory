@@ -3,6 +3,7 @@ import { Markdown } from "@/components/markdown";
 import { Request } from "@/components/task-view";
 import { RequesterMessage } from "@/components/message";
 import { CopiedMarkdown } from "@/lib/copy-message";
+import { counted } from "@/lib/format";
 
 /** A chat as others see it: what was asked and what was answered, and nothing to act on. */
 export function SharedMessages({
@@ -25,7 +26,7 @@ export function SharedMessages({
               {message.text && <Request text={message.text} />}
               {message.files && (
                 <p className="text-xs text-muted-foreground">
-                  {message.files === 1 ? "1 file" : `${message.files} files`} not shared
+                  {counted(message.files, "file")} not shared
                 </p>
               )}
             </RequesterMessage>

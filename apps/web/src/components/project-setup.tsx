@@ -3,6 +3,7 @@ import type { CatalogResponse, Project, TaskDetailDto } from "@af/core/api-contr
 import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { ErrorText } from "@/components/error-text";
 import { notice } from "@/lib/notice";
 import { type Dispatch, type SetStateAction } from "react";
 import { ProjectFields } from "@/components/project-fields";
@@ -12,7 +13,7 @@ import { useNow } from "@/hooks/use-now";
 import { useTaskProject } from "@/hooks/use-projects";
 import { useSaveProject } from "@/hooks/use-save-project";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { errorMessage, repoName } from "@/lib/format";
+import { repoName } from "@/lib/format";
 import {
   canSaveProject,
   INSTRUCTIONS_LIMIT,
@@ -213,11 +214,7 @@ export function ProjectSetupPanel({
         </div>
       </div>
       <footer className="grid shrink-0 gap-2 border-t border-input p-4">
-        {save.error && (
-          <p role="alert" className="text-xs text-destructive">
-            {errorMessage(save.error)}
-          </p>
-        )}
+        <ErrorText error={save.error} className="text-xs" />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span role="status" className="text-xs text-muted-foreground">
             {save.isPending

@@ -1,9 +1,9 @@
 import type { MemoryUpdate } from "@af/core/api-contract";
 import { Link } from "react-router";
 import { useMemories } from "@/hooks/use-memories";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, counted } from "@/lib/format";
 
-const count = (n: number) => (n === 1 ? "1 memory" : `${n} memories`);
+const count = (n: number) => counted(n, "memory", "memories");
 
 /**
  * What a reply changed in memory. The chat keeps no copy of the texts, so these are the

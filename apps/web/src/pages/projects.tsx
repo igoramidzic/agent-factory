@@ -20,6 +20,7 @@ import {
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate } from "react-router";
 import { ChatMark } from "@/components/chat-mark";
+import { ErrorText } from "@/components/error-text";
 import { Page, PageHeader } from "@/components/layout/page";
 import { ProjectDialog } from "@/components/projects";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -81,11 +82,7 @@ function DeleteProject({ project, onClose }: { project: Project; onClose: () => 
             Other chats.
           </DialogDescription>
         </DialogHeader>
-        {remove.error && (
-          <p role="alert" className="text-sm wrap-anywhere text-destructive">
-            {errorMessage(remove.error)}
-          </p>
-        )}
+        <ErrorText error={remove.error} className="text-sm wrap-anywhere" />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={remove.isPending} onClick={onClose}>
             Cancel

@@ -196,8 +196,30 @@ function Connection({ status }: { status: PluginStatus }) {
   );
 }
 
+/** Whether a plugin is connected and as whom, or what is missing to connect it. */
+function State({
+  status: { connected, configured },
+  account,
+  setup,
+}: {
+  status: PluginStatus;
+  account: string | null | undefined;
+  setup: string;
+}) {
+  if (connected)
+    return (
+      <p role="status" className="flex flex-wrap items-center gap-x-2">
+        <span className="inline-flex items-center gap-1 font-medium text-positive">
+          <CheckIcon className="size-4" /> Connected
+        </span>
+        {account && <span className="text-muted-foreground wrap-anywhere">{account}</span>}
+      </p>
+    );
+  return configured ? null : <p className="text-muted-foreground">{setup}</p>;
+}
+
 function JiraPlugin({ status }: { status: PluginStatus }) {
-  const { connected, configured, site, demo } = status;
+  const { connected, site, demo } = status;
   return (
     <Card bleed={false}>
       <CardContent className="grid gap-4">
@@ -220,18 +242,11 @@ function JiraPlugin({ status }: { status: PluginStatus }) {
         ) : (
           <p>Find issues, summarize discussions and update tickets from chat.</p>
         )}
-        {connected ? (
-          <p role="status" className="flex flex-wrap items-center gap-x-2">
-            <span className="inline-flex items-center gap-1 font-medium text-positive">
-              <CheckIcon className="size-4" /> Connected
-            </span>
-            {site && <span className="text-muted-foreground wrap-anywhere">{site}</span>}
-          </p>
-        ) : !configured ? (
-          <p className="text-muted-foreground">
-            Setup required. Your administrator needs to enable Jira Cloud.
-          </p>
-        ) : null}
+        <State
+          status={status}
+          account={site}
+          setup="Setup required. Your administrator needs to enable Jira Cloud."
+        />
       </CardContent>
       {connected && (
         <CardFooter className="flex-wrap justify-between gap-3 py-3">
@@ -265,16 +280,7 @@ function GitLabPlugin({ status }: { status: PluginStatus }) {
           </GitLabConnection>
         </div>
         <p>Ask about your projects, change their code and open merge requests from chat.</p>
-        {connected ? (
-          <p role="status" className="flex flex-wrap items-center gap-x-2">
-            <span className="inline-flex items-center gap-1 font-medium text-positive">
-              <CheckIcon className="size-4" /> Connected
-            </span>
-            {account && <span className="text-muted-foreground wrap-anywhere">@{account}</span>}
-          </p>
-        ) : !configured ? (
-          <p className="text-muted-foreground">{gitLabSetup}</p>
-        ) : null}
+        <State status={status} account={account && "@" + account} setup={gitLabSetup} />
       </CardContent>
     </Card>
   );

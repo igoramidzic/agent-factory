@@ -12,7 +12,7 @@ import { PublishSuggestion } from "@/components/publication";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
 import { useDismissal } from "@/lib/dismissed";
-import { taskTarget } from "@/lib/format";
+import { taskTarget, repoKey } from "@/lib/format";
 import type { ChatOffers } from "@/lib/offers";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
@@ -33,7 +33,7 @@ export function ChatFilesChanged({
     <>
       {work.edited.map(({ repository, name, files }) => (
         <EditedFiles
-          key={repository ? repository.tla + "/" + repository.repo : ""}
+          key={repository ? repoKey(repository) : ""}
           files={files}
           repository={name}
           arriving={arriving}

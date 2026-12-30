@@ -5,10 +5,10 @@ import {
   type DraftAction,
 } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ErrorText } from "@/components/error-text";
 import { Button } from "@/components/ui/button";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
-import { errorMessage } from "@/lib/format";
 
 /** What needs a decision before the draft can go on: a branch it cannot be pushed to or interrupted work. */
 export function DraftControls({
@@ -71,11 +71,7 @@ export function DraftControls({
           {action("Discard partial work", "drop")}
         </div>
       )}
-      {change.error && (
-        <p role="alert" className="text-negative">
-          {errorMessage(change.error)}
-        </p>
-      )}
+      <ErrorText error={change.error} className="text-negative" />
     </div>
   );
 }

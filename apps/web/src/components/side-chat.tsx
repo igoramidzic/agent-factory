@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, LoaderIcon, MessageCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ComposerForm } from "@/components/composer-dock";
+import { ErrorText } from "@/components/error-text";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
 import { NextStep } from "@/components/next-step";
@@ -356,11 +357,7 @@ export function SideChat({
           </div>
         )}
       </div>
-      {chat.error && (
-        <p role="alert" className="text-negative">
-          {errorMessage(chat.error)}
-        </p>
-      )}
+      <ErrorText error={chat.error} className="text-negative" />
       <ComposerForm
         slim
         name="Side chat"

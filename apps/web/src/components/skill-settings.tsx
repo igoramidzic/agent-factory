@@ -10,7 +10,7 @@ import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
 import { useNow } from "@/hooks/use-now";
-import { errorMessage, formatAge } from "@/lib/format";
+import { formatAge } from "@/lib/format";
 import { undoToast } from "@/lib/undo-toast";
 
 /** Makes a skill, or edits the one with this id. */
@@ -60,13 +60,8 @@ export function SkillDialog({
           onClose={onClose}
         />
       ) : skill.error ? (
-        <div className="grid justify-items-start gap-2 p-4">
-          <p role="alert" className="text-destructive">
-            {errorMessage(skill.error)}
-          </p>
-          <Button type="button" variant="outline" onClick={() => void skill.refetch()}>
-            Try again
-          </Button>
+        <div className="p-4">
+          <LoadError error={skill.error} retry={skill.refetch} />
         </div>
       ) : (
         <p role="status" className="p-4">

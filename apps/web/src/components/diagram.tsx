@@ -42,6 +42,7 @@ import {
   foldedAtFirst,
   type DrawnDiagram,
 } from "@/lib/diagram-fold";
+import { counted } from "@/lib/format";
 import type { Source } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 
@@ -246,7 +247,7 @@ function Player({
                   />
                   <span className="ml-auto shrink-0 px-1 text-xs text-muted-foreground tabular-nums">
                     {at === undefined
-                      ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}`
+                      ? counted(steps.length, "step")
                       : `${at + 1} of ${steps.length}`}
                   </span>
                   <Control label="Back" off={at === undefined} onClick={back}>

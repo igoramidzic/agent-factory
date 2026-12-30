@@ -45,6 +45,7 @@ import {
 import { IconButton } from "@/components/icon-button";
 import type { DrawnDiagram, DrawnPart } from "@/lib/diagram-fold";
 import { bounds, fitting, layoutDiagram, type Box, type Line } from "@/lib/diagram-layout";
+import { counted } from "@/lib/format";
 import { cn, reducedMotion } from "@/lib/utils";
 
 export const KINDS: Record<PartKind, { icon: LucideIcon; label: string }> = {
@@ -112,7 +113,7 @@ const FOLD = "data-fold";
 function Part({ data: { part, on, dim, down } }: NodeProps<PartNode>) {
   const { folded } = part;
   const { icon: Icon, label } = folded ? { icon: SquarePlusIcon } : KINDS[part.kind];
-  const count = folded && `${folded.parts} ${folded.parts === 1 ? "part" : "parts"}`;
+  const count = folded && counted(folded.parts, "part");
   return (
     <>
       <button
