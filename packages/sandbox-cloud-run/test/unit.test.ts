@@ -1,5 +1,4 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -11,58 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChildLike, SpawnFn } from "@af/sandbox-docker";
+import { FakeChild, harness, type Call } from "@af/sandbox-docker/testing";
 import { CLOUD_RUN_SANDBOX_BIN, createCloudRunSandboxProvider } from "../src";
-
-interface Call {
-  command: string;
-  args: string[];
-  env: NodeJS.ProcessEnv;
-  stdin: Buffer[];
-}
-
-class FakeChild extends EventEmitter implements ChildLike {
-  stdin = new PassThrough();
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  killed: NodeJS.Signals[] = [];
-  kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
-    this.killed.push(signal);
-    this.finish(137);
-    return true;
-  }
-  finish(code: number, out = "", err = ""): void {
-    if (out) this.stdout.write(out);
-    if (err) this.stderr.write(err);
-    setImmediate(() => this.emit("close", code));
-  }
-}
-
-/** A scripted CLI: `script` decides how each call ends. Default: a clean empty exit. */
-function harness(initial: (call: Call, child: FakeChild) => void = (_c, child) => child.finish(0)) {
-  let script = initial;
-  const calls: Call[] = [];
-  const children: FakeChild[] = [];
-  const spawn: SpawnFn = (command, args, env) => {
-    const child = new FakeChild();
-    const call: Call = { command, args: [...args], env, stdin: [] };
-    child.stdin.on("data", (chunk: Buffer) => call.stdin.push(chunk));
-    calls.push(call);
-    children.push(child);
-    setImmediate(() => script(call, child));
-    return child;
-  };
-  return {
-    spawn,
-    calls,
-    children,
-    setScript(next: typeof initial) {
-      script = next;
-    },
-  };
-}
 
 let root: string;
 beforeEach(() => {
@@ -96,6 +47,7 @@ describe("create", () => {
       "--",
       "/bin/sh",
       "-c",
+      // A program of its own, not the image's: that could end, and the sandbox with it.
       expect.stringContaining("sleep"),
     ]);
     expect(sandbox.id).toMatch(/^af-sbx-[0-9a-f]{16}$/);
@@ -171,15 +123,6 @@ describe("create", () => {
     await expect(provider.create({})).rejects.toThrow(/sandbox run failed.*template not found/);
     expect(calls.map((call) => call.args[0])).toEqual(["run", "delete", "exec"]);
     expect(records()).toEqual([]);
-  });
-
-  it("keeps the sandbox running with a program of its own, not the image's", async () => {
-    const { spawn, calls } = harness();
-    await createCloudRunSandboxProvider({ template: "t", root, spawn }).create({});
-    const { args } = calls[0]!;
-    const end = args.indexOf("--");
-    expect(args[end - 1]).toMatch(/^af-sbx-/);
-    expect(args.slice(end + 1).join(" ")).toContain("sleep");
   });
 
   it("waits for a sandbox that does not take commands yet", async () => {
