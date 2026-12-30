@@ -43,7 +43,7 @@ A change should keep to these decisions:
 - **Reviews:** saved filters, new discussions, approving or merging, reviews of requests from forks. Retry or cancel a CI job. Let failures and comments wake a chat by themselves.
 - **A chat that follows its auto review:** a chat opens a request, knows that [auto review](auto-review.md) has started on it, looks at the findings once it is done, and tells the user what to fix or offers to. The service keeps what that needs: for each request the project, number, commit and status, and its findings, in the schema `auto_review`. Its comments start with `<!-- auto-review:` and the ID of the finding, or `summary`, which names the reviewed commit at its end. To decide: whether chats read that schema, ask the service, or go by the comments, which say nothing while a review is still running.
 - **Auto review:** answer questions in a thread. Start from a webhook instead of up to a minute later. Run a test in a sandbox to prove a finding. A commit status that can hold up a merge.
-- **Codebase index:** read a repository again soon after a push. Read the names that a deployment puts together at run time, from its configuration or traces. Projects that name their owner and system in a catalog file could be grouped by them.
+- **Codebase index:** read a repository again soon after a push. Show which repositories depend on each other, from recorded calls: [a proposal](repository-connections.md) that needs a check at the company first. Projects that name their owner and system in a catalog file could be grouped by them.
 - **Agent:** shared skills, hooks before and after its actions, external tools through MCP, schedules.
 - **Operations:** export metrics, shared budgets, cost per chat or request.
 

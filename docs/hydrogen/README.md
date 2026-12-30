@@ -8,6 +8,7 @@ Hydrogen, this page has the open work for the company's copy of Agent Factory. D
 | [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image                           | The resources checkout, uncommitted     |
 | [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge                | The resources checkout, uncommitted     |
 | [70](#70-repair-terraform-and-go-to-the-next-environment)   | Finds out why Terraform lost the chats, repairs it, and takes them to the environment after dev | The resources checkout, uncommitted     |
+| [71](#71-measure-who-calls-whom)                            | Measures whether the deployment records which service calls which. It only reads                | Nothing                                 |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -158,6 +159,27 @@ Say what happened and what shows it. If you could not read the state or the logs
 5. Deploy there without a merge: start the application's pipeline by hand on its branch, with `ENV` set to that environment. If the new version does not start, the one before keeps running, and the log of the new revision names the reason.
 6. Sign in there, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
 7. Then merge the resources branch into the default branch soon. As long as it is not there, any other branch that is applied undoes it again.
+
+## 71. Measure who calls whom
+
+[A proposal](../repository-connections.md) wants to show which services depend on each other. It works only if the company's services pass on the ID of a trace when they call each other. This task measures that. It reads the list of services and their request logs, and changes nothing.
+
+The operator names the Google Cloud projects. Start with dev. Its numbers show whether a trace is passed on. Who really calls whom shows only in production, so ask the operator whether that can be read.
+
+1. Update the application checkout with [task 66](#66-import-the-newest-version), if `scripts/check-connections.mjs` is missing there.
+2. Run `node --version`. It has to be 22 or newer. Run `gcloud auth list`. If no account is active, stop and ask the operator to sign in.
+3. Run this from the application checkout. `<OUT_FILE>` is a new file outside both checkouts. Repeat `--project` for each project.
+
+   ```sh
+   node scripts/check-connections.mjs --project <PROJECT> --minutes 60 --out <OUT_FILE>
+   ```
+
+4. Act on what it prints:
+   - `PERMISSION_DENIED` or "does not have permission": stop, and report which of the two commands was refused, `gcloud run services list` or `gcloud logging read`. Do not ask for rights and do not change any.
+   - "Only the newest 50000 requests": run it again with `--minutes 10`.
+   - `Requests in 60 minutes: 0`: run it again with `--minutes 1440`. If it is still 0, look at the log sinks and exclusions with `gcloud logging sinks list --project <PROJECT>`, and say whether request logs are excluded or sent to another project.
+
+Report all the lines that it printed, for each environment. They hold only counts. Leave `<OUT_FILE>` on the laptop and never paste from it: it has names of services. The operator compares it with what the teams say.
 
 ## Optional features
 
