@@ -1,4 +1,4 @@
-import type { Db } from "./db";
+import { containing, type Db } from "./db";
 
 export interface FoundChat {
   id: string;
@@ -57,8 +57,7 @@ export async function searchChats(
      WHERE titled OR found.seq IS NOT NULL OR named
      ORDER BY titled DESC, found.seq IS NOT NULL DESC, at DESC, found.created_at DESC,
        found.id DESC LIMIT $3`,
-    // What someone types is text, not a pattern.
-    [userId, `%${search.replace(/[\\%_]/g, "\\$&")}%`, limit],
+    [userId, containing(search), limit],
   );
   return rows.map(({ id, seq, text }) => ({
     id,

@@ -76,7 +76,7 @@ export async function reviewHistory(
 ): Promise<ReviewChat | null> {
   const task = await reviewTask(db, user, scope, url);
   if (!task) return null;
-  const busy = ["queued", "running"].includes(task.status);
+  const busy = !isTerminal(task.status);
   const { rows } = await db.query<ReviewRow>(
     "SELECT * FROM private_reviews WHERE task_id=$1 AND scope=$2 ORDER BY turn DESC LIMIT 50",
     [task.id, scope],

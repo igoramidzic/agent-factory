@@ -89,6 +89,13 @@ export interface AgentReport {
   wake: boolean;
 }
 
+/** Which sub-agent a chat is, and of which chat. Nothing for a chat of its own. */
+export function agentOf(row: Pick<TaskRow, "parent_task_id" | "agent_name" | "agent_ordinal">) {
+  const { parent_task_id: parentId, agent_name: name, agent_ordinal: ordinal } = row;
+  if (!parentId || name === null) return {};
+  return { agent: { parentId, name, ordinal: ordinal ?? 0 } };
+}
+
 export function mapTask(row: TaskRow): Task {
   return {
     id: row.id,
@@ -96,14 +103,7 @@ export function mapTask(row: TaskRow): Task {
     ...(row.project_id && { projectId: row.project_id }),
     ...(row.environment && { environment: row.environment }),
     ...(row.archived_at && { archivedAt: row.archived_at }),
-    ...(row.parent_task_id &&
-      row.agent_name !== null && {
-        agent: {
-          parentId: row.parent_task_id,
-          name: row.agent_name,
-          ordinal: row.agent_ordinal ?? 0,
-        },
-      }),
+    ...agentOf(row),
     tlaId: row.tla_id,
     repoId: row.repo_id,
     prompt: row.prompt,

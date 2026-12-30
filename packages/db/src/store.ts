@@ -34,7 +34,7 @@ import { FeedbackOnChats } from "./chat-feedback";
 import { searchChats } from "./chat-search";
 import { ChatShares } from "./chat-shares";
 import { claimWork, executionUpdate, publicationUpdate } from "./chat-work";
-import { transaction } from "./db";
+import { containing, transaction } from "./db";
 import { DiscussionActions } from "./discussion-actions";
 import { ChatDocuments } from "./documents";
 import { savedRevision } from "./drafts";
@@ -152,7 +152,7 @@ export class PgStore extends PgAccounts {
     // A sub-agent is listed with its parent (listAgentsOf). The archive and a search are flat.
     if (!filter.archived && !filter.search) where.push("parent_task_id IS NULL");
     if (filter.search) {
-      values.push(`%${filter.search.replace(/[\\%_]/g, "\\$&")}%`);
+      values.push(containing(filter.search));
       const text = `ILIKE $${values.length}`;
       where.push(
         `(title ${text} OR prompt ${text} OR id::text ${text} OR EXISTS (
@@ -681,17 +681,25 @@ export class PgStore extends PgAccounts {
     return new ChatDocuments(this.pool);
   }
 
+  /** For what only the turn that holds the chat may write. */
+  private inTurn<T>(
+    taskId: string,
+    workerId: string,
+    write: (db: pg.PoolClient, task: TaskRow) => Promise<T>,
+  ): Promise<T | { refused: "lease" }> {
+    return transaction(this.pool, async (db) => {
+      const task = await working(db, taskId, workerId);
+      return task ? write(db, task) : { refused: "lease" };
+    });
+  }
+
   /** Only the turn that holds the chat writes its documents. */
   async saveDocument(
     taskId: string,
     workerId: string,
     input: Parameters<typeof ChatDocuments.save>[2],
   ): Promise<SaveDocumentResult | { refused: "lease" }> {
-    return transaction(this.pool, async (db) => {
-      const task = await working(db, taskId, workerId);
-      if (!task) return { refused: "lease" as const };
-      return ChatDocuments.save(db, taskId, input);
-    });
+    return this.inTurn(taskId, workerId, (db) => ChatDocuments.save(db, taskId, input));
   }
 
   get memories() {
@@ -709,11 +717,9 @@ export class PgStore extends PgAccounts {
     workerId: string,
     changes: MemoryChanges,
   ): Promise<ChangeMemoriesResult | { refused: "lease" }> {
-    return transaction(this.pool, async (db) => {
-      const task = await working(db, taskId, workerId);
-      if (!task) return { refused: "lease" as const };
-      return UserMemories.change(db, task.requester_id, changes, taskId);
-    });
+    return this.inTurn(taskId, workerId, (db, task) =>
+      UserMemories.change(db, task.requester_id, changes, taskId),
+    );
   }
 
   get skills() {
@@ -736,11 +742,9 @@ export class PgStore extends PgAccounts {
     skill: Pick<Skill, "name" | "description" | "instructions">,
     changes?: Pick<Skill, "id" | "version">,
   ): Promise<ProposeSkillResult | { refused: "lease" }> {
-    return transaction(this.pool, async (db) => {
-      const task = await working(db, taskId, workerId);
-      if (!task) return { refused: "lease" as const };
-      return SkillDrafts.propose(db, { taskId, userId: task.requester_id, turn }, skill, changes);
-    });
+    return this.inTurn(taskId, workerId, (db, task) =>
+      SkillDrafts.propose(db, { taskId, userId: task.requester_id, turn }, skill, changes),
+    );
   }
 
   /** Saves the skill the chat's agent wrote last, as the requester was shown it. */
