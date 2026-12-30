@@ -260,6 +260,30 @@ describe("a review", () => {
     expect(promptOf(models.requests[0]!)).toContain("src/data.ts, logo.png, pnpm-lock.yaml");
   });
 
+  it("reads infrastructure after the source, and before texts and data", async () => {
+    const long = `@@ -0,0 +1 @@\n+# ${"x".repeat(50_000)}`;
+    const files = [
+      ".terraform.lock.hcl",
+      "README.md",
+      "data/cities.json",
+      "k8s/shop.yaml",
+      "src/shop.ts",
+      "stacks/main.tf",
+    ].map((path) => file(path, long, { status: "added" }));
+    const { models, result } = review([[submit()]], { files });
+    expect((await result)!.omitted).toEqual([
+      { path: ".terraform.lock.hcl", why: "kind" },
+      { path: "README.md", why: "size" },
+      { path: "data/cities.json", why: "size" },
+    ]);
+    const read = promptOf(models.requests[0]!).matchAll(/^=== (\S+)/gm);
+    expect([...read].map(([, path]) => path)).toEqual([
+      "src/shop.ts",
+      "k8s/shop.yaml",
+      "stacks/main.tf",
+    ]);
+  });
+
   it("takes a finding in a file that had no room, and in none that a tool wrote", async () => {
     const long = `@@ -0,0 +1,2 @@\n+// ${"x".repeat(60_000)}\n+total += tax;`;
     const files = ["a", "b", "c"].map((name) => file(`src/${name}.ts`, long, { status: "added" }));

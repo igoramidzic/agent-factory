@@ -244,7 +244,7 @@ ORDER BY tries DESC;
 - **It reads what its account can read.** A review reads only the repository of its request.
 - **Two looks at each finding.** The first model run finds, and a second one has to follow each finding in the code without knowing how the first got there. What it does not confirm is dropped and only counted in the log.
 - **Lines that may hold a credential** are masked before the model reads them.
-- A review is given up to 160,000 characters of a change, source files first. It can open what had no room, like any other file. Some models find much less in a big change than in a small one, and [evaluations](auto-review-evaluator.md#how-big-a-change-a-model-can-handle) show which.
+- A review is given up to 160,000 characters of a change. Source files come first, then Terraform, Kubernetes, pipelines and settings, then texts and data. It can open what had no room, like any other file. Some models find much less in a big change than in a small one, and [evaluations](auto-review-evaluator.md#how-big-a-change-a-model-can-handle) show which.
 
 To stop all reviews, stop the service, or choose nothing in the admin app. Beside the chats, take `auto-review` out of `AF_START_ROLES`. What it wrote stays.
 

@@ -94,7 +94,14 @@ export interface ReviewOutcome {
 
 /** Files that a tool writes. What it wrote them from is worth reading instead. */
 const WRITTEN_BY_A_TOOL =
-  /(?:^|\/)(?:node_modules|vendor|dist|__snapshots__)\/|\.(?:min\.(?:js|css)|map|snap|lock|lockb|generated\.\w+|designer\.cs|pb\.go)$|(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|packages\.lock\.json|go\.sum)$/i;
+  /(?:^|\/)(?:node_modules|vendor|dist|__snapshots__)\/|\.(?:min\.(?:js|css)|map|snap|lock|lockb|lockfile|lock\.hcl|generated\.\w+|designer\.cs|pb\.go)$|(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|packages\.lock\.json|go\.sum)$/i;
+/** Terraform, Kubernetes, pipelines and settings. They say how the source is run. */
+const INFRASTRUCTURE =
+  /\.(?:tf|tfvars|tofu|hcl|bicep|ya?ml|env|conf|properties)$|(?:^|\/)(?:Dockerfile|Containerfile|Jenkinsfile|Makefile)(?:\.[\w-]+)?$/i;
+
+/** What comes first when there is no room for all: source, then infrastructure, then texts and data. */
+const weight = (path: string) =>
+  priority(path) === 0 && INFRASTRUCTURE.test(path) ? 1 : priority(path);
 
 /** What identifies the change to each file, wherever its lines are now. */
 export function changeDigests(diff: ReviewDiff): Record<string, string> {
@@ -124,7 +131,7 @@ export function reviewableChange(diff: ReviewDiff, reviewed: Record<string, stri
   const text: string[] = [];
   const digests = changeDigests(diff);
   let room = LIMITS.change;
-  for (const file of diff.files.toSorted((a, b) => priority(b.newPath) - priority(a.newPath))) {
+  for (const file of diff.files.toSorted((a, b) => weight(b.newPath) - weight(a.newPath))) {
     const { newPath: path, oldPath, status, omitted: missing, lines } = file;
     const same = reviewed[path] === digests[path];
     const shown = [
@@ -343,6 +350,7 @@ export const REVIEWER_VERSION = createHash("sha256")
       reviewPolicy,
       checkPolicy,
       LIMITS,
+      [WRITTEN_BY_A_TOOL.source, INFRASTRUCTURE.source],
       z.toJSONSchema(reviewSchema),
       z.toJSONSchema(verdictSchema),
     ]),
