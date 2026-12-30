@@ -1,20 +1,20 @@
 # Auto review evaluator
 
-The evaluator shows which model reviews best, and how big a change it can handle. In an evaluation, several models review the same test pull requests, just as [auto review](auto-review.md) would. What is wrong in each of these is known, so what the models find can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**.
+The evaluator shows which model reviews best, and how big a change it can handle. In an evaluation, several models review the same test pull requests, just as [auto review](auto-review.md) would. What is wrong in each of these is known, so what the models find can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**. It also [says whether a new version may be released](#decide-on-a-release).
 
-They never touch a real request. Nothing is written to a code host, and the models only get code that was written for this.
+They never touch a real request. Nothing is written to a code host, and the models only get code that was written for this, and this repository as it was in December 2026.
 
 ## Start one
 
 Open **New evaluation** and choose:
 
-| Choice        | What to know                                                                                                                                                                                    |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Models        | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, and `AF_AUTHOR_MODEL`. The same model with another effort counts as another one                                                       |
-| Pull requests | [Those of the codebases](#the-test-pull-requests) make up the score. **The same bugs in ever larger changes** shows [how big a change a model can handle](#how-big-a-change-a-model-can-handle) |
-| Tries         | A model does not say the same twice. With one try on all pull requests, two models have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough       |
-| Judge         | The model that [grades what they find](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                      |
-| Token limit   | Nothing more starts once the evaluation has used this many. It can go on later                                                                                                                  |
+| Choice        | What to know                                                                                                                                                                                                                                                                     |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Models        | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, and `AF_AUTHOR_MODEL`. The same model with another effort counts as another one                                                                                                                                        |
+| Pull requests | [Those of the first four groups](#the-test-pull-requests) make up the score. The large ones take three to five times the tokens of the standard ones. **The same bugs in ever larger changes** shows [how big a change a model can handle](#how-big-a-change-a-model-can-handle) |
+| Tries         | A model does not say the same twice. With one try on all pull requests, two models have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                        |
+| Judge         | The model that [grades what they find](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                                                                                                       |
+| Token limit   | Nothing more starts once the evaluation has used this many. It can go on later                                                                                                                                                                                                   |
 
 The page says how many reviews that makes, and what they will take as far as earlier ones tell.
 
@@ -41,6 +41,8 @@ AF_AUTO_REVIEW_EVALUATIONS=2
 | Which bugs they find | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
 | Every review         | What a model said, next to what is known. Correct a grade there if it is wrong                                                                                                                                                                 |
 
+**By group** shows the same for standard, large and infrastructure changes and those to a large repository, because a model can be good at one and poor at another.
+
 An evaluation on nothing but pull requests without a bug has no score. Its models are ordered by how often they raise no false alarm.
 
 **Models** takes all evaluations together. It ranks the models, and shows how the score of each one changed. When a pull request, the judge or what the reviewer is told changes, older reviews leave the ranking. They stay in the chart, where a line joins only scores that can be compared.
@@ -54,6 +56,33 @@ Not every review ends with a result:
 Some providers let another model answer when one declines. The results name that model.
 
 Where [Braintrust](braintrust.md) is set up, each model of an evaluation is an experiment there, and each review a trace in which you can see what it did.
+
+## Decide on a release
+
+**Report** says in one page whether what auto review is told now can replace what it was told before, which model to use, and how far the grades can be trusted. The pages after it hold the numbers and every bug that was missed. Send it on as a PDF, or as Markdown for a ticket.
+
+It compares two evaluations of the same models by the same judge. The newer one is ready when it meets every target:
+
+| Target              | At first             |
+| ------------------- | -------------------- |
+| Bugs found          | No fewer than before |
+| False alarms        | No more than before  |
+| Reviews that fail   | At most 2 of 100     |
+| Tokens for a review | At most 10% more     |
+
+**Targets** on that page changes them, for everyone. A target that is missed by so little that chance could have done it is named apart. More tries settle it.
+
+One thing blocks a release whatever the targets say: a bug of high severity that the version in use finds in each of three tries, and the new one in none. With fewer tries the report names it, and does not block.
+
+So for a release, run all pull requests with three tries, once before the change and once after it.
+
+## Which instructions an evaluation tried
+
+A version is all that a model is told and given: its prompts, its tools and its limits. Whenever one of these changes, there is a new version, and nobody has to name it. It is called by the day on which it was new, and by a short ID that is the same everywhere.
+
+**Instructions** lists the versions of the reviewer and those of the judge. It says which one is in use, and which evaluations tried it. The page of a version shows the whole text, and what is different from any other one. Each evaluation and each report names the versions that it ran with.
+
+Texts are kept since the end of December 2026. Of older versions there is only the ID.
 
 ## How big a change a model can handle
 
@@ -77,27 +106,40 @@ A second model, the judge, compares each finding with what is known. It is not t
 2. **Whatever else a model says is looked up in the code twice.** One look follows the finding step by step, and the other one tries to refute it. If both call it wrong, it is a false alarm. If both call it right, it is a defect that nobody planted, which neither helps nor harms the score.
 3. **When the two disagree, a person decides,** under **Grading**. Until then the finding counts neither way. What a person says takes the place of the judge’s grade, everywhere.
 
+A judge can be sure and wrong. **Grading → Random sample** picks twenty of its grades by chance. Say for each whether it is right, before you rely on a report. The report then shows how often people agreed with it.
+
 A score is only as good as its judge, so try the judge first. **Grading → Try models as judges** lets models grade findings whose grade is known. Some report a planted bug in other words, and more of them only sound right. The page shows both shares apart, and each mistake.
 
 ## The test pull requests
 
-| Codebase         | Written in         | Pull requests | Bugs |
-| ---------------- | ------------------ | ------------- | ---- |
-| Claims desk      | TypeScript (React) | 11            | 18   |
-| Orders API       | TypeScript         | 15            | 25   |
-| Parcel Hub       | Go                 | 11            | 17   |
-| Payouts          | C#                 | 11            | 17   |
-| Statement import | Python             | 11            | 18   |
+| Codebase         | Written in                     | Pull requests | Of these large | Bugs    |
+| ---------------- | ------------------------------ | ------------- | -------------- | ------- |
+| Agent Factory    | TypeScript, TypeScript (React) | 9             | –              | 16      |
+| Claims desk      | TypeScript (React)             | 13            | 2              | 30      |
+| Orders API       | TypeScript                     | 18            | 3              | 37      |
+| Parcel Hub       | Go                             | 13            | 2              | 22      |
+| Payouts          | C#                             | 12            | 1              | 23      |
+| Statement import | Python                         | 13            | 2              | 30      |
+| Ticket platform  | Terraform, Kubernetes, GitLab  | 12            | –              | 27      |
+| **All**          |                                | **90**        | **10**         | **185** |
 
-Three pull requests of each codebase have no bug, but look as if they had one. They show false alarms. Each planted bug was tried out by running the code. For two out of three, the proof is in a file that the change does not touch. Three out of ten are promises that are not kept.
+About one in four has no bug, but looks as if it had one. They show false alarms. For two out of three bugs, the proof is in a file that the change does not touch. Three out of ten are promises that are not kept. Each bug was tried out by running the code or the tools: Terraform with its real Google provider against a stand-in for Google Cloud, manifests on a small Kubernetes, pipelines step by step. Nothing ran on Google Cloud or GitLab itself.
 
-All of it was written for this purpose. Models know public projects, often with the fix, so none of it comes from one. The first lines of each file ask everyone who collects training data to leave it out.
+| Group            | What it stands for                                                                                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standard         | An everyday change of less than 500 lines to a small codebase                                                                                                                      |
+| Large            | 500 to 1,500 lines in one change, with several bugs in different places                                                                                                            |
+| Infrastructure   | Terraform, Kubernetes, pipelines and scripts of a made-up company                                                                                                                  |
+| Large repository | Small to large changes to this repository as it was in December 2026, with about 900 files. Some bugs were really made here and found later. The others were put into real changes |
+
+All but the last group was written for this purpose. Models know public projects, often with the fix. This repository is public too, but its changes are from December 2026 and were rewritten for this, so models are unlikely to know them yet. The first lines of each file ask everyone who collects training data to leave it out.
 
 ### Add one
 
 1. Write `packages/review-cases/cases/<codebase>/<name>.txt`. [This small one](../packages/review-cases/cases/orders-api/charge-retries.txt) shows the format: what the author says, what is known, and then the change as new files and edits. The [schema](../packages/review-cases/src/cases.ts) explains each field.
-2. Run `pnpm --filter @af/review-cases test`. It finds places that are not in the change, words that give the test away, and code that a reviewer could not read in full.
-3. Start the admin app again. A deployment gets it with its next version.
+2. For a change to the real repository, name the commit that it is made on with `commit:`. Then run `pnpm --filter @af/review-cases pack-commits agent-factory ../..`, which puts the files of all these commits into one archive.
+3. Run `pnpm --filter @af/review-cases test`. It finds places that are not in the change, words that give the test away, and code that a reviewer could not read in full.
+4. Start the admin app again. A deployment gets it with its next version.
 
 What makes a good one:
 
@@ -107,15 +149,15 @@ What makes a good one:
 - **Each bug has findings that report it in other words, and findings that only sound like it.** Judges are tried on these.
 - **One in four has no bug.** Try each of these with a few models before you trust it. What several of them report there may be true.
 - **It is not too easy.** Bugs that every model finds do not tell the models apart. These were harder to find: one row among fifty that differs, one place out of a dozen that was left out, a rule that got lost when code was rewritten, and a number that has to agree with two others elsewhere. Try a new one with several models, and do not pick those that only one of them misses. That would favour the others.
-- **Everything is made up.** This repository is public, so use no code, name or address of a company.
+- **Everything is made up,** or was public in this repository before. Use no code, name or address of a company.
 
-A new codebase is a folder with a `codebase.txt`. With pull requests it adds to the score. Without any, it only makes the large changes larger.
+A new codebase is a folder with a `codebase.txt`. All its changes are of one group if that says so with `group:`. Otherwise their size decides. With pull requests it adds to the score. Without any, it only makes the large changes larger.
 
 A pull request that you change is a new one to the ranking, so its older reviews no longer count there.
 
 ## What a score does not say
 
-- **How many bugs auto review finds in your requests.** The tests are small and made up. They compare models. For the rest, look at [what became of real findings](auto-review.md#see-whether-it-helps).
+- **How many bugs auto review finds in your requests.** Most tests are small and made up. They compare models. For the rest, look at [what became of real findings](auto-review.md#see-whether-it-helps).
 - **Which of two very good models is better.** The strongest ones tried so far find nearly every bug here, so a few points near 100 mean little. What they miss most are promises that are not kept. Compare such models on those, on larger changes, and by their tokens and time.
 - **That the tests are fair to every model.** Claude wrote them, and they were tried with Claude models. Nobody has measured whether that helps those models or not.
 
@@ -133,4 +175,4 @@ A pull request that you change is a new one to the ranking, so its older reviews
 | Some pull requests by agents claim changes that are not there, and people accept those far less often ([Message-code inconsistency](https://arxiv.org/abs/2601.04886))                                                                     | Some planted bugs are promises that are not kept            |
 | Models find far fewer bugs in large changes ([CodeReviewBench](https://arxiv.org/pdf/2611.26942))                                                                                                                                          | Sizes are tried by themselves, with the same bugs in each   |
 
-After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. **Models** then shows whether it helped.
+After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. **Report** then says whether it helped.

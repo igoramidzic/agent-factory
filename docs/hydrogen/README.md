@@ -8,6 +8,7 @@ Hydrogen, this page has the open work for the company's copy of Agent Factory. D
 | [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image                           | The resources checkout, uncommitted     |
 | [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge                | The resources checkout, uncommitted     |
 | [70](#70-repair-terraform-and-go-to-the-next-environment)   | Finds out why Terraform lost the chats, repairs it, and takes them to the environment after dev | The resources checkout, uncommitted     |
+| [71](#71-try-the-evaluator-in-dev)                          | Renames a setting, then the operator compares the models for auto review in dev                 | The resources checkout, uncommitted     |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -158,6 +159,24 @@ Say what happened and what shows it. If you could not read the state or the logs
 5. Deploy there without a merge: start the application's pipeline by hand on its branch, with `ENV` set to that environment. If the new version does not start, the one before keeps running, and the log of the new revision names the reason.
 6. Sign in there, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
 7. Then merge the resources branch into the default branch soon. As long as it is not there, any other branch that is applied undoes it again.
+
+## 71. Try the evaluator in dev
+
+After [task 66](#66-import-the-newest-version). Comparing models for auto review is now called the evaluator. It has more and harder test pull requests, a report for a release, and a record of what the models were told.
+
+1. In the configuration of dev, rename `AF_AUTO_REVIEW_EXPERIMENTS` to `AF_AUTO_REVIEW_EVALUATIONS`, with the same value. The old name still works, so this can wait for another change.
+2. Check that the service has all models that are to be compared in `AF_AVAILABLE_MODELS`, and that the limits of their provider leave room for real reviews beside the tokens named below. Report the limits, and no address.
+3. List other places that use the old name, such as a pipeline.
+4. Run [the checks](#check-the-resources-checkout), report the diff and stop.
+
+### For the operator
+
+1. Deploy the import to dev. Auto review updates its tables by itself when it starts. Earlier results stay, under **Auto review → Evaluator**.
+2. Open **New evaluation**, choose one model with one try on the quick selection, and look at the results. This shows for few tokens whether everything works.
+3. Then compare the models: all pull requests, three tries, and the same judge for all of them. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
+4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
+5. Open **Report** and send the PDF to whoever decides.
+6. Before people get a new version of the chats, follow [these steps](../chat-checks.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
 
 ## Optional features
 
