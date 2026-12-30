@@ -17,9 +17,8 @@ import {
   loadEnv,
   RepositoryError,
 } from "@af/core";
-import { createGitFixture, readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
 import { afterEach, beforeEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import { buildApp } from "../src/app";
 import { createLocalAuth } from "../src/auth";
@@ -27,6 +26,7 @@ import { abandonedChatOwner, startChatWork, type ChatWorkOptions } from "../src/
 import * as github from "@af/scm-git";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
+import { loadCatalog, testDatabase, testRepository } from "./fixture";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -36,13 +36,10 @@ afterEach(() => {
 it.skipIf(!hasTestDatabase)(
   "runs chat commands, restores captured edits, and pushes only the approved draft to a fixture",
   async ({ onTestFinished }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
-    const { store, pool } = db;
+    const { store, pool } = await testDatabase();
     const dir = await mkdtemp(join(tmpdir(), "af-chat-service-"));
     onTestFinished(() => rm(dir, { recursive: true, force: true }));
-    const fixture = await createGitFixture({ "value.txt": "one\n", ".gitignore": "cache/\n" });
-    onTestFinished(() => fixture.cleanup());
+    const fixture = await testRepository({ "value.txt": "one\n", ".gitignore": "cache/\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
       AF_GITHUB_ENABLED: "false",
@@ -54,34 +51,24 @@ it.skipIf(!hasTestDatabase)(
       AF_SCM_GIT_AUTHOR_EMAIL: "test@example.test",
     });
     const email = "user@example.test";
-    await syncCatalog(
-      pool,
-      {
-        version: 1,
-        defaults: { scmProvider: "git" },
-        users: [{ name: "User", email, admin: true, scm: {} }],
-        tlas: [
-          {
-            key: "DEV",
-            name: "Dev",
-            description: "",
-            submission: "members",
-            members: [email],
-            repos: [
-              {
-                name: "app",
-                slug: fixture.path,
-                aliases: [],
-                description: "",
-                readOnly: false,
-                setup: ["mkdir cache && echo setup > cache/marker"],
-              },
-            ],
-          },
-        ],
-      },
-      { scmProvider: "git" },
-    );
+    await loadCatalog(pool, {
+      defaults: { scmProvider: "git" },
+      users: [{ name: "User", email, admin: true }],
+      tlas: [
+        {
+          key: "DEV",
+          name: "Dev",
+          members: [email],
+          repos: [
+            {
+              name: "app",
+              slug: fixture.path,
+              setup: ["mkdir cache && echo setup > cache/marker"],
+            },
+          ],
+        },
+      ],
+    });
     const repositories = conversationRepositories(store, env);
     const app = await buildApp({
       store,
