@@ -19,6 +19,26 @@ description: |
 bugs: []
 known:
   - verdict: wrong
+    claim: A change that comes in after all others were dropped waits for the rest of the pause.
+    because: >
+      It does, for ten minutes at most, and that is how it is meant. The subscriber has not answered for a day, and
+      each change waits for the next try, whether others stand before it or not. `docs/subscribers.md` says that a pause
+      can be 10 minutes long after a subscriber is back, and how to end it.
+    places:
+      - path: internal/notify/queue.go
+        code: return pauses[min(q.unreachable, len(pauses))-1], old
+      - path: internal/notify/notifier.go
+        code: "case <-time.After(pause):"
+    examples:
+      - title: Empty queue keeps its pause after everything in it was dropped
+        problem: >
+          When all changes are older than a day, `drop` empties the queue, but `tried` still returns a pause. `run` sleeps
+          for up to ten minutes, and a new change is not sent before that.
+      - title: "`run` should end when `tried` leaves nothing in the queue"
+        problem: >
+          The queue stays in `n.queues` with nothing in it, so `Changed` appends to it and starts no new goroutine. The
+          first change of the next day comes ten minutes late.
+  - verdict: wrong
     claim: A change that comes in during the stop is lost.
     because: >
       `run` closes the store before the notifier. `Store.Close` takes the lock, so a change that is under way is in its

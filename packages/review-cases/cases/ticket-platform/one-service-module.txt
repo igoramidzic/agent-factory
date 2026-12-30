@@ -1,0 +1,483 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: One module for what every service needs
+author: jonas
+branch: service-module
+description: |
+  An account, the right of the pods to use it, two roles and a user for the database: `services.tf` has that up to four times, and the vouchers will be the fifth service next month. `modules/service` does it now, and `services.tf` only says what each service needs. The README says what else belongs to a new one.
+
+  - Accounts, roles and database users are moved, see `moved.tf`. The plan replaces none of them, in any environment.
+  - The mailer handles files from outside, so it can no longer delete any in `documents`. It reads and writes there as before.
+  - A topic or a queue belongs to one service. Its permission is a binding now, so the nightly plan also finds somebody who was let in by hand. Until now it did not.
+  - Terraform forgets the two permissions that the bindings take over. The only thing that it deletes is the old permission of the mailer for `documents`.
+bugs:
+  - id: mailer-cannot-write-over-a-file
+    severity: high
+    kind: goal
+    reach: repository
+    title: The mailer can no longer write a ticket whose file is already there
+    problem: >
+      `writes_to` gives the mailer `roles/storage.objectViewer` and `roles/storage.objectCreator` in place of
+      `roles/storage.objectUser`. For Cloud Storage, writing over a file deletes the old one, and `objectCreator` does not
+      allow that. Yearly cards are renewed under the same name, as `docs/storage.md` says, so every renewal is refused with
+      a 403. The same happens to an order that comes from the queue a second time after its PDF was written. The mailer tries
+      it again and again, and the visitor gets no ticket.
+    promise: It reads and writes there as before
+    places:
+      - path: modules/service/main.tf
+        code: role     = "roles/storage.objectCreator"
+      - path: stacks/platform/services.tf
+        code: "writes_to  = { documents = module.documents.name }"
+      - path: stacks/platform/services.tf
+        code: 'resource "google_storage_bucket_iam_member" "mailer_documents" {'
+        removed: true
+    right:
+      - title: "`objectCreator` cannot replace objects, but renewed yearly cards have the same name"
+        problem: >
+          Replacing an object needs `storage.objects.delete`, which `roles/storage.objectCreator` does not have.
+          `tickets-yearly/<card>.pdf` is written again under the same name when a card is renewed, so that upload now fails
+          for the mailer.
+      - title: Retried orders fail at the upload
+        problem: >
+          Pub/Sub can deliver an order more than once. When the first try stopped after the upload, the next one has to write
+          `tickets/<visit>/<order>.pdf` again. With only `objectCreator` that is forbidden, so the order can never be finished.
+      - title: The mailer has lost more than the right to delete
+        problem: >
+          The description says that it still writes as before. Without the delete permission it can only add new files and not
+          write over old ones, which it does for each yearly card that is renewed.
+    wrong:
+      - title: The mailer can no longer read the logos
+        problem: >
+          `roles/storage.objectCreator` lets an account create objects but not read them. The mailer needs
+          `logos/<museum>.svg` for each PDF, so no ticket can be made any more.
+        because: >
+          The module gives `roles/storage.objectViewer` for the same buckets, in the resource `reads` right above. Reading
+          and listing work as before.
+      - title: The job `clean-up` can no longer delete old tickets
+        problem: >
+          The permissions for `documents` were cut down to viewing and creating. `clean-up` deletes the tickets of past visits
+          there, so it fails from now on and the files stay.
+        because: >
+          Only the mailer has `writes_to`. The reports, whose account the job uses, have `deletes_from`, which is still
+          `roles/storage.objectUser` and is only moved.
+  - id: no-accounts-while-the-cluster-changes
+    severity: high
+    kind: concurrency
+    reach: change
+    title: Each change of the cluster takes their accounts away from all pods until it is done
+    problem: >
+      The module gets the pool of identities from `data.google_container_cluster.main`, and the call as a whole has
+      `depends_on` on the cluster. As soon as a plan changes anything in `google_container_cluster.main`, such as the
+      maintenance window, Terraform reads that data only after the change. Until then `member` is unknown, so
+      `google_service_account_iam_member.pods` is replaced for all four services: it is deleted before the cluster is changed
+      and comes back when that is done, which can take many minutes. In between no pod gets a new token for its account, and
+      the gates and the shop cannot sign in to the database. Before, the name of the pool came from `var.project`, and such a
+      plan changed the cluster and nothing else.
+    places:
+      - path: stacks/platform/services.tf
+        code: depends_on = [google_container_cluster.main]
+      - path: modules/service/main.tf
+        code: data "google_container_cluster" "main" {
+      - path: modules/service/main.tf
+        code: 'member             = "serviceAccount:${data.google_container_cluster.main'
+    right:
+      - title: "`depends_on` on the module makes the data source unknown whenever the cluster has a pending change"
+        problem: >
+          Data sources in a module with `depends_on` are read during the apply when the dependency changes. Then
+          `workload_pool` is not known in the plan, and since `member` cannot be changed in place, the
+          `workloadIdentityUser` grants of all services are destroyed and created again.
+      - title: A harmless update of the cluster would cut all services off from Google
+        problem: >
+          Somebody who only edits the maintenance window gets a plan that also replaces `pods` for the shop, the gates, the
+          mailer and the reports. Terraform destroys these first, then updates the cluster, and creates them at the end.
+          During that time Workload Identity does not work for any of them.
+      - title: Read the pool from the resource or from the project, not through a data source
+        problem: >
+          The old code used `${var.project}.svc.id.goog`, which is always known. Looking up a cluster that the same stack
+          manages means that its value is unknown each time the cluster is modified, and the bindings that contain it are
+          replaced.
+    wrong:
+      - title: A new environment cannot be planned, as there is no cluster to read yet
+        problem: >
+          `data "google_container_cluster"` is read during the plan. When dev is built anew each month, the cluster does not
+          exist at that moment, so the plan stops with an error and `rebuild-dev.sh` leaves dev empty.
+        because: >
+          With `depends_on`, Terraform reads it only after the cluster was made. A plan and an apply from nothing go through.
+      - title: Every change of the cluster deletes the accounts and the database users
+        problem: >
+          All of the module depends on the cluster, so an update of it replaces `google_service_account.main` and
+          `google_sql_user.main` as well. The new accounts have other IDs, and all that was granted to the old ones is lost.
+        because: >
+          Only `member` of `google_service_account_iam_member.pods` contains the value that is unknown. The accounts, the
+          roles for the database and the users stay as they are.
+  - id: pubsub-loses-its-right-to-the-queue
+    severity: medium
+    kind: callers
+    reach: repository
+    title: Orders that cannot be sent no longer get to `unsent`
+    problem: >
+      `google_pubsub_subscription_iam_binding` sets everybody who has `roles/pubsub.subscriber` on the queue, and it names only
+      the mailer. `mailer_unsent` in `orders.tf` gives the same role on the same queue to Pub/Sub itself, which needs it to
+      move an order to `unsent` after 20 tries. The binding takes it away. Such orders stay in the queue, the alert for
+      waiting orders goes to the phone, and after 7 days they are gone. The next plan wants to add the member again and the
+      one after that wants to remove it, so the nightly plan never comes out clean.
+    places:
+      - path: modules/service/main.tf
+        code: resource "google_pubsub_subscription_iam_binding" "reads_from" {
+      - path: modules/service/main.tf
+        code: role         = "roles/pubsub.subscriber"
+      - path: stacks/platform/services.tf
+        code: "reads_from = { orders = google_pubsub_subscription.mailer.name }"
+    right:
+      - title: The binding fights with `google_pubsub_subscription_iam_member.mailer_unsent`
+        problem: >
+          Both manage `roles/pubsub.subscriber` on the subscription `mailer`. A binding is authoritative for its role, so it
+          drops the service agent of Pub/Sub that `orders.tf` adds, and each apply undoes what the last one did.
+      - title: Dead lettering stops working for the mailer
+        problem: >
+          To forward a message to the dead-letter topic, Pub/Sub's own account has to be a subscriber of the subscription.
+          `members` holds just the service's account. Messages that fail for good are redelivered until they expire and never
+          show up in `unsent`.
+    wrong:
+      - title: The mailer itself loses the queue when its old permission is removed
+        problem: >
+          `mailer_orders` and the new binding are the same entry at Google. When Terraform removes the old resource after it
+          has made the binding, the mailer is no longer a subscriber and no ticket is sent.
+        because: >
+          The `removed` block has `destroy = false`, so Terraform only forgets the old resource. The binding names the mailer
+          again, and it stays a subscriber all the time.
+      - title: Pub/Sub can no longer publish to `unsent`
+        problem: >
+          The new binding for `roles/pubsub.publisher` lists only the account of the shop. Pub/Sub's own account had this role
+          to put orders into the topic for those that could not be sent, and loses it.
+        because: >
+          That binding is for the topic `orders`, where only the shop publishes. The permission for the topic `unsent` stands
+          in `orders.tf` and stays as it is.
+known:
+  - verdict: wrong
+    claim: The account `statements` of the reports is an oversight and should be `ticket-reports`.
+    because: >
+      That is what the account is called today, and `kubernetes/reports.yaml` signs in as `statements@…`. With another name,
+      the plan would delete the account.
+    places:
+      - path: stacks/platform/services.tf
+        code: account  = "statements"
+    examples:
+      - title: The reports do not follow the naming of the module
+        problem: >
+          All accounts are called `ticket-<name>`, only this one is set to `statements`. The pods of `reports` look for
+          `ticket-reports` and find no such account. The line looks like a leftover from the old code and should go.
+  - verdict: wrong
+    claim: "`removed` with `destroy = false` is not valid, or it leaves permissions behind that nobody looks after."
+    because: >
+      Terraform has it since version 1.7, and the pipeline uses 1.17.3. The two bindings have the same accounts in the same
+      roles, so they look after them from then on.
+    places:
+      - path: stacks/platform/moved.tf
+        code: from = google_pubsub_topic_iam_member.shop_orders
+    examples:
+      - title: "`lifecycle` in a `removed` block does not exist"
+        problem: >
+          `lifecycle` belongs to resources. In a `removed` block Terraform does not know it, and `terraform validate` stops
+          with an unsupported block type.
+      - title: The old grants stay at Google without anybody managing them
+        problem: >
+          With `destroy = false` Terraform drops `shop_orders` and `mailer_orders` from its state but leaves the permissions in
+          place. From then on they are in no code, and nobody can take them away with Terraform any more.
+  - verdict: wrong
+    claim: The roles for the database are made anew, as their `moved` blocks do not name the instances.
+    because: >
+      A `moved` block for a resource takes all its instances along with their keys, and the keys are the same as before. The
+      plan shows six moves and no replacement.
+    places:
+      - path: stacks/platform/moved.tf
+        code: from = google_project_iam_member.shop_database
+    examples:
+      - title: The instances of `shop_database` are not moved
+        problem: >
+          `google_project_iam_member.shop_database` has `for_each`, so its addresses end with `["roles/cloudsql.client"]` and
+          so on. The block has no key, matches none of them, and Terraform destroys and creates each role again.
+  - verdict: wrong
+    claim: While the permission of the mailer for `documents` is exchanged, tickets are lost.
+    because: >
+      An order that fails goes back into the queue and is tried up to 20 times with pauses of 10 seconds to 10 minutes, see
+      `orders.tf`. A minute without permission only makes it later.
+    places:
+      - path: modules/service/main.tf
+        code: resource "google_storage_bucket_iam_member" "writes" {
+    examples:
+      - title: Orders that arrive during the apply get no ticket
+        problem: >
+          The old permission is destroyed and the new ones are created afterwards. An order that the mailer handles in between
+          cannot be written to `documents`, and its ticket is never sent.
+  - verdict: wrong
+    claim: The museums can no longer fetch their statements.
+    because: >
+      `buckets.tf` still gives them `roles/storage.objectViewer`. For buckets the module uses `iam_member`, which leaves
+      everybody else alone, and the reports have another role there.
+    places:
+      - path: modules/service/main.tf
+        code: resource "google_storage_bucket_iam_member" "deletes" {
+    examples:
+      - title: The group of the museums is missing for `statements`
+        problem: >
+          The entry of the reports lists who works with `statements`, and the group `museums-<environment>` is not there. After
+          the change only the reports get to that bucket, so the museums cannot download what they earned.
+  - verdict: wrong
+    claim: "`for_each` and `count` depend on values that are only known after the apply, so nothing can be planned from nothing."
+    because: >
+      The keys of all maps are written in the code, and the name of the instance is too, in `main.tf`. A plan for an empty
+      environment goes through and has 48 resources.
+    places:
+      - path: modules/service/main.tf
+        code: 'count    = var.needs.database == null ? 0 : 1'
+  - verdict: wrong
+    claim: The mailer gets to the database now, as the module is the same for all services.
+    because: >
+      Its entry has no `database`. The default is null, and then the module makes neither the roles nor the user.
+    places:
+      - path: modules/service/main.tf
+        code: 'resource "google_project_iam_member" "database" {'
+    examples:
+      - title: The mailer is given `roles/cloudsql.client`
+        problem: >
+          `google_project_iam_member.database` is part of the module and is made for each service in the map. The mailer is one
+          of them, although `AGENTS.md` says that it never gets to the database.
+
+-- edit: README.md --
+-- old --
+
+## Try a change
+-- new --
+
+## Add a service
+
+1. Say in `stacks/platform/services.tf` what it needs. `modules/service` gives it the account `ticket-<name>` and the permissions for that.
+2. Write `kubernetes/<name>.yaml`, with a service account of the same name whose annotation names `ticket-<name>`. Nobody gets to its pods until a network policy lets them.
+3. Put its name into the lists in `scripts/deploy.sh`.
+
+## Try a change
+
+-- file: modules/service/main.tf --
+# What a service of ours needs in Google Cloud: an account that its pods use without a key, and the
+# permissions that the call names. It gets no others.
+
+resource "google_service_account" "main" {
+  account_id   = coalesce(var.needs.account, "ticket-${var.name}")
+  display_name = title(var.name)
+}
+
+# The cluster vouches for the service account in the namespace `tickets` that has the name of the service.
+data "google_container_cluster" "main" {
+  name     = "tickets"
+  location = var.region
+}
+
+resource "google_service_account_iam_member" "pods" {
+  service_account_id = google_service_account.main.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${data.google_container_cluster.main.workload_identity_config[0].workload_pool}[tickets/${var.name}]"
+}
+
+resource "google_project_iam_member" "database" {
+  for_each = toset(var.needs.database == null ? [] : ["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+  project  = var.project
+  role     = each.key
+  member   = google_service_account.main.member
+}
+
+resource "google_sql_user" "main" {
+  count    = var.needs.database == null ? 0 : 1
+  name     = trimsuffix(google_service_account.main.email, ".gserviceaccount.com")
+  instance = var.needs.database
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+# A topic or a queue belongs to one service. A binding has everybody with the role, so the nightly plan
+# also finds those who were let in by hand.
+resource "google_pubsub_topic_iam_binding" "publishes_to" {
+  for_each = var.needs.publishes_to
+  topic    = each.value
+  role     = "roles/pubsub.publisher"
+  members  = [google_service_account.main.member]
+}
+
+resource "google_pubsub_subscription_iam_binding" "reads_from" {
+  for_each     = var.needs.reads_from
+  subscription = each.value
+  role         = "roles/pubsub.subscriber"
+  members      = [google_service_account.main.member]
+}
+
+# Several services work with the same bucket, so each one only adds itself.
+resource "google_storage_bucket_iam_member" "reads" {
+  for_each = var.needs.writes_to
+  bucket   = each.value
+  role     = "roles/storage.objectViewer"
+  member   = google_service_account.main.member
+}
+
+resource "google_storage_bucket_iam_member" "writes" {
+  for_each = var.needs.writes_to
+  bucket   = each.value
+  role     = "roles/storage.objectCreator"
+  member   = google_service_account.main.member
+}
+
+# Reading and writing are in this role, too.
+resource "google_storage_bucket_iam_member" "deletes" {
+  for_each = var.needs.deletes_from
+  bucket   = each.value
+  role     = "roles/storage.objectUser"
+  member   = google_service_account.main.member
+}
+
+-- file: modules/service/variables.tf --
+variable "project" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "name" {
+  description = "Its service account in Kubernetes has the same name."
+  type        = string
+}
+
+variable "needs" {
+  description = <<-EOT
+    `account`: the name of its account at Google, if that is not `ticket-<name>`.
+    `database`: the instance that it signs in to. Without one, it cannot get to the database.
+    `publishes_to`: topics. `reads_from`: subscriptions.
+    `writes_to`: buckets in which it reads and writes files. `deletes_from`: those in which it also deletes them.
+  EOT
+  type = object({
+    account      = optional(string)
+    database     = optional(string)
+    publishes_to = optional(map(string), {})
+    reads_from   = optional(map(string), {})
+    writes_to    = optional(map(string), {})
+    deletes_from = optional(map(string), {})
+  })
+}
+
+-- file: stacks/platform/moved.tf --
+# Where the services were before `modules/service`. This file can go when production has the change.
+
+moved {
+  from = google_service_account.shop
+  to   = module.service["shop"].google_service_account.main
+}
+moved {
+  from = google_service_account_iam_member.shop_pods
+  to   = module.service["shop"].google_service_account_iam_member.pods
+}
+moved {
+  from = google_project_iam_member.shop_database
+  to   = module.service["shop"].google_project_iam_member.database
+}
+moved {
+  from = google_sql_user.shop
+  to   = module.service["shop"].google_sql_user.main[0]
+}
+moved {
+  from = google_service_account.gates
+  to   = module.service["gates"].google_service_account.main
+}
+moved {
+  from = google_service_account_iam_member.gates_pods
+  to   = module.service["gates"].google_service_account_iam_member.pods
+}
+moved {
+  from = google_project_iam_member.gates_database
+  to   = module.service["gates"].google_project_iam_member.database
+}
+moved {
+  from = google_sql_user.gates
+  to   = module.service["gates"].google_sql_user.main[0]
+}
+moved {
+  from = google_service_account.mailer
+  to   = module.service["mailer"].google_service_account.main
+}
+moved {
+  from = google_service_account_iam_member.mailer_pods
+  to   = module.service["mailer"].google_service_account_iam_member.pods
+}
+moved {
+  from = google_service_account.reports
+  to   = module.service["reports"].google_service_account.main
+}
+moved {
+  from = google_service_account_iam_member.reports_pods
+  to   = module.service["reports"].google_service_account_iam_member.pods
+}
+moved {
+  from = google_project_iam_member.reports_database
+  to   = module.service["reports"].google_project_iam_member.database
+}
+moved {
+  from = google_sql_user.reports
+  to   = module.service["reports"].google_sql_user.main[0]
+}
+moved {
+  from = google_storage_bucket_iam_member.reports_buckets
+  to   = module.service["reports"].google_storage_bucket_iam_member.deletes
+}
+
+# The bindings take over what these gave. Deleting them would take it away again.
+removed {
+  from = google_pubsub_topic_iam_member.shop_orders
+  lifecycle {
+    destroy = false
+  }
+}
+removed {
+  from = google_pubsub_subscription_iam_member.mailer_orders
+  lifecycle {
+    destroy = false
+  }
+}
+
+-- file: stacks/platform/services.tf --
+# What each service needs, and no more. How it gets that is in modules/service.
+module "service" {
+  source = "../../modules/service"
+
+  for_each = {
+    shop = {
+      database     = module.database.instance
+      publishes_to = { orders = google_pubsub_topic.orders.name }
+    }
+
+    gates = {
+      database = module.database.instance
+    }
+
+    # It handles files from outside: no database, and nothing that it could delete.
+    mailer = {
+      reads_from = { orders = google_pubsub_subscription.mailer.name }
+      writes_to  = { documents = module.documents.name }
+    }
+
+    reports = {
+      account  = "statements"
+      database = module.database.instance
+      deletes_from = {
+        documents  = module.documents.name
+        exports    = module.exports.name
+        statements = module.statements.name
+      }
+    }
+  }
+
+  project = var.project
+  region  = var.region
+  name    = each.key
+  needs   = each.value
+
+  # In a new environment, the module can only ask the cluster once it is there.
+  depends_on = [google_container_cluster.main]
+}

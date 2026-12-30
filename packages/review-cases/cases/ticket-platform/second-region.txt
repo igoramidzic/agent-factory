@@ -1,0 +1,496 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Get the network ready for a second region
+author: bram
+branch: second-region
+description: |
+  On 14 September `europe-west4` had no machines left for two hours, and visitors waited at the doors. The gates will run in `europe-west1` as well. This gets the network ready. The cluster there comes next, and until then nothing runs in the new region.
+
+  - `modules/region` has what a region needs: a subnet, a router, and a NAT with two addresses. What there is in `europe-west4` moves into it, see `moved.tf`. The plan replaces and deletes nothing.
+  - The ranges of `europe-west1` are as large as those of `europe-west4`. `docs/networks.md` lists them.
+  - The platform group has reserved the two new addresses in all three projects, and the payment provider and the mail provider let them in since last week. `imports.tf` takes them over.
+  - Tunnels go to the museums from both regions. When those of one region fail, its gates go through the other.
+  - The museums set up their ends of the new tunnels, and let in the new ranges, before the cluster comes. I have asked them.
+bugs:
+  - id: new-pods-sit-on-the-network-of-the-quay
+    severity: high
+    kind: logic
+    reach: repository
+    title: The new range for pods holds the network of the Museum on the Quay
+    problem: >
+      `10.28.0.0/14`, for the pods of `europe-west1`, goes up to `10.31.255.255`. The museum's own network, `10.30.0.0/17`
+      in `production.tfvars`, lies in it, and so does the test till for staging, `10.30.128.0/20`. Google takes a route that
+      a tunnel has brought away as soon as a subnet holds its destination, for all regions. So from the moment this is
+      applied, the gates in `europe-west4` can no longer reach `TILL_QUAY`, `https://10.30.4.10`. Tickets sold at the door
+      are only known there, and those visitors are not let in.
+    places:
+      - path: stacks/network/main.tf
+        code: pods     = "10.28.0.0/14"
+      - path: docs/networks.md
+        code: "`10.28.0.0/14`  | Pods"
+    right:
+      - title: "`10.28.0.0/14` overlaps with `10.30.0.0/17`"
+        problem: >
+          A /14 that begins at 10.28 covers 10.28 to 10.31. That includes the range of the Quay, which is reached through the
+          VPN. Within a VPC a subnet always wins over a route that was learned, so packets for the till end up in the new
+          subnet, where nobody has that address.
+      - title: Staging loses its test till
+        problem: >
+          The test till is at `10.30.128.10`. The secondary range for pods that the new subnet gets in every environment
+          contains it, so the gates in staging cannot ask it any more once this is applied.
+      - title: A subnet that nobody uses yet cuts off the door sales at the Quay
+        problem: >
+          The ranges of a VPC are shared by all its regions. Reserving 10.28.0.0–10.31.255.255 in `europe-west1` takes the
+          addresses behind the existing tunnel away from the running gates. The next free /14 has to start elsewhere, for
+          example at 10.32.
+    wrong:
+      - title: The pods of both regions get the same addresses
+        problem: >
+          `10.24.0.0/14` is already taken by the pods of `europe-west4`. A /14 is so large that the new range, only four
+          steps further, reaches into it, so Google refuses to create the subnet.
+        because: >
+          `10.24.0.0/14` ends at `10.27.255.255`, right before the new range begins. The two do not touch.
+      - title: The new range covers the Museum of Shipping
+        problem: >
+          `10.28.0.0/14` runs over the network of the Museum of Shipping, `10.41.0.0/16`. Its till can no longer be reached
+          through the tunnel.
+        because: >
+          The range ends at `10.31.255.255`. `10.41.0.0/16` is far outside of it.
+  - id: dev-cannot-be-built-anew
+    severity: medium
+    kind: callers
+    reach: repository
+    title: After the next rebuild of dev, Terraform can no longer build the network there
+    problem: >
+      The `import` blocks take over two addresses that have to be there already. `scripts/rebuild-dev.sh` deletes everything
+      in dev on the first Monday of each month, by then also these two, and applies the same code to an empty project. There
+      Terraform stops with `Cannot import non-existent remote object` before it makes anything, so dev is left without
+      network, cluster and database. As `network:dev` is the first job after each merge and fails in the same way, no change
+      and no release gets to staging or production either, until somebody takes the blocks out.
+    places:
+      - path: stacks/network/imports.tf
+        code: to = module.region["europe-west1"].google_compute_address.nat[0]
+      - path: stacks/network/imports.tf
+        code: id = "projects/${var.project}/regions/europe-west1/addresses/nat-1"
+    right:
+      - title: "`import` blocks only work as long as the addresses exist"
+        problem: >
+          An import of something that is not there is an error, not a reason to create it. In dev the addresses go away with
+          `terraform destroy` once a month. The next `terraform apply` of `network` then fails while planning.
+      - title: The monthly rebuild stops half way
+        problem: >
+          `in_stack network destroy` deletes `nat-0` and `nat-1` in `europe-west1`, which Terraform owns from now on.
+          `in_stack network apply` wants to import them again, does not find them and ends the script, which has already
+          deleted the platform.
+      - title: The code no longer builds an environment from nothing
+        problem: >
+          With these blocks, `stacks/network` only applies to a project in which somebody has reserved the two addresses
+          before. That is the case today, but not in dev after it was deleted. Take the blocks out after the first apply, or
+          leave them out for dev.
+    wrong:
+      - title: The second apply fails, as the addresses are in the state already
+        problem: >
+          The `import` blocks stay in the code. When the pipeline runs again, Terraform tries to import the same two addresses
+          once more and stops, since each of them is already managed.
+        because: >
+          Terraform leaves out an import whose resource is in the state. The second plan says that there is nothing to do.
+      - title: In dev the first plan fails already
+        problem: >
+          Dev has no providers that know its addresses, so nobody has reserved any there. The two `import` blocks point to
+          nothing, and the plan of dev fails in this merge request.
+        because: >
+          They were reserved in all three projects, as the description says, so the first import works in dev too.
+  - id: known-addresses-are-replaced
+    severity: medium
+    kind: goal
+    reach: change
+    title: Terraform replaces all four addresses that the providers know
+    problem: >
+      The module gives `google_compute_address.nat` a `description`, which neither the two in `europe-west4` nor the reserved
+      ones have. Google cannot change the description of an address, so the plan deletes all four and makes new ones. It
+      refuses this in `europe-west4`, as the NAT uses them: the apply ends with an error in dev, and nothing gets any further.
+      The two in `europe-west1` are not in use, and are gone without an error. The new ones are other addresses, which the
+      payment provider and the mail provider do not let in.
+    promise: The plan replaces and deletes nothing
+    places:
+      - path: modules/region/main.tf
+        code: description = "Requests from
+      - path: stacks/network/moved.tf
+        code: to   = module.region["europe-west4"].google_compute_address.nat
+      - path: stacks/network/imports.tf
+        code: id = "projects/${var.project}/regions/europe-west1/addresses/nat-0"
+    right:
+      - title: Adding a `description` forces new addresses
+        problem: >
+          There is no update for a `google_compute_address` other than its labels. `description` is new in this change, so
+          the moved resources are destroyed and created again, although the description of the merge request says that nothing
+          is replaced.
+      - title: The apply fails on `nat-0` and `nat-1` in `europe-west4`
+        problem: >
+          Because of the changed argument Terraform first wants to delete both addresses. They belong to the NAT `tickets`, so
+          Google answers with `resourceInUseByAnotherResource`, and `network` cannot be applied in any environment.
+      - title: The reserved addresses are given back right after the import
+        problem: >
+          The imported addresses do not match the code, which wants a description. Terraform deletes them and reserves two
+          others. The payment provider has let in addresses that are no longer ours, and needs two weeks for new ones.
+    wrong:
+      - title: The second address of `europe-west4` is lost in the move
+        problem: >
+          `google_compute_address.nat` has `count = 2`, but the `moved` block names no index. Only `nat[0]` finds its new
+          place, and `nat[1]` is deleted and made anew.
+        because: >
+          A `moved` block for a whole resource takes all its instances with their indexes. The plan shows both as moved.
+      - title: "`description` is not an argument of `google_compute_address`"
+        problem: >
+          Only firewalls and networks have a description. `terraform validate` stops with an unsupported argument, so the
+          pipeline does not even get to the plan.
+        because: >
+          The resource has this argument, and `terraform validate` passes. It is only that its value cannot be changed later.
+known:
+  - verdict: wrong
+    claim: The module `vpn` lacks an input for the new tunnels, or gets one of a type that it does not take.
+    because: >
+      `docs/modules.md` lists all that it takes: `name`, `network`, `region` and `peers`. Both calls pass these four, with the
+      same `var.museums` as before.
+    places:
+      - path: stacks/network/main.tf
+        code: 'for_each = { europe-west4 = "museums", europe-west1 = "museums-west1" }'
+    examples:
+      - title: The tunnels from `europe-west1` have no router
+        problem: >
+          A VPN with routes that both sides tell each other needs a Cloud Router with a number of its own in the same region.
+          The call for `europe-west1` passes neither a router nor an ASN, so the module cannot make the tunnels.
+      - title: "`peers` should be a list of the museums"
+        problem: >
+          `peers` gets the map `var.museums` as it is. A module for tunnels takes a list of peers, so this ends with a type
+          error as soon as there is more than one museum.
+  - verdict: wrong
+    claim: Both regions use the same names, so the second subnet, router, NAT and addresses cannot be created.
+    because: >
+      All of these belong to a region, and Google wants their names to be unique only within it. What is global, the network and
+      the public addresses, is not in the module.
+    places:
+      - path: modules/region/main.tf
+        code: 'name        = "nat-${count.index}"'
+    examples:
+      - title: "`nodes` and `nat-0` exist twice in one project"
+        problem: >
+          The module has fixed names and is called for two regions. The second subnet `nodes` and the second pair of addresses
+          collide with the first, and Google answers with 409, already exists. The region has to be part of the name.
+  - verdict: wrong
+    claim: In dev there are no tunnels, as `museums` is missing from `dev.tfvars`.
+    because: >
+      Dev has no tills. `docs/environments.md` says so, and that the gates make them up there. The default of `museums` is an
+      empty map, for both regions.
+    places:
+      - path: stacks/network/main.tf
+        code: "peers   = var.museums"
+    examples:
+      - title: Dev does not get the second set of tunnels
+        problem: >
+          `staging.tfvars` and `production.tfvars` set `museums`, `dev.tfvars` does not. So the new tunnels cannot be tried in
+          dev, and the gates there reach no till. This looks forgotten.
+  - verdict: wrong
+    claim: The new range for nodes or services overlaps with one that is taken.
+    because: >
+      `10.20.16.0/20` ends at `10.20.31.255`, and `10.20.48.0/20` at `10.20.63.255`. They lie between those of `europe-west4`
+      and Cloud SQL, which begins at `10.20.64.0`.
+    places:
+      - path: stacks/network/main.tf
+        code: services = "10.20.48.0/20"
+    examples:
+      - title: The services of `europe-west1` reach into the range of Cloud SQL
+        problem: >
+          `10.20.48.0/20` is sixteen steps before `10.20.64.0/20`, but a /20 is larger than that. New instances of Cloud SQL
+          could get addresses that the cluster also gives to services.
+  - verdict: wrong
+    claim: The `import` blocks are not valid, as they use a variable or name a resource in a module.
+    because: >
+      `id` can be any expression that is known when planning, and `to` can name a resource in a module. The blocks stand in the
+      root of the stack. `terraform validate` and the plans of all environments accept them.
+    places:
+      - path: stacks/network/imports.tf
+        code: id = "projects/${var.project}/regions/europe-west1/addresses/nat-0"
+    examples:
+      - title: "`id` in an `import` block has to be a fixed text"
+        problem: >
+          Terraform reads `import` blocks before it knows any variables. With `${var.project}` in `id`, it reports that
+          variables are not allowed here.
+  - verdict: wrong
+    claim: When the tunnels of one region fail, its gates cannot use those of the other.
+    because: >
+      The network has `routing_mode = "GLOBAL"`. Routes that a tunnel brings in one region are then used in all regions, and
+      our ranges are announced through each tunnel.
+    places:
+      - path: docs/networks.md
+        code: When those of one region fail, its gates go through the other.
+    examples:
+      - title: Routes from a tunnel are only known in its own region
+        problem: >
+          A Cloud Router passes on what it learns to the subnets of its region. The pods in `europe-west1` have no route to the
+          museums through `europe-west4`, so the promised fallback does not exist.
+  - verdict: wrong
+    claim: The cluster, or the subnet and the tunnels of `europe-west4`, are made anew because they now come from a module.
+    because: >
+      `moved.tf` names the subnet, the router, the NAT, the addresses and the tunnels, and `subnet` gives the same ID as before.
+      The plan of `platform` is empty.
+    places:
+      - path: stacks/network/outputs.tf
+        code: value = module.region[var.region].subnet
+      - path: stacks/network/moved.tf
+        code: from = module.museums
+
+-- edit: docs/networks.md --
+-- old --
+- For tickets sold at the door, `gates` asks the till of the museum. Their firewalls let in only the ranges of our nodes and pods.
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+-- new --
+- For tickets sold at the door, `gates` asks the till of the museum. Their firewalls let in only the ranges of our nodes and pods.
+- What we send to the internet leaves from the two addresses of its region, see `nat_addresses`. The payment provider and the mail provider accept requests from these four only. To add one takes them two weeks.
+
+## The second region
+
+The gates will run in `europe-west1` too, for when `europe-west4` has no machines left. Nodes, services and pods in the table above are those of `europe-west4`. These are the ones of `europe-west1`:
+
+| Range           | What                    |
+| --------------- | ----------------------- |
+| `10.20.16.0/20` | Nodes                   |
+| `10.20.48.0/20` | Services of the cluster |
+| `10.28.0.0/14`  | Pods                    |
+
+- Tunnels go to the museums from both regions. When those of one region fail, its gates go through the other.
+- Before a cluster runs there, the museums have to let in the ranges of its nodes and pods.
+
+-- file: modules/region/main.tf --
+# What a region needs before a cluster can run in it: addresses of our own, and a way to the internet.
+resource "google_compute_subnetwork" "nodes" {
+  name                     = "nodes"
+  network                  = var.network
+  region                   = var.region
+  ip_cidr_range            = var.ranges.nodes
+  private_ip_google_access = true
+
+  secondary_ip_range {
+    range_name    = "pods"
+    ip_cidr_range = var.ranges.pods
+  }
+
+  secondary_ip_range {
+    range_name    = "services"
+    ip_cidr_range = var.ranges.services
+  }
+}
+
+resource "google_compute_router" "main" {
+  name    = "tickets"
+  network = var.network
+  region  = var.region
+}
+
+# Pods and nodes have no public address. All they send leaves from these two.
+resource "google_compute_address" "nat" {
+  count       = 2
+  name        = "nat-${count.index}"
+  description = "Requests from ${var.region} come from here. Do not delete it, see docs/networks.md"
+  region      = var.region
+}
+
+resource "google_compute_router_nat" "main" {
+  name                               = "tickets"
+  router                             = google_compute_router.main.name
+  region                             = var.region
+  nat_ip_allocate_option             = "MANUAL_ONLY"
+  nat_ips                            = google_compute_address.nat[*].self_link
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  min_ports_per_vm                   = 256
+
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
+}
+
+-- file: modules/region/outputs.tf --
+output "subnet" {
+  value = google_compute_subnetwork.nodes.id
+}
+
+output "nat_addresses" {
+  value = google_compute_address.nat[*].address
+}
+
+-- file: modules/region/variables.tf --
+variable "region" {
+  type = string
+}
+
+variable "network" {
+  description = "The ID of the network."
+  type        = string
+}
+
+variable "ranges" {
+  description = "Free ones, from docs/networks.md."
+  type = object({
+    nodes    = string
+    services = string
+    pods     = string
+  })
+}
+
+-- file: stacks/network/imports.tf --
+# The platform group reserved these two, so that the payment and the mail provider could let them in ahead of time.
+
+import {
+  to = module.region["europe-west1"].google_compute_address.nat[0]
+  id = "projects/${var.project}/regions/europe-west1/addresses/nat-0"
+}
+
+import {
+  to = module.region["europe-west1"].google_compute_address.nat[1]
+  id = "projects/${var.project}/regions/europe-west1/addresses/nat-1"
+}
+
+-- edit: stacks/network/main.tf --
+-- old --
+
+resource "google_compute_subnetwork" "nodes" {
+  name                     = "nodes"
+  network                  = google_compute_network.main.id
+  region                   = var.region
+  ip_cidr_range            = "10.20.0.0/20"
+  private_ip_google_access = true
+
+  secondary_ip_range {
+    range_name    = "pods"
+    ip_cidr_range = "10.24.0.0/14"
+  }
+
+  secondary_ip_range {
+    range_name    = "services"
+    ip_cidr_range = "10.20.32.0/20"
+  }
+}
+-- new --
+
+# The regions that we have machines in, and what is taken there. See docs/networks.md.
+locals {
+  regions = {
+    europe-west4 = {
+      nodes    = "10.20.0.0/20"
+      services = "10.20.32.0/20"
+      pods     = "10.24.0.0/14"
+    }
+    europe-west1 = {
+      nodes    = "10.20.16.0/20"
+      services = "10.20.48.0/20"
+      pods     = "10.28.0.0/14"
+    }
+  }
+}
+
+module "region" {
+  source   = "../../modules/region"
+  for_each = local.regions
+
+  region  = each.key
+  network = google_compute_network.main.id
+  ranges  = each.value
+}
+-- old --
+
+resource "google_compute_router" "main" {
+  name    = "tickets"
+  network = google_compute_network.main.id
+  region  = var.region
+}
+
+# Pods and nodes have no public address. All they send leaves from these two.
+resource "google_compute_address" "nat" {
+  count  = 2
+  name   = "nat-${count.index}"
+  region = var.region
+}
+
+resource "google_compute_router_nat" "main" {
+  name                               = "tickets"
+  router                             = google_compute_router.main.name
+  region                             = var.region
+  nat_ip_allocate_option             = "MANUAL_ONLY"
+  nat_ips                            = google_compute_address.nat[*].self_link
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  min_ports_per_vm                   = 256
+
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
+}
+
+# The tills of the museums stand in networks of their own.
+module "museums" {
+  source = "git::https://gitlab.tickets.test/platform/terraform-modules.git//vpn?ref=v3.1.0"
+
+  name    = "museums"
+  network = google_compute_network.main.id
+  region  = var.region
+  peers   = var.museums
+-- new --
+
+# The tills of the museums stand in networks of their own. Tunnels go there from each region.
+module "museums" {
+  source   = "git::https://gitlab.tickets.test/platform/terraform-modules.git//vpn?ref=v3.1.0"
+  for_each = { europe-west4 = "museums", europe-west1 = "museums-west1" }
+
+  name    = each.value
+  network = google_compute_network.main.id
+  region  = each.key
+  peers   = var.museums
+
+-- file: stacks/network/moved.tf --
+# What there was in europe-west4 before there were two regions.
+
+moved {
+  from = google_compute_subnetwork.nodes
+  to   = module.region["europe-west4"].google_compute_subnetwork.nodes
+}
+
+moved {
+  from = google_compute_router.main
+  to   = module.region["europe-west4"].google_compute_router.main
+}
+
+moved {
+  from = google_compute_address.nat
+  to   = module.region["europe-west4"].google_compute_address.nat
+}
+
+moved {
+  from = google_compute_router_nat.main
+  to   = module.region["europe-west4"].google_compute_router_nat.main
+}
+
+moved {
+  from = module.museums
+  to   = module.museums["europe-west4"]
+}
+
+-- edit: stacks/network/outputs.tf --
+-- old --
+output "subnet" {
+  value = google_compute_subnetwork.nodes.id
+}
+-- new --
+output "subnet" {
+  value = module.region[var.region].subnet
+}
+-- old --
+output "nat_addresses" {
+  description = "Where our requests come from. The museums let only these in."
+  value       = google_compute_address.nat[*].address
+}
+-- new --
+output "nat_addresses" {
+  description = "Where our requests to the internet come from, by region."
+  value       = { for name, region in module.region : name => region.nat_addresses }
+}
