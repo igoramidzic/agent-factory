@@ -11,7 +11,7 @@ import {
 } from "../src/agent/subagents";
 import type { RepositorySnapshot } from "../src/ports/repository";
 import { content } from "../src/pipeline/drafts";
-import { promptOf, ScriptedModel } from "../src/testing";
+import { checking, isCheck, promptOf, ScriptedModel } from "../src/testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const info = (name: string, ordinal: number, more: Partial<SubagentInfo> = {}): SubagentInfo => ({
@@ -21,7 +21,6 @@ const info = (name: string, ordinal: number, more: Partial<SubagentInfo> = {}): 
   status: "waiting",
   ...more,
 });
-const classifier = (r: { system: string }) => r.system.startsWith("Classify user intent");
 
 function fixture() {
   const events: RepositoryToolActivity[] = [];
@@ -293,11 +292,7 @@ it("lets a sub-agent change files only when the requester's own words ask for ch
   const { input } = fixture();
   const run = async (verdict: string, more: Partial<ConversationOptions> = {}) => {
     const { subagents, start } = port();
-    const model = new ScriptedModel((_, r) =>
-      classifier(r)
-        ? [[{ text: verdict }]]
-        : [[spawn("fixer", { edits: true })], [{ text: "Started." }]],
-    );
+    const model = checking(verdict, [[spawn("fixer", { edits: true })], [{ text: "Started." }]]);
     await runConversation({
       ...input,
       ...editable(),
@@ -308,7 +303,7 @@ it("lets a sub-agent change files only when the requester's own words ask for ch
     });
     return {
       granted: start.mock.calls[0]![0],
-      checks: model.requests.filter(classifier),
+      checks: model.requests.filter(isCheck),
       result: JSON.stringify(model.requests.at(-1)!.messages.at(-1)),
     };
   };
@@ -472,9 +467,7 @@ it("lets a sub-agent started for changes edit without asking the requester again
     },
   };
   const run = async (more: Partial<ConversationOptions>) => {
-    const model = new ScriptedModel((_, r) =>
-      classifier(r) ? [[{ text: "EDIT" }]] : [[edit], [{ text: "I could not change it." }]],
-    );
+    const model = checking("EDIT", [[edit], [{ text: "I could not change it." }]]);
     const answer = await runConversation({
       ...input,
       ...editable(),
@@ -484,7 +477,7 @@ it("lets a sub-agent started for changes edit without asking the requester again
       model: model.languageModel("chat"),
       ...more,
     });
-    const asked = model.requests.filter((r) => !classifier(r));
+    const asked = model.requests.filter((r) => !isCheck(r));
     return {
       answer,
       checks: model.requests.length - asked.length,
@@ -545,7 +538,7 @@ it("judges a retry by what the requester asked before, never by an agent's repor
   const { subagents } = port();
   let judged = "";
   const model = new ScriptedModel((_, r) => {
-    if (!classifier(r)) return [[spawn("fixer", { edits: true })], [{ text: "Started." }]];
+    if (!isCheck(r)) return [[spawn("fixer", { edits: true })], [{ text: "Started." }]];
     judged = JSON.stringify(r.messages);
     return [[{ text: "EDIT" }]];
   });
@@ -587,9 +580,7 @@ it("combines the changes sub-agents made without asking the requester again", as
       ...more,
     });
     const combine = { tool: "combine_changes", input: { names: ["one", "two"] } };
-    const model = new ScriptedModel((_, r) =>
-      classifier(r) ? [[{ text: verdict }]] : [[combine], [{ text: "Not combined." }]],
-    );
+    const model = checking(verdict, [[combine], [{ text: "Not combined." }]]);
     const answer = await runConversation({
       ...input,
       ...editable(),
@@ -602,7 +593,7 @@ it("combines the changes sub-agents made without asking the requester again", as
     return {
       answer,
       model,
-      checks: model.requests.filter(classifier).length,
+      checks: model.requests.filter(isCheck).length,
       said: JSON.stringify(model.requests.at(-1)!.messages.at(-1)),
     };
   };

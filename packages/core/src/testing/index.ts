@@ -221,3 +221,11 @@ export function promptOf(request: ScriptedRequest): string {
 /** What was asked in it, without the facts and files that come with the question. */
 export const messageOf = (request: ScriptedRequest): string =>
   promptOf(request).split("\nMessage\n").at(-1)!;
+
+/** Whether this asks what the requester's own words allow, not for the next step of the work. */
+export const isCheck = (request: Pick<ScriptedRequest, "system">): boolean =>
+  request.system.startsWith("Classify user intent");
+
+/** A model that answers every such check with `verdict`, and plays `turns` otherwise. */
+export const checking = (verdict: string, turns: ScriptedTurn[]): ScriptedModel =>
+  new ScriptedModel((_, request) => (isCheck(request) ? [[{ text: verdict }]] : turns));

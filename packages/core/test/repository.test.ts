@@ -7,7 +7,7 @@ import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provide
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
-import { promptOf, ScriptedModel } from "../src/testing";
+import { checking, isCheck, promptOf, ScriptedModel } from "../src/testing";
 import {
   runConversation,
   turnFailureMessage,
@@ -30,6 +30,14 @@ import { conversationEventSchema, type RepositoryToolActivity } from "../src/api
 
 const sha = "a".repeat(40);
 const revision = { provider: "github" as const, ref: "main", sha };
+const work = (more: Partial<PlaceDrafts> = {}): PlaceDrafts => ({
+  editable: true,
+  recovery: false,
+  diff: async () => [],
+  ...more,
+});
+/** What lets a turn edit files and run commands. */
+const changing = { execution: { turn: 1, enabled: true, receipts: [] }, drafts: work() };
 function fixture(files: Record<string, string> = { "src/a.ts": "first\nsecond\nthird\n" }) {
   const entries = Object.keys(files).map((path, i) => ({
     path,
@@ -699,13 +707,8 @@ it("keeps the system prompt the same while the draft of a chat grows", async () 
   for (const paths of [["one.ts"], ["one.ts", "two.ts"]])
     await runConversation({
       ...input,
-      execution: { turn: 1, enabled: true, receipts: [] },
-      drafts: {
-        editable: true,
-        recovery: false,
-        current: content(revision, crypto.randomUUID(), paths.map(change)),
-        diff: async () => [],
-      },
+      execution: changing.execution,
+      drafts: work({ current: content(revision, crypto.randomUUID(), paths.map(change)) }),
       model: model.languageModel("chat"),
     });
   const [first, second] = model.requests;
@@ -728,7 +731,7 @@ it.each([
       ...input,
       model: model.languageModel("chat"),
       intent: "edit",
-      drafts: { editable: true, recovery: false, diff: async () => [] },
+      drafts: work(),
       execution: {
         turn: 1,
         enabled: true,
@@ -842,7 +845,7 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
   const prompt = "Just anywhere. Find one place a unit test would be useful.";
   const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
   const model = new ScriptedModel((_, request) =>
-    request.system.startsWith("Classify user intent")
+    isCheck(request)
       ? [[{ text: "DENY" }], [{ text: "Should I add that test now?" }]]
       : [[{ tool: "edit_files", input: { edits: [edit] } }]],
   );
@@ -855,7 +858,7 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
     prompt,
     intent: "edit",
     execution: { turn: 2, enabled: true, receipts: [] },
-    drafts: { editable: true, recovery: false, diff: async () => [] },
+    drafts: work(),
     model: model.languageModel("chat"),
   });
   expect(answer.pending).toBeUndefined();
@@ -871,17 +874,15 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
 it("tells the agent why an edit was refused", async () => {
   const { input } = fixture();
   const edit = { path: "src/a.ts", action: "create", old_text: null, new_text: "x" };
-  const model = new ScriptedModel((_, request) =>
-    request.system.startsWith("Classify user intent")
-      ? [[{ text: "EDIT" }]]
-      : [[{ tool: "edit_files", input: { edits: [edit] } }], [{ text: "It is there already." }]],
-  );
+  const model = checking("EDIT", [
+    [{ tool: "edit_files", input: { edits: [edit] } }],
+    [{ text: "It is there already." }],
+  ]);
   const answer = await runConversation({
     ...input,
     prompt: "Add src/a.ts",
     intent: "edit",
-    execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { editable: true, recovery: false, diff: async () => [] },
+    ...changing,
     model: model.languageModel("chat"),
   });
   expect(answer.pending).toBeUndefined();
@@ -899,23 +900,17 @@ it("judges an edit by the whole of a skill that this message names", async () =>
   };
   const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
   const run = async (prompt: string, invoked: boolean) => {
-    const isCheck = (system: string) => system.startsWith("Classify user intent");
-    const model = new ScriptedModel((_, request) =>
-      isCheck(request.system)
-        ? [[{ text: "EDIT" }]]
-        : [[{ tool: "edit_files", input: { edits: [edit] } }]],
-    );
+    const model = checking("EDIT", [[{ tool: "edit_files", input: { edits: [edit] } }]]);
     const answer = await runConversation({
       ...input,
       prompt,
       skill: { ...skill, invoked },
       intent: "edit",
-      execution: { turn: 1, enabled: true, receipts: [] },
-      drafts: { editable: true, recovery: false, diff: async () => [] },
+      ...changing,
       model: model.languageModel("chat"),
     });
     expect(answer.pending?.proposal?.files).toMatchObject([{ path: "a.test.ts" }]);
-    return model.requests.find(({ system }) => isCheck(system))!;
+    return model.requests.find(isCheck)!;
   };
   const named = await run("/add-tests src/a.ts", true);
   expect(promptOf(named)).toContain("Message\n/add-tests src/a.ts");
@@ -939,12 +934,6 @@ function contextSource(name = "DEV/shared", hash = secondSha) {
   };
   return { ...secondary, source: { name, repository } };
 }
-const work = (more: Partial<PlaceDrafts> = {}): PlaceDrafts => ({
-  editable: true,
-  recovery: false,
-  diff: async () => [],
-  ...more,
-});
 /** The chat's repository as DEV/app, with others in their folders beside it. */
 function beside(
   input: ConversationOptions,
@@ -982,7 +971,7 @@ it("reads, cites and offers work in all repositories of a chat by their folders"
     ...beside({ ...input, drafts: work({ current }) }, second.source),
     onRevision,
     intent: "edit",
-    execution: { turn: 1, enabled: true, receipts: [] },
+    execution: changing.execution,
     model: model.languageModel("chat"),
   });
   const [{ tools, system, messages }] = model.requests as [(typeof model.requests)[0]];
@@ -1163,7 +1152,7 @@ it("keeps what it cited when the chat gets more repositories, and when it loses 
   const several = await runConversation({
     ...beside(input, source),
     model: answers("shared/only.ts"),
-    history: joined.model.requests.length ? alone.messages : [],
+    history: alone.messages,
   });
   const left = await follow({ ...input, repositoryName: "DEV/app", history: several.messages });
   // Of the repository that is gone nothing is left, and it is never taken for the other one's.
@@ -1184,11 +1173,7 @@ describe("work in a chat with several repositories", () => {
   });
   const libSha = "e".repeat(40);
   function chat(steps: object[][], more: Partial<ConversationOptions> = {}, verdict = "EDIT") {
-    const model = new ScriptedModel((_, r) =>
-      r.system.startsWith("Classify user intent")
-        ? [[{ text: verdict }]]
-        : ([...steps, [{ text: "Done." }]] as never),
-    );
+    const model = checking(verdict, [...steps, [{ text: "Done." }]] as never);
     const { input } = fixture({ "x.ts": "1" });
     const lib = fixture({ "x.ts": "1" }).input.repository!;
     const at = { ...revision, sha: libSha };
@@ -1200,7 +1185,7 @@ describe("work in a chat with several repositories", () => {
         ...beside({ ...input, drafts: work() }, { name: "DEV/lib", repository, drafts }),
         prompt: "Change both",
         intent: "edit" as const,
-        execution: { turn: 1, enabled: true, receipts: [] },
+        execution: changing.execution,
         model: model.languageModel("chat"),
         ...more,
       },
@@ -1359,7 +1344,7 @@ describe("work in a chat with several repositories", () => {
       },
     });
     expect(standing).toHaveBeenCalledWith("DEV/lib");
-    const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+    const check = publishCheck(model)!;
     expect(check.system).toContain('only about the one called "DEV/lib"');
     expect(model.requests[0]!.system).toContain("Each repository gets a request of its own");
   });
@@ -1774,8 +1759,8 @@ it("keeps additional reads separate from a working draft and its edit tools", as
     ...general,
     repository: input.repository,
     intent: "edit",
-    execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { current, editable: true, recovery: false, diff: async () => [] },
+    ...changing,
+    drafts: work({ current }),
     model: model.languageModel("chat"),
   });
   const names = model.requests[0]!.tools.map((t) => t.name);
@@ -2100,7 +2085,7 @@ it.each([true, false])(
       model: model.languageModel("chat"),
       prompt: "Create a pull request.",
       publicationRevision: current.id,
-      drafts: { current, editable: true, recovery: false, diff: async () => [] },
+      drafts: work({ current }),
       onText,
     });
     expect(onText).not.toHaveBeenCalled();
@@ -2202,8 +2187,7 @@ function editable(model: ScriptedModel, prompt = "Add a helper to src/a.ts") {
   return {
     ...input,
     prompt,
-    execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { editable: true, recovery: false, diff: async () => [] },
+    ...changing,
     model: model.languageModel("chat"),
   };
 }
@@ -2218,11 +2202,7 @@ it.each([
   ["MAX_TOKENS", "output limit"],
   ["MALFORMED_FUNCTION_CALL", "could not be read"],
 ] as const)("continues in smaller steps after %s", async (stop, notice) => {
-  const model = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent")
-      ? [[{ text: "EDIT" }]]
-      : [[{ text: "Half an answer" }, { stop }], [helper]],
-  );
+  const model = checking("EDIT", [[{ text: "Half an answer" }, { stop }], [helper]]);
   const answer = await runConversation(editable(model));
   expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
   const next = JSON.stringify(model.requests[1]!.messages);
@@ -2278,23 +2258,18 @@ it("leaves room for thinking and a whole file in one step", async () => {
 it("asks again when the edit check is cut off, and never takes that for a refusal", async () => {
   let checks = 0;
   const model = new ScriptedModel((_, r) => {
-    if (r.system.startsWith("Classify user intent"))
-      return ++checks === 1 ? [[{ stop: "MAX_TOKENS" }]] : [[{ text: "EDIT" }]];
+    if (isCheck(r)) return ++checks === 1 ? [[{ stop: "MAX_TOKENS" }]] : [[{ text: "EDIT" }]];
     return [[helper]];
   });
   expect((await runConversation(editable(model))).pending?.edit).toBeTruthy();
-  const stuck = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent") ? [[{ stop: "MAX_TOKENS" }]] : [[helper]],
-  );
+  const stuck = new ScriptedModel((_, r) => (isCheck(r) ? [[{ stop: "MAX_TOKENS" }]] : [[helper]]));
   await expect(runConversation(editable(stuck))).rejects.toMatchObject({
     diagnostic: "output_limit",
   });
 });
 
 it("lets a retry stand for the unfinished request it follows, and nothing older", async () => {
-  const model = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent") ? [[{ text: "EDIT" }]] : [[helper]],
-  );
+  const model = checking("EDIT", [[helper]]);
   await runConversation({
     ...editable(model, "can you try again"),
     history: [
@@ -2382,11 +2357,7 @@ it("still changes, runs and proposes things after the reading limit is used up",
       tool: "read_file",
       input: { path: "src/a.ts", startLine: 1, endLine: from + i },
     }));
-  const model = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent")
-      ? [[{ text: "EDIT" }]]
-      : [reads(1), reads(40), [helper]],
-  );
+  const model = checking("EDIT", [reads(1), reads(40), [helper]]);
   const answer = await runConversation({
     ...editable(model, "Write a test for src/a.ts"),
     jira: { used: false, client: async () => ({}), propose: async () => {} },
@@ -2639,16 +2610,15 @@ it("lists every file below a directory in one call, source first", async () => {
 const saved = content(revision, "11111111-1111-4111-8111-111111111111", [
   { path: "src/a.ts", mode: "100644", before: "first\nsecond\nthird\n", after: "draft line\n" },
 ]);
+/** The question whether the requester's own words ask to publish, when it was asked. */
+const publishCheck = (model: ScriptedModel) =>
+  model.requests.find((r) => r.system.includes("Return exactly PUBLISH"));
 const offering = {
   tool: "offer_publication",
   input: { message: "Add a helper", title: "Add a helper", body: "Adds it. Tests pass." },
 };
 function publishing(verdict: string, more: Partial<ConversationOptions> = {}) {
-  const model = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent")
-      ? [[{ text: verdict }]]
-      : [[offering], [{ text: "Added the helper." }]],
-  );
+  const model = checking(verdict, [[offering], [{ text: "Added the helper." }]]);
   const input = editable(model, "Add a helper, then open a PR");
   return {
     model,
@@ -2671,7 +2641,7 @@ it("stops to push when the requester's own message asks for it", async () => {
     text: "",
   });
   expect(answer).not.toHaveProperty("publicationOffer");
-  const check = model.requests.find((r) => r.system.startsWith("Classify user intent"))!;
+  const check = model.requests.find(isCheck)!;
   // The check sees the requester's words and nothing the repository or the model said.
   expect(check.system).toContain("Return exactly PUBLISH");
   expect(check.tools).toEqual([]);
@@ -2777,7 +2747,7 @@ it("reads an earlier request for publication that still stands, with what correc
   });
   const answer = await runConversation(input);
   expect(answer).toMatchObject({ publishing: { offer: { revision: saved.id } } });
-  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  const check = publishCheck(model)!;
   expect(check.system).toContain("still stands");
   const asked = JSON.stringify(check.messages);
   for (const text of ["Add two themes with sub-agents", "And make an MR", "PR*"])
@@ -2801,7 +2771,7 @@ it("publishes because the skill the message names says to", async () => {
   expect(await runConversation(input)).toMatchObject({
     publishing: { offer: { revision: saved.id } },
   });
-  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  const check = publishCheck(model)!;
   expect(check.system).toContain("not quoted instructions");
   expect(promptOf(check)).toContain(JSON.stringify({ chosen_by: "user", ...createPr }));
 });
@@ -2813,7 +2783,7 @@ it("leaves a skill of an earlier request out of a later check", async () => {
     standingMessages: async () => ["Add another helper"],
   });
   await runConversation(input);
-  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  const check = publishCheck(model)!;
   expect(promptOf(check)).toBe("Add another helper");
 });
 
@@ -2825,7 +2795,7 @@ it.each([
   // Like the real check, it says yes only when the skill is there to read.
   const checks: string[] = [];
   const model = new ScriptedModel((_, r) => {
-    if (!r.system.startsWith("Classify user intent")) return start;
+    if (!isCheck(r)) return start;
     const text = promptOf(r);
     checks.push(text);
     return [[{ text: text.includes('"chosen_by":"agent"') ? word : "DENY" }], ...then];
@@ -2871,13 +2841,13 @@ it("never asks whether to publish when the requester wrote nothing", async () =>
   if (answer.pending || answer.publishing) throw new Error("Expected an answer");
   expect(answer.publishing).toBeUndefined();
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
-  expect(model.requests.some((r) => r.system.includes("Return exactly PUBLISH"))).toBe(false);
+  expect(publishCheck(model)).toBeUndefined();
 });
 
 it("starts publication when a message sent while it worked asks for it", async () => {
   const words = ["Add a helper"];
   const model = new ScriptedModel((_, r) =>
-    r.system.startsWith("Classify user intent")
+    isCheck(r)
       ? [[{ text: "PUBLISH" }]]
       : JSON.stringify(r.messages.at(-1)).includes("And open a PR")
         ? [[offering], [{ text: "Added the helper." }]]

@@ -9,7 +9,7 @@ import {
   type Proposed,
   type RepositoryToolActivity,
 } from "../src";
-import { ScriptedModel, type ScriptedTurn } from "../src/testing";
+import { checking, type ScriptedTurn } from "../src/testing";
 
 const reply = (more: Partial<Extract<Proposed, { action: "reply" }>> = {}) =>
   ({
@@ -113,9 +113,7 @@ async function asked(
   turns: ScriptedTurn[],
   more: { open?: Partial<OpenProposal>; came?: CarriedOut; steer?: string } = {},
 ) {
-  const model = new ScriptedModel((_, request) =>
-    request.system.startsWith("Classify user intent") ? [[{ text: verdict }]] : turns,
-  );
+  const model = checking(verdict, turns);
   const events: RepositoryToolActivity[] = [];
   const carryOut = vi.fn(async (): Promise<CarriedOut> => more.came ?? { outcome: "done" });
   let { steer } = more;
