@@ -1,0 +1,1251 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: f8fdcd389bcbe85db500ff01852da672044cdc84
+title: List a chat's changed files under the answer that changed them
+author: oskar
+branch: files-under-answers
+description: |
+  The list of changed files stands at the very end of a chat, and only while nothing runs. Ask one more question and it is gone. It comes back under the next answer, which may have changed nothing.
+
+  - The list now stands under the answer that last changed files. It stays there while the chat goes on and while later answers change nothing.
+  - What a running turn edits is not listed yet. The list moves on once an answer that changed files is given.
+  - Work that someone resumes after a stop is listed under that stop.
+  - Files stay listed after a push, for each repository of the chat.
+  - A list that comes in while the chat is open grows line by line, as the checklist does, and a reader at the end of the chat stays there. One that was there when the chat was opened is shown at once.
+  - The suggested next step comes in the same way, once the answer has been typed out. Its place is there before, so the chat above it does not jump.
+  - `useGrowingLines` and `Line` come from the checklist, which looks and works as before.
+bugs:
+  - id: keys-take-a-step-not-yet-shown
+    severity: high
+    kind: callers
+    reach: repository
+    title: Cmd+Enter takes the suggested step while the answer is still being typed out
+    problem: >
+      `useSuggestionShortcut` (apps/web/src/components/next-step.tsx) ignores the keys as long as its button
+      is inside something `hidden`, because the suggestion "has not come in yet". The wrapper in task-view.tsx
+      now closes with `inert`, `aria-hidden` and a height of 0 instead, and the suggestion stays mounted in it.
+      The shortcut listens on the whole document, and `button.click()` also works inside an inert box. Cmd+Enter
+      or Ctrl+Enter with an empty message box, pressed while the answer comes in, therefore sends "Open a pull
+      request with these changes." or the message that the agent proposed. The person has not seen that offer
+      yet. Before, the keys did nothing until the button was there.
+    places:
+      - path: apps/web/src/components/task-view.tsx
+        code: "inert={waiting}"
+      - path: apps/web/src/components/task-view.tsx
+        code: <div hidden={held && !live} className="contents">
+        removed: true
+    right:
+      - title: "`closest(\"[hidden]\")` in the shortcut no longer finds anything"
+        problem: >
+          next-step.tsx skips the keys while `button.current?.closest("[hidden]")`. The suggestion is held back
+          with `inert` and `h-0 overflow-hidden` now, so that check never applies and the shortcut fires before
+          the button can be seen.
+      - title: "`inert` does not stop a click that a script makes"
+        problem: >
+          The suggestion is mounted during the hold and its key handler on the document is active. It calls
+          `.click()` on the button, so a push can be started that nobody was offered yet.
+    wrong:
+      - title: The suggestion can be reached with Tab while it is held back
+        problem: >
+          Its buttons stay mounted in a box without height. Somebody who uses the keyboard can focus and press
+          them before they are visible.
+        because: >
+          `inert` takes everything inside out of the tab order and away from the pointer. Only the shortcut on
+          the document gets through.
+  - id: save-within-a-turn-moves-the-list
+    severity: medium
+    kind: goal
+    reach: repository
+    promise: What a running turn edits is not listed yet.
+    title: The list jumps under an answer that changed nothing in the middle of a turn
+    problem: >
+      `lastEdited` takes each `saved` event for the end of a turn. The server also writes one while a turn goes
+      on: when the agent moves to another repository (`moveConversation` in packages/db/src/chat-repositories.ts)
+      and when it pushes and works on (`publishWork` in packages/db/src/turns.ts). `filesIndex` finds no answer
+      after that event and puts the list after the last one that was given. The files leave the answer that
+      changed them, or files of the running turn stand under an earlier answer that changed nothing. When the
+      turn ends, the list moves once more.
+    places:
+      - path: apps/web/src/hooks/use-changes.ts
+        code: const EDITED = ["saved", "restored"];
+      - path: apps/web/src/lib/thread.ts
+        code: "const under = ended < 0 ? entries.findLastIndex((entry) => endOf(entry)) : ended;"
+      - path: apps/web/src/hooks/use-changes.ts
+        code: "export const lastEdited = (events: readonly EventDto[]) =>"
+    right:
+      - title: A draft is not only saved with the answer
+        problem: >
+          The comment says that a turn's edits are saved with its answer. `saveTurnDraft` also runs when the
+          agent changes the repository or pushes in the middle of its work. From then on the newest `saved`
+          event belongs to a turn that has no answer yet.
+      - title: "`filesIndex` falls back to the previous answer while the turn that saved still runs"
+        problem: >
+          With `live` and no entry that ended after `seq`, the list goes under the last ended entry. That is the
+          answer before the running turn, which has nothing to do with these files.
+    wrong:
+      - title: The list moves with every edit of the agent
+        problem: >
+          Each edit writes a `draft` event, so `lastEdited` changes all the time while the agent works.
+        because: >
+          An edit writes `requested` and `checkpoint`, and `lastEdited` looks for neither. Within a turn only a
+          move to another repository and a push write `saved`.
+  - id: list-has-unfinished-edits
+    severity: medium
+    kind: data
+    reach: repository
+    title: An earlier answer lists files that a running or stopped turn is working on
+    problem: >
+      `changedFiles` prefers `draft.allChanges`. By the contract (packages/core/src/api-contract.ts) those are
+      "Net edits including pushed revisions and unfinished checkpoints", and `projectDraft` in
+      packages/db/src/drafts.ts takes them from the newest checkpoint. The page reads the summary again after
+      each `checkpoint`. So while a turn edits, its files and line counts turn up in the list under the answer
+      before it. When the turn is stopped they stay there, as if that answer had made them. Only `files` leaves
+      out what is not finished.
+    places:
+      - path: apps/web/src/hooks/use-changes.ts
+        code: "changes?.draft?.allChanges ?? changes?.files ?? [];"
+      - path: apps/web/src/hooks/use-changes.ts
+        code: "{ repository: working, name, files: changedFiles(known) },"
+    right:
+      - title: "`allChanges` also holds checkpoints that are not saved"
+        problem: >
+          It was chosen so that pushed files stay listed, but it also contains the edits of the current turn.
+          The list under the last answer grows while the next one is still being worked on, although the
+          description says that a running turn's edits are not listed.
+      - title: After a stop, unfinished work is shown as changed by the last answer
+        problem: >
+          A stopped turn leaves partial edits in the draft. They are part of `allChanges`, so the list under the
+          older answer names files that it never touched and that nobody has kept yet.
+    wrong:
+      - title: The list still names files that were already pushed
+        problem: >
+          `allChanges` contains everything since the first commit, so after a push the chat lists files that
+          have nothing left to publish.
+        because: "The change is meant to do that: files stay listed after a push."
+  - id: tasks-from-before-chats-list-nothing
+    severity: medium
+    kind: callers
+    reach: repository
+    title: Tasks from before chats no longer show the files they changed
+    problem: >
+      `edited` is empty when `lastEdited` finds no `draft` event. Tasks from before chats, whose `workflow` is
+      not "conversation", never have one, which is why the same hook reads `saved` for conversations only. The
+      server still returns their files, and the page still asks for all their changes once they have ended. The
+      line that is gone listed them at the end of such a task. Now nothing is shown there, and the files are only
+      found by someone who opens the Changes panel.
+    places:
+      - path: apps/web/src/hooks/use-changes.ts
+        code: editedAt === undefined
+      - path: apps/web/src/hooks/use-changes.ts
+        code: "edited: ended && changed && known?.files.length ? known.files : undefined,"
+        removed: true
+      - path: apps/web/src/pages/task.tsx
+        code: work.editedAt && work.edited.length
+    right:
+      - title: The list needs a `draft` event, which older tasks do not have
+        problem: >
+          Without `editedAt` no files are returned. `events` of a task that ran before chats existed has no
+          drafts, so its finished page loses the list although `known.files` is filled.
+      - title: "Finished tasks still load their changes but do not list them"
+        problem: >
+          `useTaskChanges` is called with `full: viewing || ended` for tasks that are not conversations, which
+          was only for the list at the end. Since the list now depends on `lastEdited(events)`, it never
+          appears for them.
+    wrong:
+      - title: A chat whose first turn was stopped never lists what it edited
+        problem: >
+          The turn leaves a `partial` event and no `saved` one, so `editedAt` stays undefined and the files are
+          missing from the chat.
+        because: >
+          Unfinished edits are not in `files`, so they were not listed before either. When someone resumes them,
+          that writes `restored`, and they are listed.
+  - id: show-more-scrolls-to-the-end
+    severity: low
+    kind: logic
+    reach: change
+    title: Opening the rest of a long list scrolls the chat to its end for seconds
+    problem: >
+      `EditedFiles` counts the lines that "Show N more" opens in the number that it gives to `useGrowingLines`.
+      The hook takes every rise of that number for lines that came in. For 220 ms per line it calls `grew()` in
+      each frame, also for a list that was there when the chat was opened. That scrolls a reader who is at the
+      end of the chat to its end again and again. With 30 files this goes on for six seconds, and the files that
+      were asked for move out of view.
+    places:
+      - path: apps/web/src/components/edited-files.tsx
+        code: "const growing = useGrowingLines(1 + listed.length + (more ? 1 : 0), arriving);"
+      - path: apps/web/src/components/growing-lines.tsx
+        code: "if (added > 0 && !reducedMotion()) starting.current = added * NEXT_LINE_MS + LINE_MS;"
+    right:
+      - title: Lines that someone opens are treated as lines that arrive
+        problem: >
+          `listed.length` jumps from 3 to all files on "Show more". `delay` leaves out the animation for them,
+          but the count still starts the loop that follows the end of the chat.
+      - title: "After \"Show more\" the page is pulled to the bottom"
+        problem: >
+          The effect in `useGrowingLines` runs `grew()` frame by frame for `added * NEXT_LINE_MS + LINE_MS`. A
+          reader who wants to look at the opened files is moved past them.
+    wrong:
+      - title: The files behind "Show more" appear one after another over several seconds
+        problem: >
+          Each further line gets a delay of 220 ms, so the last of 30 files is there after six seconds.
+        because: >
+          `delay` returns undefined once `all` is set, so these lines are there at once. Only the scrolling goes
+          on.
+known:
+  - verdict: wrong
+    claim: After a discard the list keeps files that are gone, because `discarded` is not in `EDITED`.
+    because: >
+      `EDITED` only says where the list stands. What is in it comes from the summary, which is read again after
+      `discarded`. Dropping unfinished work leaves the saved files. Discarding everything leaves only what was
+      pushed, and an empty list is not shown.
+    places:
+      - path: apps/web/src/hooks/use-changes.ts
+        code: const EDITED = ["saved", "restored"];
+    examples:
+      - title: "`discarded` is missing from the phases that change files"
+        problem: >
+          When someone discards the draft, `lastEdited` still returns the event of the last save, and the chat
+          goes on listing files that no longer exist in the draft.
+      - title: Dropping the edits of a stopped turn leaves the list where it was
+        problem: >
+          A drop also changes what the chat holds. The list should move below the stop, as it does for
+          `restored`.
+  - verdict: wrong
+    claim: A list that was there when the chat was opened grows line by line, because its files arrive after the events.
+    because: >
+      `loading` in pages/task.tsx stays true until the summaries of all repositories are there
+      (`work.opening`), and the conversation is only drawn after that. The list is part of its first frame.
+    places:
+      - path: apps/web/src/components/timeline.tsx
+        code: "const changed = listed && <Files key={\"files-\" + files} arriving={opened.current} />;"
+    examples:
+      - title: "`opened.current` is already true when the summary comes in"
+        problem: >
+          The effect sets it after the first render. The changed files are fetched on their own and are later
+          than the events, so on every visit the list is animated although it is not new.
+  - verdict: wrong
+    claim: The lines start their animation again whenever the chat is drawn again, because delays are worked out from refs during a render.
+    because: >
+      `Line` keeps the delay of its first render in a state, and rows keep their keys. When a file is added
+      while the others come in, only the new line gets a delay.
+    places:
+      - path: apps/web/src/components/growing-lines.tsx
+        code: "const [entering] = useState(delay);"
+    examples:
+      - title: Reading `shown.current` while rendering gives lines another delay
+        problem: >
+          After the effect has run, `delay(line)` returns undefined for lines that are still coming in. The next
+          render takes their animation away and they jump open.
+  - verdict: wrong
+    claim: The list goes stale, because `Timeline` is memoized and is only told the number of an event.
+    because: >
+      `Files` reads the list from the context `ChangedFiles` itself, so it is drawn again when the files change,
+      without the rest of the conversation.
+    places:
+      - path: apps/web/src/components/timeline.tsx
+        code: "{useContext(ChangedFiles)?.(entering)}"
+  - verdict: wrong
+    claim: The chat jumps to its end when a turn ends although the reader has scrolled up, because `listsFiles` is now true while a turn runs.
+    because: >
+      `useKeepEnd` only jumps for a reader who was at the end (`atLatest`), and that is the same as before.
+    places:
+      - path: apps/web/src/pages/task.tsx
+        code: "useKeepEnd(follow, { live, listsFiles: work.edited.length > 0, beside: panel.beside });"
+  - verdict: wrong
+    claim: The focus ring of the buttons in a `Line` is cut off by `overflow-hidden`.
+    because: >
+      The rows of the list draw their ring inside (`ring-inset`), and the suggested step has a padding around
+      its buttons.
+    places:
+      - path: apps/web/src/components/growing-lines.tsx
+        code: "<span className=\"block min-h-0 min-w-0 overflow-hidden\">"
+  - verdict: real
+    claim: When a queued message starts right after an answer, the list comes in while that answer is still being typed out.
+    because: >
+      The list only waits as long as it is the last thing in the conversation and nothing runs. With the next
+      message below it, neither is so. It stands in its right place, only a second early.
+    places:
+      - path: apps/web/src/components/timeline.tsx
+        code: "const listed = filesAt !== undefined && !(held && filesAt === entries.length && !live);"
+
+-- edit: apps/web/src/components/chat-outcome.tsx --
+-- old --
+import type { ChatRepository, Draft, EventDto, TaskDetailDto } from "@af/core/api-contract";
+import { useNavigate } from "react-router";
+-- new --
+import type { ChatRepository, Draft, EventDto, TaskDetailDto } from "@af/core/api-contract";
+import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router";
+-- old --
+import { EditedFiles } from "@/components/edited-files";
+import { ProposalSuggestion } from "@/components/next-step";
+-- new --
+import { EditedFiles } from "@/components/edited-files";
+import { GrowingRow } from "@/components/growing-lines";
+import { ProposalSuggestion } from "@/components/next-step";
+-- old --
+
+/** What came of a chat so far, under its latest answer: what it changed and what to do next. */
+export function ChatOutcome({
+-- new --
+
+/** The files a chat changed, by repository. They stand under the answer that last changed any. */
+export function ChatFilesChanged({
+  work,
+  arriving,
+  onOpen,
+}: {
+  work: ChatChanges;
+  /** They came in while the chat was open. */
+  arriving: boolean;
+  /** Shows the diffs of a repository, from one of its files on. */
+  onOpen: (repository?: ChatRepository, path?: string) => void;
+}) {
+  return (
+    <>
+      {work.edited.map(({ repository, name, files }) => (
+        <EditedFiles
+          key={repository ? repository.tla + "/" + repository.repo : ""}
+          files={files}
+          repository={name}
+          arriving={arriving}
+          onOpen={(path) => onOpen(repository, path)}
+        />
+      ))}
+    </>
+  );
+}
+
+/** What to do next with what came of a chat so far, under its latest answer. */
+export function ChatOutcome({
+-- old --
+  leaving,
+  onOpen,
+  onPublish,
+-- new --
+  leaving,
+  onPublish,
+-- old --
+  leaving: boolean;
+  /** Shows the diffs of a repository, from one of its files on. */
+  onOpen: (repository?: ChatRepository, path?: string) => void;
+  onPublish: (draft: Draft, text: string, revision: string) => void;
+-- new --
+  leaving: boolean;
+  onPublish: (draft: Draft, text: string, revision: string) => void;
+-- old --
+  const { answer, proposal } = offers;
+  const [publicationDismissed, dismissPublication] = useDismissal(task.id, "publication", answer);
+-- new --
+  const { answer, proposal } = offers;
+  // What was there when the chat opened shows at once.
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
+  const [publicationDismissed, dismissPublication] = useDismissal(task.id, "publication", answer);
+-- old --
+      <ReviewLink published={work.latest?.draft?.published} />
+      {work.edited && (
+        <EditedFiles
+          files={work.edited}
+          repository={work.name}
+          onOpen={(path) => onOpen(work.working, path)}
+        />
+      )}
+      {ended &&
+        work.others.map(
+          ({ repository, latest }) =>
+            !!latest?.files.length && (
+              <EditedFiles
+                key={repository.tla + "/" + repository.repo}
+                files={latest.files}
+                repository={repository.repo.split("/").at(-1)}
+                onOpen={(path) => onOpen(repository, path)}
+              />
+            ),
+        )}
+      {proposal && !proposalDismissed && !work.publishing && (
+        <ProposalSuggestion
+          offer={proposal}
+          busy={box.busy}
+          sending={sending?.text === proposal.message}
+          shortcut={!publishes}
+          onSend={(text) => send.mutate({ text, suggested: true })}
+          onDismiss={dismissProposal}
+        />
+      )}
+      {publishes && (
+        <PublishSuggestion
+          draft={draft}
+          busy={box.busy}
+          sending={!!sending?.turn?.publicationRevision}
+          onDismiss={dismissPublication}
+          onPrompt={(text, revision) => onPublish(draft, text, revision)}
+        />
+      )}
+-- new --
+      <ReviewLink published={work.latest?.draft?.published} />
+      {proposal && !proposalDismissed && !work.publishing && (
+        <GrowingRow key="proposal" arriving={opened.current}>
+          <ProposalSuggestion
+            offer={proposal}
+            busy={box.busy}
+            sending={sending?.text === proposal.message}
+            shortcut={!publishes}
+            onSend={(text) => send.mutate({ text, suggested: true })}
+            onDismiss={dismissProposal}
+          />
+        </GrowingRow>
+      )}
+      {publishes && (
+        <GrowingRow key="publish" arriving={opened.current}>
+          <PublishSuggestion
+            draft={draft}
+            busy={box.busy}
+            sending={!!sending?.turn?.publicationRevision}
+            onDismiss={dismissPublication}
+            onPrompt={(text, revision) => onPublish(draft, text, revision)}
+          />
+        </GrowingRow>
+      )}
+
+-- edit: apps/web/src/components/checklist.tsx --
+-- old --
+import type { Checklist as List } from "@af/core/api-contract";
+import { CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type AriaAttributes,
+  type ReactNode,
+  type SVGProps,
+} from "react";
+import { RevealGrew } from "@/components/reveal";
+import { useNow } from "@/hooks/use-now";
+import { formatElapsed } from "@/lib/format";
+import { cn, reducedMotion } from "@/lib/utils";
+
+/** `paused`: the turn goes on, but nothing moves right now. `over`: what is open stays open. */
+-- new --
+import type { Checklist as List } from "@af/core/api-contract";
+import { CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
+import type { SVGProps } from "react";
+import { Line, useGrowingLines } from "@/components/growing-lines";
+import { useNow } from "@/hooks/use-now";
+import { formatElapsed } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+/** `paused`: the turn goes on, but nothing moves right now. `over`: what is open stays open. */
+-- old --
+};
+
+/** How long a line takes to make its room, and how long after the one before it. */
+const LINE_MS = 300;
+const NEXT_LINE_MS = 220;
+
+/** Room for a line, which opens from nothing after `delay`. Undefined: it is there at once. */
+function Line({
+  as: Tag,
+  delay,
+  className,
+  children,
+  ...props
+}: {
+  as: "p" | "li";
+  delay: number | undefined;
+  className?: string | undefined;
+  children: ReactNode;
+} & AriaAttributes) {
+  // Set as it comes in. A later change to the list must not start it again.
+  const [entering] = useState(delay);
+  return (
+    <Tag
+      {...props}
+      className={cn("grid min-w-0", entering !== undefined && "motion-safe:animate-unfold")}
+      style={
+        entering === undefined
+          ? undefined
+          : { animationDuration: LINE_MS + "ms", animationDelay: entering + "ms" }
+      }
+    >
+      <span className="block min-h-0 min-w-0 overflow-hidden">
+        <span className={cn("block", className)}>{children}</span>
+      </span>
+    </Tag>
+  );
+}
+
+/**
+ * The steps the agent set out to take in a turn, checked off as it goes. `arriving`: it came in
+-- new --
+};
+
+/**
+ * The steps the agent set out to take in a turn, checked off as it goes. `arriving`: it came in
+-- old --
+  arriving?: boolean;
+}) {
+  // The lines on screen so far, the opening one included. Those added to them come in after.
+  const shown = useRef(arriving ? 0 : Infinity);
+  const growsUntil = useRef(0);
+  const grew = useContext(RevealGrew);
+  useEffect(() => {
+    const added = steps.length + 1 - shown.current;
+    shown.current = steps.length + 1;
+    if (added > 0 && !reducedMotion())
+      growsUntil.current = performance.now() + added * NEXT_LINE_MS + LINE_MS;
+    if (!grew || performance.now() >= growsUntil.current) return;
+    // A reader at the end of the chat stays there, frame by frame, as the box grows.
+    let frame = requestAnimationFrame(function follow() {
+      grew();
+      if (performance.now() < growsUntil.current) frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [steps.length, grew]);
+  const delay = (line: number) =>
+    line < shown.current ? undefined : (line - shown.current + 1) * NEXT_LINE_MS;
+  return (
+    <section
+-- new --
+  arriving?: boolean;
+}) {
+  // The opening line counts as one, also where there is none.
+  const delay = useGrowingLines(steps.length + 1, arriving);
+  return (
+    <section
+
+-- edit: apps/web/src/components/edited-files.tsx --
+-- old --
+import { useMemo, useState } from "react";
+import { LineCounts } from "@/components/changes-panel";
+import { countChanges, fileTree, inTreeOrder } from "@/lib/changes";
+
+/** This many are listed at first. One more than that is listed too, not hidden. */
+-- new --
+import { useMemo, useState } from "react";
+import { LineCounts } from "@/components/changes-panel";
+import { Line, useGrowingLines } from "@/components/growing-lines";
+import { countChanges, fileTree, inTreeOrder } from "@/lib/changes";
+import { cn } from "@/lib/utils";
+
+/** This many are listed at first. One more than that is listed too, not hidden. */
+-- old --
+  "flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
+
+/** Ends a conversation with the files it changed. Each opens its diff. */
+export function EditedFiles({
+  files,
+  repository,
+  onOpen,
+}: {
+-- new --
+  "flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
+
+/** The files a conversation changed, under the answer that did. Each opens its diff. */
+export function EditedFiles({
+  files,
+  repository,
+  arriving = false,
+  onOpen,
+}: {
+-- old --
+  repository?: string | undefined;
+  files: readonly FileDiff[];
+  /** Without a path, all of them. */
+  onOpen: (path?: string) => void;
+-- new --
+  repository?: string | undefined;
+  files: readonly FileDiff[];
+  /** It came in while the chat was open, so it grows line by line. */
+  arriving?: boolean;
+  /** Without a path, all of them. */
+  onOpen: (path?: string) => void;
+-- old --
+  const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
+  const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
+  const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
+  return (
+    <section
+      aria-label={title}
+      className="mt-3 animate-reveal border border-input bg-card text-[0.8125rem]"
+    >
+      <h2 className="border-b font-medium">
+        <button type="button" className={`${row} py-2.5`} onClick={() => onOpen()}>
+          <span className="min-w-0 truncate">{title}</span>
+-- new --
+  const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
+  const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
+  // The title is the first line, and the rest of a long list is offered in the last.
+  const more = listed.length < ordered.length;
+  const growing = useGrowingLines(1 + listed.length + (more ? 1 : 0), arriving);
+  // Lines that someone asked for are there at once.
+  const delay = (line: number) => (all ? undefined : growing(line));
+  const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
+  return (
+    <section
+      aria-label={title}
+      className="animate-reveal border border-input bg-card text-[0.8125rem]"
+    >
+      <Line as="h2" delay={delay(0)} className="border-b font-medium">
+        <button type="button" className={`${row} py-2.5`} onClick={() => onOpen()}>
+          <span className="min-w-0 truncate">{title}</span>
+-- old --
+          </span>
+        </button>
+      </h2>
+      <ul className="py-1">
+        {listed.map((file) => {
+          const slash = file.path.lastIndexOf("/") + 1;
+          return (
+            <li key={file.path}>
+              <button
+                type="button"
+-- new --
+          </span>
+        </button>
+      </Line>
+      <ul>
+        {listed.map((file, index) => {
+          const slash = file.path.lastIndexOf("/") + 1;
+          return (
+            <Line
+              key={file.path}
+              as="li"
+              delay={delay(index + 1)}
+              // The space at the ends of the list opens with its lines.
+              className={cn(index === 0 && "pt-1", index === ordered.length - 1 && "pb-1")}
+            >
+              <button
+                type="button"
+-- old --
+                <LineCounts {...file} />
+              </button>
+            </li>
+          );
+        })}
+        {listed.length < ordered.length && (
+          <li>
+            <button
+              type="button"
+-- new --
+                <LineCounts {...file} />
+              </button>
+            </Line>
+          );
+        })}
+        {more && (
+          <Line as="li" delay={delay(listed.length + 1)} className="pb-1">
+            <button
+              type="button"
+-- old --
+              Show {ordered.length - listed.length} more
+            </button>
+          </li>
+        )}
+      </ul>
+-- new --
+              Show {ordered.length - listed.length} more
+            </button>
+          </Line>
+        )}
+      </ul>
+
+-- file: apps/web/src/components/growing-lines.tsx --
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type AriaAttributes,
+  type ReactNode,
+} from "react";
+import { EndHeld, RevealGrew } from "@/components/reveal";
+import { cn, reducedMotion } from "@/lib/utils";
+
+/** How long a line takes to make its room, and how long after the one before it. */
+const LINE_MS = 300;
+const NEXT_LINE_MS = 220;
+
+/**
+ * For a box that opens one line after another, so the chat moves up smoothly and not in a jump.
+ * Gives the delay of each `Line` by its number. `arriving`: the box came in while the chat was
+ * open. Otherwise its lines are there at once, and only those added later come in.
+ */
+export function useGrowingLines(count: number, arriving: boolean) {
+  // The lines on screen so far. Those added to them come in after.
+  const shown = useRef(arriving ? 0 : Infinity);
+  const growsUntil = useRef(0);
+  /** How long the newest lines take, from the first frame that has them. */
+  const starting = useRef(0);
+  const grew = useContext(RevealGrew);
+  useEffect(() => {
+    const added = count - shown.current;
+    shown.current = count;
+    if (added > 0 && !reducedMotion()) starting.current = added * NEXT_LINE_MS + LINE_MS;
+    if (!grew || (!starting.current && performance.now() >= growsUntil.current)) return;
+    // A reader at the end of the chat stays there, frame by frame, as the box grows.
+    let frame = requestAnimationFrame(function follow() {
+      if (starting.current) growsUntil.current = performance.now() + starting.current;
+      starting.current = 0;
+      grew();
+      if (performance.now() < growsUntil.current) frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [count, grew]);
+  return (line: number) =>
+    line < shown.current ? undefined : (line - shown.current + 1) * NEXT_LINE_MS;
+}
+
+/** Room for a line, which opens from nothing after `delay`. Undefined: it is there at once. */
+export function Line({
+  as: Tag,
+  delay,
+  paused = false,
+  className,
+  children,
+  ...props
+}: {
+  as: "p" | "li" | "h2" | "div";
+  delay: number | undefined;
+  /** It stays closed for as long. */
+  paused?: boolean;
+  className?: string | undefined;
+  children: ReactNode;
+} & AriaAttributes) {
+  // Set as it comes in. A later change to the list must not start it again.
+  const [entering] = useState(delay);
+  return (
+    <Tag
+      {...props}
+      className={cn("grid min-w-0", entering !== undefined && "motion-safe:animate-unfold")}
+      style={
+        entering === undefined
+          ? undefined
+          : {
+              animationDuration: LINE_MS + "ms",
+              animationDelay: entering + "ms",
+              animationPlayState: paused ? "paused" : undefined,
+            }
+      }
+    >
+      <span className="block min-h-0 min-w-0 overflow-hidden">
+        <span className={cn("block", className)}>{children}</span>
+      </span>
+    </Tag>
+  );
+}
+
+/** One thing under the newest reply. It opens its room once that has been typed out. */
+export function GrowingRow({ arriving, children }: { arriving: boolean; children: ReactNode }) {
+  const held = useContext(EndHeld);
+  const delay = useGrowingLines(held ? 0 : 1, arriving);
+  return (
+    <Line as="div" delay={delay(0)} paused={held}>
+      {children}
+    </Line>
+  );
+}
+
+-- edit: apps/web/src/components/task-view.tsx --
+-- old --
+import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
+import { Timeline } from "@/components/timeline";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+-- new --
+import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
+import { ChangedFiles, Timeline } from "@/components/timeline";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+-- old --
+  panel,
+  changes,
+-- new --
+  panel,
+  files,
+  changes,
+-- old --
+  panel?: PanelToggle | undefined;
+  /** What came of it, after the last activity. */
+  changes?: ReactNode;
+-- new --
+  panel?: PanelToggle | undefined;
+  /** The files it changed, and the event they are listed under. */
+  files?: { at: number; list: (arriving: boolean) => ReactNode } | undefined;
+  /** What to do next, after the last activity. */
+  changes?: ReactNode;
+-- old --
+  const held = holds > 0;
+  useLayoutEffect(() => {
+-- new --
+  const held = holds > 0;
+  /** What to do next waits until the newest reply has been typed out. */
+  const waiting = held && !live;
+  useLayoutEffect(() => {
+-- old --
+                data-slot="task-thread"
+                className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
+              >
+-- new --
+                data-slot="task-thread"
+                className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-5 md:px-6"
+              >
+-- old --
+                    </p>
+                  ) : items.length === 0 && !live && !error ? (
+                    <p className="text-xs text-muted-foreground">No activity yet.</p>
+-- new --
+                    </p>
+                  ) : items.length === 0 && !files && !live && !error ? (
+                    <p className="text-xs text-muted-foreground">No activity yet.</p>
+-- old --
+                                      >
+                                        <Timeline
+                                          onSideChat={onSideChat}
+                                          items={items}
+                                          live={live && !context?.compacting}
+                                        />
+                                      </RatedChat>
+-- new --
+                                      >
+                                        <ChangedFiles value={files?.list}>
+                                          <Timeline
+                                            onSideChat={onSideChat}
+                                            items={items}
+                                            live={live && !context?.compacting}
+                                            files={files?.at}
+                                          />
+                                        </ChangedFiles>
+                                      </RatedChat>
+-- old --
+                  )}
+                {/* Flows in under the newest reply once that has been typed out. */}
+                <div hidden={held && !live} className="contents">
+                  {changes}
+                </div>
+-- new --
+                  )}
+                {/* Flows in under the newest reply once that has been typed out. Its place is there
+                    before, closed and out of reach, so that nothing above it moves for the gap. */}
+                <div
+                  inert={waiting}
+                  aria-hidden={waiting || undefined}
+                  className={cn("grid min-w-0 grid-cols-1 gap-3", waiting && "h-0 overflow-hidden")}
+                >
+                  <RevealGrew value={onPreviewReady}>
+                    <EndHeld value={waiting}>{!loading && changes}</EndHeld>
+                  </RevealGrew>
+                </div>
+
+-- edit: apps/web/src/components/timeline.tsx --
+-- old --
+import {
+  Fragment,
+-- new --
+import {
+  createContext,
+  Fragment,
+-- old --
+import { useRepoLabel } from "@/lib/repo-label";
+import { beginsTurn, threadEntries, type ThreadEntry } from "@/lib/thread";
+import type { MessageItem, TimelineItem, UserItem } from "@/lib/timeline";
+-- new --
+import { useRepoLabel } from "@/lib/repo-label";
+import { beginsTurn, filesIndex, threadEntries, type ThreadEntry } from "@/lib/thread";
+import type { MessageItem, TimelineItem, UserItem } from "@/lib/timeline";
+-- old --
+
+/** How long finished work takes to fold. Keep in step with `--animate-fold`. */
+-- new --
+
+/** Renders the files the chat changed. `arriving`: they came in while it was open. */
+export const ChangedFiles = createContext<((arriving: boolean) => ReactNode) | undefined>(
+  undefined,
+);
+
+/** Apart from the list, which is not drawn again when only these change. */
+function Files({ arriving }: { arriving: boolean }) {
+  // Set as it comes in, since the list goes on being drawn after that.
+  const [entering] = useState(arriving);
+  return (
+    <li className={cn("grid gap-3 pt-6 pb-1.5", entering && "motion-safe:animate-fold-space")}>
+      {useContext(ChangedFiles)?.(entering)}
+    </li>
+  );
+}
+
+/** How long finished work takes to fold. Keep in step with `--animate-fold`. */
+-- old --
+  live = false,
+}: {
+-- new --
+  live = false,
+  files,
+}: {
+-- old --
+  live?: boolean;
+}) {
+-- new --
+  live?: boolean;
+  /** When the files the chat changed were saved, which is where they are listed. */
+  files?: number | undefined;
+}) {
+-- old --
+  const grew = useContext(RevealGrew);
+  useLayoutEffect(() => {
+-- new --
+  const grew = useContext(RevealGrew);
+  // Under the newest answer, they wait until that has been typed out.
+  const filesAt = files && filesIndex(entries, files, live);
+  const listed = filesAt !== undefined && !(held && filesAt === entries.length && !live);
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
+  const changed = listed && <Files key={"files-" + files} arriving={opened.current} />;
+  useLayoutEffect(() => {
+-- old --
+    <ol ref={list} aria-label="Activity" className="animate-reveal">
+      {rows.map(({ item, key, waiting, ...shown }, index) => {
+        if (waiting) return null;
+        // The link to what a reply pushed comes in under the whole of it.
+        if (item.kind === "publication" && index > lastReply)
+          if (held || (live && item.receipt.answer && index >= turnStart)) return null;
+        const next = entries[index + 1];
+        return (
+          <Item
+-- new --
+    <ol ref={list} aria-label="Activity" className="animate-reveal">
+      {filesAt === 0 && changed}
+      {rows.flatMap(({ item, key, waiting, ...shown }, index) => {
+        const after = filesAt === index + 1 && changed;
+        if (waiting) return after;
+        // The link to what a reply pushed comes in under the whole of it.
+        if (item.kind === "publication" && index > lastReply)
+          if (held || (live && item.receipt.answer && index >= turnStart)) return after;
+        const next = entries[index + 1];
+        return [
+          <Item
+-- old --
+            unfinished={next?.kind === "publication" && publishing(next.receipt)}
+          />
+        );
+      })}
+-- new --
+            unfinished={next?.kind === "publication" && publishing(next.receipt)}
+          />,
+          after,
+        ];
+      })}
+
+-- edit: apps/web/src/hooks/use-changes.ts --
+-- old --
+
+/** The steps of a draft that leave something else to show. */
+-- new --
+
+/**
+ * The steps of a draft after which a chat holds other files. A turn's edits are saved with its
+ * answer. Dropping unfinished ones leaves what was saved.
+ */
+const EDITED = ["saved", "restored"];
+
+/** When the files a chat changed were last saved, which is what they are listed under. */
+export const lastEdited = (events: readonly EventDto[]) =>
+  events.findLast(({ type, payload }) => type === "draft" && EDITED.includes(String(payload.phase)))
+    ?.seq;
+
+/** The files a chat changed in a repository, whether or not it pushed them since. */
+const changedFiles = (changes: TaskChanges | undefined) =>
+  changes?.draft?.allChanges ?? changes?.files ?? [];
+
+/** The steps of a draft that leave something else to show. */
+-- old --
+    : [];
+  const listed = useChatRequests(task ? [task] : []).get(id);
+-- new --
+    : [];
+  // Several are told apart by name.
+  const name = others.length ? task?.repo?.split("/").at(-1) : undefined;
+  const editedAt = lastEdited(events);
+  const edited =
+    editedAt === undefined
+      ? []
+      : [
+          { repository: working, name, files: changedFiles(known) },
+          ...others.map(({ repository, latest }) => ({
+            repository,
+            name: repository.repo.split("/").at(-1),
+            files: changedFiles(latest),
+          })),
+        ].filter(({ files }) => files.length > 0);
+  const listed = useChatRequests(task ? [task] : []).get(id);
+-- old --
+    counts,
+    /** The files listed at the end of the conversation. */
+    edited: ended && changed && known?.files.length ? known.files : undefined,
+    working,
+    /** What the working repository is called, once others changed as well. */
+    name: others.length ? task?.repo?.split("/").at(-1) : undefined,
+    /** The working repository's draft, where this chat can publish it. */
+-- new --
+    counts,
+    /** The files the conversation lists, by repository, the working one's first. */
+    edited,
+    /** The event they are listed under. */
+    editedAt,
+    working,
+    /** What the working repository is called, once others changed as well. */
+    name,
+    /** The working repository's draft, where this chat can publish it. */
+
+-- edit: apps/web/src/lib/thread.ts --
+-- old --
+
+/** The documents each turn saved, under the tool call that saved its first. */
+-- new --
+
+/** The event that ended the turn this entry closes. */
+const endOf = (entry: ThreadEntry) =>
+  entry.kind === "message"
+    ? entry.completion?.seq
+    : entry.kind === "outcome"
+      ? entry.seq
+      : undefined;
+
+/**
+ * Where the files saved at `seq` are listed: after everything the turn that saved them came to.
+ * Files that came back after a turn are listed after the last one. Undefined: there is no answer
+ * yet that they could be listed under.
+ */
+export function filesIndex(entries: readonly ThreadEntry[], seq: number, live = false) {
+  const ended = entries.findIndex((entry) => (endOf(entry) ?? 0) > seq);
+  if (ended < 0 && !live) return entries.length;
+  const under = ended < 0 ? entries.findLastIndex((entry) => endOf(entry)) : ended;
+  if (under < 0) return undefined;
+  let at = under + 1;
+  // The link to what the turn pushed is part of its answer.
+  while (entries[at]?.kind === "publication") at++;
+  return at;
+}
+
+/** The documents each turn saved, under the tool call that saved its first. */
+
+-- edit: apps/web/src/pages/task.tsx --
+-- old --
+import { ArrivingChatBox, ChatBox, useChatBox } from "@/components/chat-box";
+import { ChatOutcome } from "@/components/chat-outcome";
+import { ChatPanel, useChatPanel } from "@/components/chat-panel";
+-- new --
+import { ArrivingChatBox, ChatBox, useChatBox } from "@/components/chat-box";
+import { ChatFilesChanged, ChatOutcome } from "@/components/chat-outcome";
+import { ChatPanel, useChatPanel } from "@/components/chat-panel";
+-- old --
+  );
+  useKeepEnd(follow, { live, listsFiles: !!work.edited, beside: panel.beside });
+  // Opening a finished task is looking at its result: it is no longer news on the list.
+-- new --
+  );
+  useKeepEnd(follow, { live, listsFiles: work.edited.length > 0, beside: panel.beside });
+  // Opening a finished task is looking at its result: it is no longer news on the list.
+-- old --
+      }
+      changes={
+-- new --
+      }
+      files={
+        work.editedAt && work.edited.length
+          ? {
+              at: work.editedAt,
+              list: (arriving) => (
+                <ChatFilesChanged work={work} arriving={arriving} onOpen={panel.openChanges} />
+              ),
+            }
+          : undefined
+      }
+      changes={
+-- old --
+          leaving={actions.archiving}
+          onOpen={panel.openChanges}
+          onPublish={publish}
+-- new --
+          leaving={actions.archiving}
+          onPublish={publish}
+
+-- file: apps/web/test/changed-files.test.tsx --
+// @vitest-environment jsdom
+import type { Draft, EventDto, FileDiff, TaskChanges, TaskDetailDto } from "@af/core/api-contract";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TaskPage } from "../src/pages/task";
+import { renderPage } from "./render";
+import { taskDetail } from "./task-detail";
+
+const done = taskDetail({ status: "completed", workflow: "conversation" });
+const revision = crypto.randomUUID();
+const file = (path: string): FileDiff => ({
+  ...{ path, oldPath: null, status: "modified", binary: false },
+  ...{ additions: 1, deletions: 0, diff: null },
+});
+const changes = (...paths: string[]): TaskChanges => ({
+  baseBranch: "main",
+  baseSha: "a".repeat(40),
+  branch: null,
+  files: paths.map(file),
+});
+/** After a push, a new draft begins. It still knows what the chat changed before. */
+const pushed = (...paths: string[]): TaskChanges => ({
+  ...changes(),
+  draft: {
+    ...{ id: done.id, headSha: null, current: null, history: [], latest: [], partial: null },
+    ...{ base: { provider: "github", ref: "main", sha: "a".repeat(40) }, checks: [] },
+    allChanges: paths.map(file),
+  } satisfies Draft,
+});
+const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
+  ...{ taskId: done.id, seq, type, payload },
+  createdAt: done.createdAt,
+});
+const draft = (seq: number, phase = "saved") => event(seq, "draft", { phase, revision });
+const status = (seq: number, now: string) => event(seq, "task.status", { status: now });
+const asked = (seq: number, text: string) => event(seq, "user.message", { text });
+const answered = (seq: number, turn: number, summary: string) =>
+  event(seq, "task.completed", {
+    ...{ turn, messageId: "m" + turn, summary },
+    usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+  });
+/** One turn that changed files. */
+const first = [draft(1), answered(2, 1, "Changed the theme.")];
+
+let lessMotion: boolean;
+beforeEach(() => {
+  lessMotion = true;
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media.includes("min-width") || (lessMotion && media.includes("reduced-motion")),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+/** A chat whose task, files and events go on while it is open. */
+function open(status: TaskDetailDto["status"], events: EventDto[], files: TaskChanges) {
+  let task: TaskDetailDto = { ...done, status };
+  let summary = files;
+  const waiting: EventDto[] = [];
+  let wake = () => {};
+  renderPage(<TaskPage />, {
+    path: "/c/:id",
+    route: `/c/${done.id}`,
+    client: {
+      getTask: async () => task,
+      listEvents: async () => ({ events }),
+      async *streamEvents() {
+        for (;;) {
+          while (waiting.length) yield waiting.shift()!;
+          await new Promise<void>((resolve) => (wake = resolve));
+        }
+      },
+      taskChanges: async () => summary,
+      taskChangesSummary: async () => summary,
+    },
+  });
+  return (next: TaskDetailDto["status"], more: EventDto[], changed = summary) =>
+    act(async () => {
+      task = { ...done, status: next };
+      summary = changed;
+      waiting.push(...more);
+      wake();
+    });
+}
+const card = (files = 1) =>
+  screen.findByRole("region", { name: `Changed ${files} ${files === 1 ? "file" : "files"}` });
+const follows = (before: Element, after: Element) =>
+  expect(before.compareDocumentPosition(after)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+it("keeps the changed files under their answer when the chat goes on", async () => {
+  const go = open("completed", first, changes("theme.ts"));
+  const files = await card();
+  follows(screen.getByText("Changed the theme."), files);
+
+  await go("queued", [status(3, "queued")]);
+  await screen.findByRole("button", { name: "Stop task" });
+  expect(files.isConnected).toBe(true);
+  await go("running", [asked(4, "What is this repository?")]);
+  follows(files, await screen.findByText("What is this repository?"));
+  expect(files.isConnected).toBe(true);
+
+  // An answer that changed nothing leaves them where they are.
+  await go("completed", [answered(5, 2, "An agent factory.")]);
+  follows(files, await screen.findByText("An agent factory."));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop task" })).toBeNull());
+  expect(files.isConnected).toBe(true);
+  expect(screen.getAllByRole("region", { name: /^Changed/ })).toEqual([files]);
+});
+
+it("moves them under the next answer that changes files, once that is given", async () => {
+  const go = open("completed", first, changes("theme.ts"));
+  await card();
+  await go("running", [status(3, "running"), asked(4, "Test it"), draft(5, "checkpoint")]);
+  follows(await card(), await screen.findByText("Test it"));
+  await screen.findByRole("button", { name: "Stop task" });
+  await go(
+    "completed",
+    [draft(6), answered(7, 2, "Added a test.")],
+    changes("theme.ts", "theme.test.ts"),
+  );
+  const answer = await screen.findByText("Added a test.");
+  await waitFor(async () => follows(answer, await card(2)));
+  expect(screen.getAllByRole("region", { name: /^Changed/ })).toHaveLength(1);
+});
+
+it("goes on listing them once they were pushed", async () => {
+  const go = open("completed", first, changes("theme.ts"));
+  const files = await card();
+  await go("running", [status(3, "running"), asked(4, "Open a pull request")]);
+  const link = { number: 7, url: "https://code.example.test/app/pull/7" };
+  const receipt = { id: crypto.randomUUID(), phase: "published", branch: "theme", link };
+  await go(
+    "completed",
+    [event(5, "publication", receipt), answered(6, 2, "It is open.")],
+    pushed("theme.ts"),
+  );
+  follows(files, await screen.findByText("It is open."));
+  expect(files.isConnected).toBe(true);
+});
+
+it("lists work that was resumed after a stop under that stop", async () => {
+  const stopped = [asked(3, "Go on"), draft(4, "partial"), event(5, "task.cancelled", {})];
+  const resumed = [...first, ...stopped, draft(6, "restored")];
+  open("running", [...resumed, asked(7, "And now?")], changes("theme.ts"));
+  const files = await card();
+  follows(screen.getByText("cancelled"), files);
+  follows(files, screen.getByText("And now?"));
+});
+
+it("grows in line by line when it arrives, and is just there when the chat opens", async () => {
+  lessMotion = false;
+  const growing = (element: HTMLElement) =>
+    [...element.querySelectorAll<HTMLElement>("h2, li")].map((line) => line.style.animationDelay);
+  const go = open("completed", first, changes("theme.ts"));
+  expect(growing(await card())).toEqual(["", ""]);
+
+  await go("running", [status(3, "running"), asked(4, "Test it")]);
+  await go("completed", [draft(5), answered(6, 2, "Done.")], changes("theme.ts", "theme.test.ts"));
+  await waitFor(async () => follows(screen.getByText("Done."), await card(2)), { timeout: 3000 });
+  expect(growing(await card(2))).toEqual(["220ms", "440ms", "660ms"]);
+  within(await card(2)).getByRole("button", { name: /theme\.test\.ts/ });
+});
+
+-- edit: docs/workspace-chat.md --
+-- old --
+
+- **Edits** are saved in a private draft, on top of the pinned commit. They stay there when the branch moves on. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.
+-- new --
+
+- **Edits** are saved in a private draft, on top of the pinned commit. They stay there when the branch moves on. Nothing reaches a branch. **Changes** shows the draft. The answer that last changed files lists what the chat changed so far, and the list stays there as the chat goes on, also after a push. What a turn edits is listed once it has ended. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.

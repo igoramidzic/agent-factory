@@ -1,0 +1,396 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Make dev cheaper, and staging a little
+author: tessa
+branch: smaller-dev
+description: |
+  Dev stands idle most of the day, and we pay for it all month. This takes away what nobody needs there. The new settings are in the `.tfvars` and `.env` files. The defaults in `stacks/platform/variables.tf` are what we have now, so production does not mention them.
+
+  - Dev gets spot machines, all in one zone. Google can take one away at any time. If that happens during a deployment, the job has to be started again.
+  - For the same reason, no alert from dev calls anybody any more. They all go into the chat.
+  - The database of dev keeps two backups instead of 30, and cannot go back to any point in time. All data there is made up, and gone each month anyway.
+  - Staging keeps 8 backups. It can still go back to any time in the last 7 days.
+  - `exports` deletes files after 3 days in dev and staging.
+  - One mailer in dev and staging, and two in production as before.
+  - The plan replaces the node pool of dev, so nothing runs there for some minutes. All else in dev and staging is changed in place, and production has no changes.
+known:
+  - verdict: wrong
+    claim: "`production.tfvars` or `staging.tfvars` lacks the new settings, so production gets spot machines, one zone, fewer backups or no alerts by phone, or the plan fails."
+    because: >
+      They have defaults in `stacks/platform/variables.tf`, and those are what production has now: no spot machines, all three
+      zones, 30 backups, any point in time, 14 days and calls by phone. The plan for production has no changes.
+    places:
+      - path: stacks/platform/variables.tf
+        code: spot  = optional(bool, false)
+    examples:
+      - title: "`nodes` in production has no `spot` and no `zones`"
+        problem: >
+          The type of the variable has two new attributes, but only `dev.tfvars` sets them. The plan for staging and production
+          stops with an invalid value, as attributes of an object are required.
+      - title: Alerts in production no longer reach the phone
+        problem: >
+          `phone_calls` is only set in `dev.tfvars`. In the other environments it is empty, so the condition in `alerts.tf`
+          picks the chat, and nobody is called when the gates do not answer.
+  - verdict: wrong
+    claim: "`optional()` with a default does not exist in the type of a variable, or needs an experiment."
+    because: >
+      It is part of the language since Terraform 1.3. `terraform validate` passes. Without a second argument, as for `zones`,
+      the value is `null`, and the node pool then uses the zones of the cluster.
+    places:
+      - path: stacks/platform/variables.tf
+        code: zones = optional(list(string))
+    examples:
+      - title: "`zones` has no default, so `node_locations` gets an invalid value"
+        problem: >
+          `optional(list(string))` has no second argument. Where nobody sets `zones`, the attribute is missing, and
+          `var.nodes.zones` fails for staging and production.
+  - verdict: wrong
+    claim: With one mailer, the disruption budget stops machines from being emptied, or a new version cannot be rolled out.
+    because: >
+      The budget has `maxUnavailable: 1`, so the only pod may be evicted. Only `minAvailable: 1` would stop that. In a rollout,
+      25 percent of one pod is one more and none less, so the new mailer starts before the old one stops.
+    places:
+      - path: kubernetes/mailer.yaml
+        code: "replicas: ${MAILER_REPLICAS}"
+      - path: kubernetes/env/dev.env
+        code: MAILER_REPLICAS=1
+    examples:
+      - title: A budget for a single pod blocks updates of the machines
+        problem: >
+          `mailer` has a `PodDisruptionBudget`. With one replica in dev and staging, no pod can be spared, so draining a
+          machine hangs until somebody deletes the pod by hand.
+  - verdict: wrong
+    claim: In one zone, the pods of the shop and the gates cannot be spread, so the second one is never scheduled.
+    because: >
+      Both have `whenUnsatisfiable: ScheduleAnyway` in `kubernetes/shop.yaml` and `kubernetes/gates.yaml`. The scheduler prefers other zones, and takes the same one if there is no
+      other.
+    places:
+      - path: environments/dev.tfvars
+        code: zones = ["europe-west4-a"]
+    examples:
+      - title: "`topologySpreadConstraints` need more than one zone"
+        problem: >
+          `maxSkew` is 1 over `topology.kubernetes.io/zone`. With all machines in `europe-west4-a`, a second pod of the shop
+          stays pending, and a rollout in dev never ends.
+  - verdict: wrong
+    claim: "`min` and `max` count per zone, so dev now has a third of its machines, or production has nine per zone."
+    because: >
+      The pool sets `total_min_node_count` and `total_max_node_count`, which count all zones together. Dev has 1 to 3 machines
+      as before, now all in one zone.
+    places:
+      - path: stacks/platform/variables.tf
+        code: "`min` and `max` count them in all zones together."
+  - verdict: wrong
+    claim: The database of dev has too little protection, with two backups, no point in time and no deletion protection.
+    because: >
+      Dev is for trying things and is deleted with all its data on the first Monday of each month, as `docs/environments.md`
+      says. Its data is made up. `protected = false` was there before, and the rebuild needs it.
+    places:
+      - path: environments/dev.tfvars
+        code: point_in_time   = false
+    examples:
+      - title: "`point_in_time = false` puts data at risk"
+        problem: >
+          When somebody deletes a table by accident, all orders since the last nightly backup are lost. Recovery to a point in
+          time and `protected = true` should be on in every environment.
+  - verdict: wrong
+    claim: "`transaction_log_retention_days` becomes `null`, so the plan of dev is never empty or the apply fails."
+    because: >
+      The provider computes that argument when nobody sets it, and Google only looks at it when recovery to a point in time is
+      on. A second plan after the apply is empty.
+    places:
+      - path: modules/database/main.tf
+        code: "transaction_log_retention_days = var.size.point_in_time ? 7 : null"
+  - verdict: wrong
+    claim: Spot machines cost orders or reports, as a job or the mailer is stopped in the middle of its work.
+    because: >
+      Only dev has them, where nobody buys anything. An order that the mailer did not finish goes back into the queue, and the
+      jobs have a `backoffLimit` of 2. The description says what a deployment does then.
+    places:
+      - path: environments/dev.tfvars
+        code: spot  = true
+    examples:
+      - title: The mailer needs 60 seconds to stop, and spot machines give it less
+        problem: >
+          `terminationGracePeriodSeconds` is 60, but a spot machine is gone after half a minute. Orders that are being sent
+          at that moment are lost, and visitors do not get their tickets.
+
+-- edit: docs/environments.md --
+-- old --
+| Merged changes arrive       | at once                     | after dev              | when somebody starts it   |
+| Database                    | smallest, one zone          | one zone               | standby in a second zone  |
+| Can be deleted by Terraform | yes, `protected = false`    | no                     | no                        |
+-- new --
+| Merged changes arrive       | at once                     | after dev              | when somebody starts it   |
+| Machines                    | spot, in one zone           | in three zones         | in three zones            |
+| Database                    | smallest, one zone          | one zone               | standby in a second zone  |
+| It can go back              | to the last two nights      | to any time in 7 days  | the same, or the last 30 nights |
+| Files in `exports` stay     | 3 days                      | 3 days                 | 14 days                   |
+| Alerts for the phone        | go into the chat            | call                   | call                      |
+| Can be deleted by Terraform | yes, `protected = false`    | no                     | no                        |
+-- old --
+- Dev is deleted with all its data and built anew on the first Monday of each month, by `scripts/rebuild-dev.sh`. What cannot be deleted there stops it.
+- Staging has the data of production from the last quarter, without names. It takes the team two days to make it.
+-- new --
+- Dev is deleted with all its data and built anew on the first Monday of each month, by `scripts/rebuild-dev.sh`. What cannot be deleted there stops it.
+- Google can take the machine of dev away at any time, and gives us another one when it has one to spare. If that happens during a deployment, start the job again.
+- Staging has the data of production from the last quarter, without names. It takes the team two days to make it.
+
+-- edit: docs/on-call.md --
+-- old --
+# On call
+
+Somebody of the ticket team has the phone at all times. What can wait until the morning goes into the chat.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+-- new --
+# On call
+
+Somebody of the ticket team has the phone at all times. What can wait until the morning goes into the chat, and so does everything from dev.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+
+-- edit: docs/storage.md --
+-- old --
+| `documents`  | `logos/<museum>.svg`           | What the mailer puts on the tickets        | always                           |
+| `statements` | `<year>/<month>/<museum>.pdf`  | What a museum earned. The tax office can ask for them. | 10 years             |
+| `exports`    | `<day>/<name>.csv`             | What somebody downloaded from the admin pages | 14 days                       |
+
+## Bring a file back
+-- new --
+| `documents`  | `logos/<museum>.svg`           | What the mailer puts on the tickets        | always                           |
+| `statements` | `<year>/<month>/<museum>.pdf`  | What a museum earned. The tax office can ask for them. | 10 years             |
+| `exports`    | `<day>/<name>.csv`             | What somebody downloaded from the admin pages | 14 days, in dev and staging 3 |
+
+## Bring a file back
+
+-- edit: environments/dev.tfvars --
+-- old --
+nodes = {
+  type = "e2-standard-2"
+  min  = 1
+  max  = 3
+}
+-- new --
+nodes = {
+  type  = "e2-standard-2"
+  min   = 1
+  max   = 3
+  spot  = true
+  zones = ["europe-west4-a"]
+}
+-- old --
+  max_connections = 100
+}
+-- new --
+  max_connections = 100
+  backups         = 2
+  point_in_time   = false
+}
+
+exports_days = 3
+phone_calls  = false
+
+-- edit: environments/staging.tfvars --
+-- old --
+  max_connections = 200
+}
+
+museums = {
+-- new --
+  max_connections = 200
+  # To go back 7 days, we need the backup before them as well.
+  backups = 8
+}
+
+exports_days = 3
+
+museums = {
+
+-- edit: kubernetes/env/dev.env --
+-- old --
+GATES_MIN=1
+GATES_MAX=2
+
+# Connections to the database that one pod keeps at most.
+-- new --
+GATES_MIN=1
+GATES_MAX=2
+MAILER_REPLICAS=1
+
+# Connections to the database that one pod keeps at most.
+
+-- edit: kubernetes/env/production.env --
+-- old --
+GATES_MIN=3
+GATES_MAX=6
+
+# Connections to the database that one pod keeps at most.
+-- new --
+GATES_MIN=3
+GATES_MAX=6
+MAILER_REPLICAS=2
+
+# Connections to the database that one pod keeps at most.
+
+-- edit: kubernetes/env/staging.env --
+-- old --
+GATES_MIN=2
+GATES_MAX=3
+
+# Connections to the database that one pod keeps at most.
+-- new --
+GATES_MIN=2
+GATES_MAX=3
+MAILER_REPLICAS=1
+
+# Connections to the database that one pod keeps at most.
+
+-- edit: kubernetes/mailer.yaml --
+-- old --
+spec:
+  replicas: 2
+  selector:
+-- new --
+spec:
+  replicas: ${MAILER_REPLICAS}
+  selector:
+
+-- edit: modules/database/main.tf --
+-- old --
+      start_time                     = "00:00"
+      point_in_time_recovery_enabled = true
+      transaction_log_retention_days = 7
+
+      backup_retention_settings {
+        retained_backups = 30
+      }
+-- new --
+      start_time                     = "00:00"
+      point_in_time_recovery_enabled = var.size.point_in_time
+      transaction_log_retention_days = var.size.point_in_time ? 7 : null
+
+      backup_retention_settings {
+        retained_backups = var.size.backups
+      }
+
+-- edit: modules/database/variables.tf --
+-- old --
+variable "size" {
+  type = object({
+-- new --
+variable "size" {
+  description = "How big it is, and how far back we can go. `backups` is how many are kept."
+  type = object({
+-- old --
+    max_connections = number
+  })
+-- new --
+    max_connections = number
+    backups         = number
+    point_in_time   = bool
+  })
+
+-- edit: stacks/platform/alerts.tf --
+-- old --
+locals {
+  phone = [data.google_monitoring_notification_channel.phone.name]
+  chat  = [data.google_monitoring_notification_channel.chat.name]
+}
+-- new --
+locals {
+  chat  = [data.google_monitoring_notification_channel.chat.name]
+  phone = var.phone_calls ? [data.google_monitoring_notification_channel.phone.name] : local.chat
+}
+
+-- edit: stacks/platform/buckets.tf --
+-- old --
+  versions          = false
+  delete_after_days = 14
+}
+-- new --
+  versions          = false
+  delete_after_days = var.exports_days
+}
+
+-- edit: stacks/platform/cluster.tf --
+-- old --
+
+resource "google_container_node_pool" "main" {
+  name    = "main"
+  cluster = google_container_cluster.main.id
+
+  autoscaling {
+-- new --
+
+resource "google_container_node_pool" "main" {
+  name           = "main"
+  cluster        = google_container_cluster.main.id
+  node_locations = var.nodes.zones
+
+  autoscaling {
+-- old --
+  node_config {
+    machine_type    = var.nodes.type
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+-- new --
+  node_config {
+    machine_type    = var.nodes.type
+    spot            = var.nodes.spot
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+-- edit: stacks/platform/variables.tf --
+-- old --
+variable "nodes" {
+  description = "The machines of the cluster. `min` and `max` count them in all three zones together."
+  type = object({
+    type = string
+    min  = number
+    max  = number
+  })
+-- new --
+variable "nodes" {
+  description = "The machines of the cluster. `min` and `max` count them in all zones together. With `spot`, Google can take a machine away at any time. Without `zones`, they are in all three."
+  type = object({
+    type  = string
+    min   = number
+    max   = number
+    spot  = optional(bool, false)
+    zones = optional(list(string))
+  })
+-- old --
+variable "database" {
+  type = object({
+-- new --
+variable "database" {
+  description = "`backups` is how many we keep, one from each night. With `point_in_time`, it can also go back to any moment of the last 7 days."
+  type = object({
+-- old --
+    max_connections = number
+  })
+}
+-- new --
+    max_connections = number
+    backups         = optional(number, 30)
+    point_in_time   = optional(bool, true)
+  })
+
+  validation {
+    condition     = var.database.point_in_time || !var.database.standby
+    error_message = "Google only gives a database a standby if it can go back to any point in time."
+  }
+}
+
+variable "exports_days" {
+  description = "After how many days `exports` deletes a file."
+  type        = number
+  default     = 14
+}
+
+variable "phone_calls" {
+  description = "Whether alerts call whoever is on call. Without that, they all go into the chat."
+  type        = bool
+  default     = true
+}

@@ -1,0 +1,392 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let the buckets delete what we no longer need, and keep what we have to
+author: sanne
+branch: keep-and-delete
+description: |
+  `documents` has grown to 900 GB. The job `clean-up` deletes the tickets of past visits, but it finds them through their orders, and the orders of closed accounts are no longer in the database. With the statements it is the other way round: we have to keep them for 10 years, and nothing stops anybody from deleting one.
+
+  - `documents` deletes tickets by itself after 240 days. The shop sells them for up to 180 days ahead, so every visit is at least 60 days past by then. `clean-up` stays as it is.
+  - `scripts/would-delete.sh` lists what a rule would delete. In production that is 1.4 million tickets now, 600 GB.
+  - What the rule deletes can be brought back for 30 days, as if somebody had deleted it. `docs/restore.md` says how. The script already named that page, but it was not there.
+  - Nobody can delete a statement for good for 10 years, whatever rights they have. The policy is locked, as the auditors ask for it.
+  - All buckets drop uploads that were never finished after a week.
+  - The plan changes the three buckets in place. It replaces and deletes nothing.
+bugs:
+  - id: yearly-cards-are-deleted-too
+    severity: high
+    kind: data
+    reach: repository
+    title: The rule for tickets also deletes the yearly cards, while they are still valid
+    problem: >
+      The module passes `folder = "tickets"` on to `matches_prefix` as it is, without a slash. That is the beginning of every
+      name in `tickets-yearly/` as well. So the bucket deletes each yearly card 240 days after it was written, though people
+      need it as long as it is valid, 1 year, as `docs/storage.md` says. All older ones go within a day after this is
+      applied. Whoever loses a card in its last four months cannot download it again. The list of `would-delete.sh` does not
+      show them, as it puts a slash after the folder.
+    places:
+      - path: modules/bucket/main.tf
+        code: matches_prefix = lifecycle_rule.value.folder == null
+      - path: stacks/platform/buckets.tf
+        code: delete = [{ folder = "tickets", after_days = 240 }]
+    right:
+      - title: "`tickets` without a slash also matches `tickets-yearly/`"
+        problem: >
+          `matches_prefix` compares the beginning of the name, not a folder. `documents` has both `tickets/` and
+          `tickets-yearly/`, so the rule covers both. The module should add the slash, or the caller should write `tickets/`.
+      - title: Visitors with a yearly card lose their file after eight months
+        problem: >
+          A card is written once a year, when it is bought or renewed. With an age of 240 days the PDF is gone long before the
+          next renewal, and the page to download it again finds nothing.
+      - title: "`would-delete.sh` and the rule do not look at the same files"
+        problem: >
+          The script lists `gs://…/tickets/**`, the rule takes everything that starts with `tickets`. What the author has
+          checked is less than what will be deleted: the yearly cards come on top.
+    wrong:
+      - title: The logos are deleted as well, and tickets are printed without them
+        problem: >
+          The rule holds for the whole bucket `documents`. `logos/<museum>.svg` was uploaded years ago, so all logos are gone
+          the next day, and the mailer cannot make any PDF.
+        because: >
+          The rule has `matches_prefix`, and `logos/` does not begin with `tickets`. The logos stay.
+      - title: The rule matches nothing, as a prefix needs a wildcard
+        problem: >
+          `matches_prefix` gets just `tickets`. Files are called `tickets/<visit>/<order>.pdf`, so without `tickets/**` no
+          name is equal to it, and the bucket goes on growing.
+        because: >
+          Cloud Storage compares the beginning of the name with the prefix, and does not know wildcards there. All tickets
+          match, and more than that.
+  - id: nothing-to-bring-back-after-a-day
+    severity: medium
+    kind: goal
+    reach: file
+    title: What the rule deletes has no version left a day later, so it cannot be brought back for 30 days
+    problem: >
+      The rule has an `age` and no `with_state`, so it holds for every version of a file, not just for the live one. When it
+      deletes a ticket, that version stays behind, but keeps its age. On the next day it is still older than 240 days, so the
+      same rule deletes it too, long before `days_since_noncurrent_time = 30` would. `scripts/restore-file.sh` then finds no
+      version any more, and what Google keeps of its own accord ends after 7 days. For `exports` that never mattered, as that
+      bucket keeps no versions, but `documents` does.
+    promise: What the rule deletes can be brought back for 30 days
+    places:
+      - path: modules/bucket/main.tf
+        code: age            = lifecycle_rule.value.after_days
+      - path: docs/restore.md
+        code: 30 days after it was deleted or replaced, be it by a person
+    right:
+      - title: The delete rule also matches noncurrent versions
+        problem: >
+          Without `with_state = "LIVE"`, the condition `age = 240` is true for the noncurrent version that the first deletion
+          leaves behind. Cloud Storage removes it in the next run, so the 30 days of `versions` are not kept.
+      - title: "`docs/restore.md` promises 30 days that nobody has"
+        problem: >
+          The age of an object counts from when it was written, also after it was deleted. Everything that the bucket or
+          `clean-up` removes after more than 240 days loses its version right afterwards, and the script has nothing to bring
+          back.
+      - title: Two rules of the same bucket work against each other
+        problem: >
+          One keeps deleted files for 30 days, the other deletes all files of a certain age, whether they are live or not. For
+          old tickets the second one always comes first.
+    wrong:
+      - title: Versions of replaced files go 30 days after they were written
+        problem: >
+          The first rule counts from when a version was made. A ticket that is replaced after two months has no old version to
+          go back to, as that one is already more than 30 days old.
+        because: >
+          That rule has `days_since_noncurrent_time`, which counts from the moment at which a version was replaced or deleted.
+      - title: The bucket keeps no versions, so nothing can be brought back at all
+        problem: >
+          The call for `documents` does not set `versions`. Without versioning, a deletion by a lifecycle rule is final, and
+          the script lists nothing.
+        because: >
+          `versions` is `true` by default, and only `exports` turns it off. There is a version, only not for 30 days.
+  - id: dev-cannot-be-deleted-any-more
+    severity: high
+    kind: callers
+    reach: repository
+    title: The locked policy stops the monthly rebuild of dev, and cannot be taken back
+    problem: >
+      `keep_days` holds in every environment, and the module locks each such policy. In dev, the job `statements` writes files
+      on the first of the month as well. When `scripts/rebuild-dev.sh` wants to delete everything a few days later, Terraform
+      stops at this bucket, as its files have not met the retention period. By then it has deleted the cluster and the
+      database, and the script ends without building them again. Taking the change back does not help: Google never removes a
+      locked policy, so the bucket stays for 10 years.
+    places:
+      - path: modules/bucket/main.tf
+        code: is_locked = true
+      - path: stacks/platform/buckets.tf
+        code: keep_days = 3653
+    right:
+      - title: "`terraform destroy` fails in dev from now on"
+        problem: >
+          A bucket with a locked retention policy can only be deleted once all of its objects are older than the period. Dev
+          has `protected = false` because it is deleted every month. With statements in the bucket, `in_stack platform destroy`
+          fails and dev is left half deleted.
+      - title: Dev and staging get a lock for 10 years that nobody can open
+        problem: >
+          The policy should depend on `var.protected`, or be set for production only. As it is, a trial in dev binds us until
+          2036, since a locked policy cannot be shortened or removed.
+      - title: "`force_destroy` is no help against a retention policy"
+        problem: >
+          In dev the module sets `force_destroy`, so that Terraform empties the bucket first. Google refuses to delete these
+          files before their time, so the step fails and `rebuild-dev.sh` stops there.
+    wrong:
+      - title: The bucket for statements is replaced, and all statements are lost
+        problem: >
+          A retention policy can only be given to a new bucket. Terraform therefore deletes `statements` and creates it again,
+          and in production `force_destroy` is off, so the apply fails.
+        because: >
+          Google adds a policy to a bucket that exists. The plan shows `statements` as changed in place, in all environments.
+      - title: The job can no longer write statements into the locked bucket
+        problem: >
+          A locked bucket cannot be changed any more. On the first of the next month, the job `statements` fails for every
+          museum.
+        because: >
+          The lock is on the policy, not on the bucket. New files can be written at any time. They only cannot be deleted
+          before 10 years are over.
+known:
+  - verdict: wrong
+    claim: A bucket cannot have versions and a retention policy at the same time.
+    because: >
+      That was so until October 2024. Since then, Cloud Storage allows both on one bucket.
+    places:
+      - path: stacks/platform/buckets.tf
+        code: keep_days = 3653
+    examples:
+      - title: "`statements` has versioning, so Google refuses the retention policy"
+        problem: >
+          Object Versioning and Bucket Lock exclude each other. `versions` is `true` by default and `keep_days` adds a
+          policy, so the apply fails with an error for this bucket. `versions = false` has to go with it.
+  - verdict: wrong
+    claim: A statement with an error can no longer be replaced or brought back, as it may not be overwritten for 10 years.
+    because: >
+      The bucket keeps versions. The live version can then still be replaced: it becomes a version that is no longer live,
+      and only that one cannot be deleted before its time. `restore-file.sh` writes a new version in the same way.
+    places:
+      - path: docs/restore.md
+        code: Before that, nobody can delete it for good.
+    examples:
+      - title: "`restore-file.sh` gets a 403 for statements"
+        problem: >
+          The script copies an old version over the live file. With the retention policy, nobody can overwrite that file, so
+          the case for which the script was made, a statement that was replaced by one with an error, no longer works.
+      - title: A second try of the job `statements` always fails
+        problem: >
+          `backoffLimit` is 2. When the first try has written some of the files, the second one wants to write them again and
+          is refused, as they are retained. The remaining museums get no statement.
+  - verdict: wrong
+    claim: "`retention_period` gets the number of days, or 3653 days are not 10 years."
+    because: >
+      The module multiplies by 24, 60 and 60, so the value is 315,619,200 seconds, and the limit is ten times that. Ten years
+      have 3,652 or 3,653 days.
+    places:
+      - path: modules/bucket/main.tf
+        code: retention_period = retention_policy.value * 24 * 60 * 60
+    examples:
+      - title: The policy protects the statements for only an hour
+        problem: >
+          `retention_period` is in seconds, but `keep_days` is `3653`. After about an hour everybody can delete the statements
+          again, and the lock keeps the policy that way.
+  - verdict: wrong
+    claim: The rule for `exports` fails or no longer deletes anything, as it has no `folder`.
+    because: >
+      `optional(string)` makes it `null`, and `matches_prefix` is then left out. The plan shows no change for this rule: it
+      still deletes all files after 14 days.
+    places:
+      - path: modules/bucket/variables.tf
+        code: folder     = optional(string)
+    examples:
+      - title: "`folder` is missing in the call for `exports`"
+        problem: >
+          The type of `delete` has two attributes, and `exports` only gives `after_days`. Terraform wants all attributes of an
+          object, so the plan ends with an unsuitable value.
+  - verdict: wrong
+    claim: Tickets that are bought long before the visit are deleted before it.
+    because: >
+      The age does count from the purchase, but the shop sells tickets for at most 180 days ahead. After 240 days the visit is
+      at least 60 days past, which is how long a ticket is needed.
+    places:
+      - path: stacks/platform/buckets.tf
+        code: written, each one is for a visit that is at least 60 days past.
+    examples:
+      - title: The rule counts from the wrong day
+        problem: >
+          A lifecycle rule knows when a file was written, not when the visit is. Somebody who buys a ticket for next summer
+          finds it deleted when they stand at the door.
+  - verdict: wrong
+    claim: "`AbortIncompleteMultipartUpload` is no action that Terraform or Google knows, or it deletes finished files after a week."
+    because: >
+      It is one of the three actions of a lifecycle rule, next to `Delete` and `SetStorageClass`. It only touches uploads that
+      were never finished. An `age` is one of the few conditions that it may have.
+    places:
+      - path: modules/bucket/main.tf
+        code: type = "AbortIncompleteMultipartUpload"
+    examples:
+      - title: All files are deleted after 7 days
+        problem: >
+          The rule has only `age = 7` and no prefix, and it is in the module, so it holds for all three buckets. Tickets and
+          statements are gone after a week.
+
+-- edit: README.md --
+-- old --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+-- new --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [how to bring a file back](docs/restore.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+
+-- file: docs/restore.md --
+# Bring a file back
+
+For when somebody still needs a file that is gone, or a statement was replaced by one with an error.
+
+1. `scripts/restore-file.sh production documents tickets/2026-09-12/81422.pdf` lists the versions that there are, each with its time and its number.
+2. The same command with a number at the end puts that version back in its place. What was there until then becomes a version itself, so this can be undone as well.
+
+| Bucket       | How long a version can be brought back                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `documents`  | 30 days after it was deleted or replaced, be it by a person, by a job or by the bucket itself   |
+| `statements` | The same, but in any case until it is 10 years old. Before that, nobody can delete it for good. |
+| `exports`    | It keeps no versions. Whoever needs one makes it again.                                         |
+
+What the buckets delete by themselves, and when, is in `stacks/platform/buckets.tf`.
+
+-- edit: modules/bucket/main.tf --
+-- old --
+  dynamic "lifecycle_rule" {
+    for_each = var.delete_after_days == null ? [] : [var.delete_after_days]
+    content {
+      condition {
+        age = lifecycle_rule.value
+      }
+-- new --
+  dynamic "lifecycle_rule" {
+    for_each = var.delete
+    content {
+      condition {
+        age            = lifecycle_rule.value.after_days
+        matches_prefix = lifecycle_rule.value.folder == null ? null : [lifecycle_rule.value.folder]
+      }
+-- old --
+  }
+}
+-- new --
+  }
+
+  # Uploads that were never finished. No list shows them, but we pay for them.
+  lifecycle_rule {
+    condition {
+      age = 7
+    }
+    action {
+      type = "AbortIncompleteMultipartUpload"
+    }
+  }
+
+  dynamic "retention_policy" {
+    for_each = var.keep_days == null ? [] : [var.keep_days]
+    content {
+      # In seconds.
+      retention_period = retention_policy.value * 24 * 60 * 60
+      # Locked, so that nobody can shorten it or take it away. The auditors want to see that.
+      is_locked = true
+    }
+  }
+}
+
+-- edit: modules/bucket/variables.tf --
+-- old --
+
+variable "delete_after_days" {
+  type    = number
+  default = null
+}
+-- new --
+
+variable "delete" {
+  description = "What the bucket deletes by itself, and how many days after it was written. Without a folder, all files."
+  type = list(object({
+    folder     = optional(string)
+    after_days = number
+  }))
+  default = []
+}
+
+variable "keep_days" {
+  description = "How long nobody can delete a file for good after it was written, whatever rights they have."
+  type        = number
+  default     = null
+}
+
+-- file: scripts/would-delete.sh --
+#!/bin/sh
+# Lists what a rule would delete, before it is merged: scripts/would-delete.sh production documents tickets 240
+# The rules of the buckets are in stacks/platform/buckets.tf.
+set -eu
+gcloud storage objects list "gs://tickets-$1-$2/$3/**" \
+  --filter="creation_time<-P${4}D" --format="csv[no-heading](size,creation_time,name)"
+
+-- edit: stacks/platform/buckets.tf --
+-- old --
+  region    = var.region
+  name      = "documents"
+  protected = var.protected
+}
+
+module "statements" {
+-- new --
+  region    = var.region
+  name      = "documents"
+  protected = var.protected
+
+  # Tickets that `clean-up` does not find. The shop sells them for up to 180 days ahead, so 240 days after it was
+  # written, each one is for a visit that is at least 60 days past.
+  delete = [{ folder = "tickets", after_days = 240 }]
+}
+
+module "statements" {
+-- old --
+  region    = var.region
+  name      = "statements"
+  protected = var.protected
+}
+
+module "exports" {
+  source = "../../modules/bucket"
+
+  project           = var.project
+  region            = var.region
+  name              = "exports"
+  protected         = false
+  versions          = false
+  delete_after_days = 14
+}
+
+# The museums fetch their statements themselves.
+-- new --
+  region    = var.region
+  name      = "statements"
+  protected = var.protected
+
+  # 10 years, three of them leap years.
+  keep_days = 3653
+}
+
+module "exports" {
+  source = "../../modules/bucket"
+
+  project   = var.project
+  region    = var.region
+  name      = "exports"
+  protected = false
+  versions  = false
+  delete    = [{ after_days = 14 }]
+}
+
+# The museums fetch their statements themselves.
