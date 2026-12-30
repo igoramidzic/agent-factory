@@ -2,7 +2,9 @@ import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { checklistDone, checklistLimits, type Checklist } from "../checklist-contract";
 import { sensitive } from "../file-safety";
-import type { AgentTool, ToolOutput } from "./loop";
+import { oneLine } from "../one-line";
+import { oneAtATime } from "./activity";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import { section } from "./section";
 
 export const checklistTool = "update_checklist";
@@ -57,11 +59,8 @@ const input = z.strictObject({
 type Input = z.infer<typeof input>;
 
 /** A model that writes too much still gets its list shown. */
-function oneLine(value: string, max: number) {
-  const line = value
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
-    .replace(/[\p{Cf}\p{Cs}]/gu, "")
-    .trim();
+function clipped(value: string, max: number) {
+  const line = oneLine(value);
   return line.length > max ? line.slice(0, max - 1).trimEnd() + "…" : line;
 }
 
@@ -73,23 +72,22 @@ const NOTICE = "Notice from the app, not from the user:";
 export function keepChecklist(keeper: ChecklistKeeper) {
   let { current } = keeper;
   /** One at a time: an update without steps builds on the list the one before it left. */
-  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = oneAtATime();
   /** What came of the calls shown while the model was still writing the rest of its message. */
   const early = new Map<string, Promise<ToolOutput>>();
 
   async function update({ intro, steps, done }: Input): Promise<ToolOutput> {
-    const refuse = (content: string) => ({ content, isError: true });
-    if (!steps && !current) return refuse("There is no list yet. Send its steps.");
-    const written = steps?.map((step) => oneLine(step, checklistLimits.step)).filter(Boolean);
+    if (!steps && !current) return errorOutput("There is no list yet. Send its steps.");
+    const written = steps?.map((step) => clipped(step, checklistLimits.step)).filter(Boolean);
     const list = written ?? current!.steps;
     if (!list.length || list.length > checklistLimits.steps)
-      return refuse(`Send between 1 and ${checklistLimits.steps} steps.`);
+      return errorOutput(`Send between 1 and ${checklistLimits.steps} steps.`);
     if (done > list.length)
-      return refuse(`The list has ${list.length} steps, so done cannot be ${done}.`);
-    const lead = (intro && oneLine(intro, checklistLimits.intro)) || current?.intro;
+      return errorOutput(`The list has ${list.length} steps, so done cannot be ${done}.`);
+    const lead = (intro && clipped(intro, checklistLimits.intro)) || current?.intro;
     const next: Checklist = { ...(lead && { intro: lead }), steps: list, done };
     if (sensitive.test([lead, ...list].join("\n")))
-      return refuse("Never put credentials in the list. It was not changed.");
+      return errorOutput("Never put credentials in the list. It was not changed.");
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       await keeper.save(next);
       current = next;
@@ -106,13 +104,7 @@ export function keepChecklist(keeper: ChecklistKeeper) {
     description:
       "Show or update the list of steps the user follows while you work. steps: the whole list in order, or null to keep it as it is. done: how many steps are finished, counted from the top. The next one is then in progress. intro: one short sentence to the user saying what you are about to do, shown above the steps. Send it with the first list and whenever the one shown no longer fits the steps, otherwise null. Send it together with other tool calls, first in the message, not on its own.",
     schema: input,
-    run(input, toolCallId) {
-      const shown = early.get(toolCallId);
-      if (shown) return shown;
-      const next = last.then(() => update(input));
-      last = next.catch(() => {});
-      return next;
-    },
+    run: (input, toolCallId) => early.get(toolCallId) ?? inTurn(() => update(input)),
   };
 
   const open = () => (current && !checklistDone(current) ? current : undefined);

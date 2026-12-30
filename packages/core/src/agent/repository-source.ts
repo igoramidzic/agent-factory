@@ -20,7 +20,7 @@ import {
   type RepositoryMetrics,
   type RepositorySnapshot,
 } from "../ports/repository";
-import type { ConversationOptions, ToolOutput } from "./loop";
+import { errorOutput, type ConversationOptions, type ToolOutput } from "./loop";
 import { parent, priority, regular, repositoryIndex, type Entry } from "./repository-index";
 import { combineRanges, commandRequest, previewPaths } from "./repository-preview";
 
@@ -513,7 +513,7 @@ export function tracker(
     if (metrics) metrics.toolCalls++;
     if (++budget.calls > readLimits.calls) {
       if (metrics) metrics.limited = true;
-      return { content: readErrors.limit, isError: true };
+      return errorOutput(readErrors.limit);
     }
     const started = Date.now();
     const base = {

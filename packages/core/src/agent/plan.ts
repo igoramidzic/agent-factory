@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { planLimits, planMarkdown, type Plan } from "../plan-contract";
 import { sensitive } from "../file-safety";
-import type { Report } from "./activity";
-import type { AgentTool, ToolOutput } from "./loop";
+import { oneLine } from "../one-line";
+import { shownCalls, type Report } from "./activity";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import { evidence, section } from "./section";
 import type { Progress } from "./turn";
 
@@ -70,45 +71,22 @@ function withoutTitle(text: string) {
 
 /** Ends the turn with the plan. Nothing of it is kept before the turn is saved. */
 export function planTools(progress: Progress, report?: Report) {
-  /** Calls the model is still writing or that did not run yet, by when they began. */
-  const open = new Map<string, number>();
-  const callId = (toolCallId: string) => toolCallId.slice(0, 200) || planTool;
-  const call = { tool: planTool, summary: "Write the plan" } as const;
+  const calls = shownCalls(report);
+  const call = (toolCallId: string) =>
+    ({ tool: planTool, toolCallId, summary: "Write the plan" }) as const;
 
-  async function begin(toolCallId: string) {
-    if (open.has(toolCallId)) return;
-    open.set(toolCallId, Date.now());
-    await report?.({ ...call, toolCallId, phase: "started" });
-  }
-  async function end(toolCallId: string, { content, isError }: ToolOutput) {
-    const started = open.get(toolCallId);
-    if (started === undefined) return;
-    open.delete(toolCallId);
-    await report?.({
-      ...call,
-      toolCallId,
-      phase: "finished",
-      durationMs: Math.max(0, Date.now() - started),
-      isError: !!isError,
-      ...(isError && { error: content.split(". ")[0]!.slice(0, 300) }),
-    });
-  }
   function present({ title, plan }: z.infer<typeof input>): ToolOutput {
-    const refuse = (content: string) => ({ content, isError: true });
-    const name = title
-      .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
-      .replace(/[\p{Cf}\p{Cs}]/gu, "")
-      .trim();
+    const name = oneLine(title);
     const text = withoutTitle(plan.replaceAll("\0", ""));
-    if (!name || !text) return refuse("Send a title and the text of the plan.");
+    if (!name || !text) return errorOutput("Send a title and the text of the plan.");
     if (name.length > planLimits.title)
-      return refuse(`The title is too long. Use at most ${planLimits.title} characters.`);
+      return errorOutput(`The title is too long. Use at most ${planLimits.title} characters.`);
     if (text.length > planLimits.text)
-      return refuse(
+      return errorOutput(
         `The plan has ${text.length} characters, and ${planLimits.text} is the most. Send it again, shorter.`,
       );
     if (sensitive.test(name + "\n" + text))
-      return refuse("Never put credentials in a plan. Send it again without them.");
+      return errorOutput("Never put credentials in a plan. Send it again without them.");
     progress.plan = { title: name, text };
     return { content: "The user sees the plan." };
   }
@@ -118,29 +96,22 @@ export function planTools(progress: Progress, report?: Report) {
     description:
       "Show the user your finished plan and end the turn. Send alone, once you know enough. title: what the plan is for, in a few words, such as 'Add a dark theme to the settings page'. plan: the whole plan in Markdown, without the title.",
     schema: input,
-    async run(plan, toolCallId) {
-      const id = callId(toolCallId);
-      await begin(id);
-      const output = progress.batched
-        ? {
-            content: `Send ${planTool} alone, once you have what the other calls return.`,
-            isError: true,
-          }
-        : present(plan);
-      await end(id, output);
-      return output;
-    },
+    run: (plan, toolCallId) =>
+      calls.run(
+        call(toolCallId),
+        async () =>
+          progress.batched
+            ? errorOutput(`Send ${planTool} alone, once you have what the other calls return.`)
+            : present(plan),
+        "The plan could not be shown.",
+      ),
   };
   return {
     tool: present_plan,
     /** A plan takes a while to write, so its line shows as soon as the model starts on it. */
     onInput: async (toolCallId: string, tool: string) => {
-      if (tool === planTool) await begin(callId(toolCallId));
+      if (tool === planTool) await calls.begin(call(toolCallId));
     },
-    /** Ends the lines of calls that never ran: cut off, unreadable or refused before they started. */
-    async settle() {
-      for (const id of [...open.keys()])
-        await end(id, { content: "This call was not completed.", isError: true });
-    },
+    settle: calls.settle,
   };
 }

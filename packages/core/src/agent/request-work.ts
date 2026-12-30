@@ -9,7 +9,7 @@ import {
 } from "../request-activity";
 import { requestReplyBodySchema, type RequestReply } from "../suggestion-contract";
 import { reported, type Report } from "./activity";
-import type { AgentTool, ToolOutput } from "./loop";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import { section } from "./section";
 
 /** The open pull or merge request a chat was started for, as this turn sees it. */
@@ -94,10 +94,7 @@ const input = z.strictObject({
     ),
   body: z.string().describe("The exact reply, in Markdown"),
 });
-const refused = (why: string): ToolOutput => ({
-  content: "Nothing drafted. " + why,
-  isError: true,
-});
+const refused = (why: string) => errorOutput("Nothing drafted. " + why);
 
 export function replyTool(
   request: ChatRequest & Required<Pick<ChatRequest, "propose">>,

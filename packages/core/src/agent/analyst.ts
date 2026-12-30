@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ConversationTiming } from "../api-contract";
 import { AnalystAccessError, type CodebaseAnalyst } from "../ports/analyst";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import { safePath, sensitive } from "../file-safety";
 import type { Track } from "./repository-source";
 import { section } from "./section";
@@ -45,9 +45,9 @@ export function analystTool(
     schema: question,
     async run({ question }) {
       if (unsafe(question) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(question))
-        return { content: "Use a single line without sensitive data.", isError: true };
+        return errorOutput("Use a single line without sensitive data.");
       if (timing.analystMs !== undefined)
-        return { content: "Only one Codebase Analyst query per turn.", isError: true };
+        return errorOutput("Only one Codebase Analyst query per turn.");
       // Claim before parallel dispatch. Only the duration survives a command checkpoint.
       timing.analystMs = 0;
       const start = Date.now();

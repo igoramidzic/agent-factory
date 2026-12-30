@@ -4,7 +4,7 @@ import type { DraftContent } from "../pipeline/drafts";
 import type { PushReceipt, RefusedPush } from "../ports/execution";
 import { sensitive } from "../file-safety";
 import type { Consent } from "./consent";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import type { OpenPlace } from "./repository";
 import { section } from "./section";
 import type { Progress, Turn } from "./turn";
@@ -211,18 +211,16 @@ export function publicationTool(
         progress.publishing ||
         (prepare && progress.offer)
       )
-        return { content: "Call " + name + " once, alone.", isError: true };
+        return errorOutput("Call " + name + " once, alone.");
       const place = choose ? offers.find(({ folder }) => folder === repository) : offers[0];
       const draft = place?.drafts?.current;
       if (!place || !draft)
-        return {
-          content: `There is no change to publish ${choose ? `in ${repository} ` : ""}yet.`,
-          isError: true,
-        };
-      if (refused)
-        return { content: "It cannot start in this turn. Say so in your answer.", isError: true };
+        return errorOutput(
+          `There is no change to publish ${choose ? `in ${repository} ` : ""}yet.`,
+        );
+      if (refused) return errorOutput("It cannot start in this turn. Say so in your answer.");
       const drafted = draftOffer(draft, args);
-      if ("error" in drafted) return { content: drafted.error, isError: true };
+      if ("error" in drafted) return errorOutput(drafted.error);
       await place.repository.authorize();
       const { offer } = drafted;
       if (!prepare && draft.files.length && toolCallId.length <= 200 && (await asked(place))) {

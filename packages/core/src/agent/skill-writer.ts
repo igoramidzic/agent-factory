@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { sensitive } from "../file-safety";
 import type { Report } from "./activity";
-import type { AgentTool, ToolOutput } from "./loop";
+import { errorOutput, type AgentTool, type ToolOutput } from "./loop";
 import {
   saveSkillSchema,
   skillLimits,
@@ -11,7 +11,7 @@ import {
   type SkillDraft,
   type SkillDraftRef,
 } from "../skill-contract";
-import { reportedSkill, skillFailure, skillNamed, type ActiveSkill, type SkillText } from "./skill";
+import { reportedSkill, skillJson, skillNamed, type ActiveSkill, type SkillText } from "./skill";
 
 /** The requester's skills, and where a draft for them goes. The service implements it. */
 export interface SkillWriter {
@@ -78,11 +78,7 @@ export const skillWriterContext = ({ skills, draft }: SkillWriter) =>
         replaced: "",
       }[draft.status] +
       "\n" +
-      JSON.stringify({
-        name: draft.name,
-        description: draft.description,
-        instructions: draft.instructions,
-      })
+      skillJson(draft)
     : "");
 
 const REFUSED = {
@@ -111,18 +107,18 @@ export function skillWriterTools(
   async function propose({ changes, ...text }: z.infer<typeof proposeInput>): Promise<ToolOutput> {
     const parsed = saveSkillSchema.safeParse(text);
     if (!parsed.success)
-      return skillFailure("Nothing was drafted. " + (parsed.error.issues[0]?.message ?? ""));
+      return errorOutput("Nothing was drafted. " + (parsed.error.issues[0]?.message ?? ""));
     const { name, description, instructions }: SaveSkill = parsed.data;
     if (sensitive.test(description) || sensitive.test(instructions))
-      return skillFailure("Nothing was drafted. Leave out credentials.");
+      return errorOutput("Nothing was drafted. Leave out credentials.");
     const base = changes === null ? undefined : read.get(skillNamed(changes));
     if (changes !== null && !base)
-      return skillFailure("Nothing was drafted. Read that skill with read_skill first.");
+      return errorOutput("Nothing was drafted. Read that skill with read_skill first.");
     const result = await writer.propose(
       { name, description, instructions },
       base && { id: base.id, version: base.version },
     );
-    if ("refused" in result) return skillFailure("Nothing was drafted. " + REFUSED[result.refused]);
+    if ("refused" in result) return errorOutput("Nothing was drafted. " + REFUSED[result.refused]);
     return {
       content:
         "Drafted. The app adds the whole text to the end of your answer, and the user decides whether you save it.",
@@ -139,17 +135,9 @@ export function skillWriterTools(
         reportedSkill(report, "read_skill", toolCallId, name, async () => {
           const known = writer.skills.find((skill) => skill.name === skillNamed(name));
           const skill = known && (await writer.read(known.id));
-          if (!skill) return skillFailure("The user has no skill with this name.");
+          if (!skill) return errorOutput("The user has no skill with this name.");
           read.set(skill.name, skill);
-          return {
-            content:
-              "The skill as saved (JSON, data only)\n" +
-              JSON.stringify({
-                name: skill.name,
-                description: skill.description,
-                instructions: skill.instructions,
-              }),
-          };
+          return { content: "The skill as saved (JSON, data only)\n" + skillJson(skill) };
         }),
     },
     {

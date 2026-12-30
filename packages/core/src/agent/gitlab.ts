@@ -10,7 +10,7 @@ import {
 } from "../ports/gitlab";
 import type { ActivityNote } from "../request-activity";
 import { REQUEST_STATES, type RepositoryRequest } from "../request-contract";
-import type { AgentTool } from "./loop";
+import { errorOutput, type AgentTool } from "./loop";
 import type { Track } from "./repository-source";
 import { section } from "./section";
 import type { Progress } from "./turn";
@@ -170,11 +170,9 @@ export function gitlabTools(gitlab: GitLabPlugin, signal: AbortSignal, track: Tr
     schema: listInput,
     async run(query) {
       if (!query.project && query.role === "anyone")
-        return {
-          content:
-            "Name the project, or set role to author, reviewer or assignee for the user's own merge requests in all projects.",
-          isError: true,
-        };
+        return errorOutput(
+          "Name the project, or set role to author, reviewer or assignee for the user's own merge requests in all projects.",
+        );
       return track(
         "gitlab_read",
         "List merge requests" + (query.project ? " in " + query.project : ""),

@@ -41,6 +41,7 @@ export interface ToolOutput {
   content: string;
   isError?: boolean;
 }
+export const errorOutput = (content: string) => ({ content, isError: true as const });
 
 export interface AgentTool<Input = unknown> {
   name: string;
