@@ -94,7 +94,10 @@ const provider = (status: number, message: string) =>
     { AF_MODEL_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test", GOOGLE_VERTEX_LOCATION: "x" },
     {
       fetch: async () =>
-        Response.json({ type: "error", error: { type: "error", message } }, { status }),
+        Response.json(
+          { type: "error", error: { type: "error", message } },
+          { status, headers: { "retry-after-ms": "1" } },
+        ),
     },
   ).languageModel("anthropic:claude");
 
@@ -106,7 +109,11 @@ function withoutResult(): EvaluationsInput["model"] {
 
 /** The same models, each of whose answers has to wait for something first. */
 const delayed =
-  (models: ScriptedModel, wait: (signal?: AbortSignal) => Promise<unknown>) => (name: string) => {
+  (
+    models: Pick<ScriptedModel, "languageModel">,
+    wait: (signal?: AbortSignal) => Promise<unknown>,
+  ) =>
+  (name: string) => {
     const inner = models.languageModel(name) as Exclude<LanguageModel, string>;
     return new Proxy(inner, {
       get: (target, key, receiver) =>
@@ -389,6 +396,60 @@ describe.skipIf(!hasTestDatabase)("evaluations", () => {
       );
       const { due_at } = (await trials())[0]! as unknown as { due_at: Date };
       expect((due_at.getTime() - Date.now()) / 1000).toBeGreaterThan(10 * 4 ** (attempts - 1));
+      await pool.query("UPDATE trials SET due_at=now()");
+    }
+    await settled("failed");
+    expect((await trials())[0]).toMatchObject({ reason: "provider", attempts: 4 });
+  });
+
+  it("run fewer at once while a provider is busy, and more again once it is not", async () => {
+    const { add, trials, pool, log, start, settled } = await setup();
+    await add(Array.from({ length: 8 }, (_, repeat) => ({ model: "one", case: CLEAN.id, repeat })));
+    let busy = true;
+    // All of them are under way before the provider turns the first one away.
+    let asked = 0;
+    let running = 0;
+    let most = 0;
+    const models = players();
+    const calm = delayed(models, async () => {
+      most = Math.max(most, ++running);
+      await sleep(30);
+      running--;
+    });
+    const turnedAway = { languageModel: () => provider(429, "Too many requests") };
+    const refused = delayed(turnedAway, async () => {
+      asked++;
+      await vi.waitFor(() => expect(asked).toBeGreaterThanOrEqual(8), { timeout: 4000 });
+    });
+    start({ atOnce: 8, model: (name) => (busy ? refused(name) : calm(name)) });
+    await vi.waitFor(
+      async () => {
+        const waiting = (await trials()).filter(({ reason }) => reason === "provider");
+        expect(waiting).toHaveLength(8);
+      },
+      { timeout: 5000 },
+    );
+    // They ran together, so they count as one sign, and as no try of theirs.
+    for (const trial of await trials()) {
+      expect(trial).toMatchObject({ status: "queued", attempts: 0 });
+      expect((trial.due_at as Date).getTime() - Date.now()).toBeGreaterThan(30_000);
+    }
+    const said = log.mock.calls.filter(([, , message]) => /busy/.test(message as string));
+    expect(said.map(([, { atOnce }]) => atOnce as number)).toEqual(Array(8).fill(4));
+    busy = false;
+    await pool.query("UPDATE trials SET due_at=now()");
+    await settled(...Array<string>(8).fill("done"));
+    expect(most).toBe(4);
+  });
+
+  it("give up on a provider that is busy even with one at a time", async () => {
+    const { add, start, settled, trials, pool } = await setup();
+    await add([{ model: "one", case: CASE.id }]);
+    start({ atOnce: 1, model: () => provider(429, "Too many requests") });
+    for (const attempts of [1, 2, 3]) {
+      await vi.waitFor(async () =>
+        expect((await trials())[0]).toMatchObject({ status: "queued", attempts }),
+      );
       await pool.query("UPDATE trials SET due_at=now()");
     }
     await settled("failed");

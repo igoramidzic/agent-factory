@@ -28,19 +28,21 @@ export function startWorkLoop<T>({
   dueIn?: () => Promise<number | null>;
   /** `stopped` ends when the service does, and the piece should be handed back. */
   work: (piece: T, stopped: AbortSignal) => Promise<void>;
-  atOnce: number;
+  /** Asked again before each piece when it can change. */
+  atOnce: number | (() => number);
   /** Told when a piece ended without saying why, or, with no piece, when none could be claimed. */
   failed: (error: unknown, piece?: T) => void;
   tickMs?: number;
 }): WorkLoop {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
+  const places = typeof atOnce === "number" ? () => atOnce : atOnce;
   let claiming = false;
   let again = false;
   let next: NodeJS.Timeout | undefined;
 
   async function drain(): Promise<void> {
-    while (!stop.signal.aborted && active.size < atOnce) {
+    while (!stop.signal.aborted && active.size < places()) {
       const piece = await claim();
       if (!piece) {
         const wait = await dueIn?.();

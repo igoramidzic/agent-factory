@@ -61,7 +61,7 @@ const schema = shared.extend({
    * Trials of evaluations at the same time in one process, besides the reviews. They cost as much
    * as reviews, and anybody who may use the admin app can start them. 0: none.
    */
-  AF_AUTO_REVIEW_EVALUATIONS: z.coerce.number().int().min(0).max(32).default(0),
+  AF_AUTO_REVIEW_EVALUATIONS: z.coerce.number().int().min(0).max(100).default(0),
 });
 
 export type Settings = z.infer<typeof schema>;

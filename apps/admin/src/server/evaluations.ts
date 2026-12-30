@@ -30,7 +30,7 @@ export class Evaluations extends Worker implements EvaluationWorker {
     super(new Process(given, { env, command, cwd }), {
       name: "evaluations",
       setting: "AF_AUTO_REVIEW_EVALUATIONS",
-      atOnce: 4,
+      atOnce: 32,
     });
     this.teller = new Process(given, { env, command: [...command, "--tell"], cwd });
   }

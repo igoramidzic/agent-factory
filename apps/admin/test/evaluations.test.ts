@@ -48,14 +48,14 @@ describe("the process that runs evaluations on one machine", () => {
         "say([DATABASE_URL, AF_AUTO_REVIEW_DB_SCHEMA, AF_AUTO_REVIEW_EVALUATIONS].join(' '));",
     );
     evaluations.wake();
-    expect(evaluations.look()).toEqual({ running: true, atOnce: 4, said: null });
+    expect(evaluations.look()).toEqual({ running: true, atOnce: 32, said: null });
     await ended();
     writeFileSync(join(cwd, ".env"), "AF_AUTO_REVIEW_EVALUATIONS=2\n");
     expect(evaluations.look()).toEqual({ running: false, atOnce: 2, said: null });
     evaluations.wake();
     await ended();
     const at = "postgres://af:hidden-password@db/x auto_review";
-    expect(await said()).toEqual([`${at} 4`, `${at} 2`]);
+    expect(await said()).toEqual([`${at} 32`, `${at} 2`]);
   });
 
   it("starts once more for what was added while it ran", async () => {
@@ -144,7 +144,7 @@ describe.skipIf(!hasTestDatabase)("evaluations on one machine", () => {
       await close();
     });
     const runner = () => admin.get<Runner>("/evaluations/runner");
-    expect(await runner()).toMatchObject({ state: "ready", works: false, atOnce: 4 });
+    expect(await runner()).toMatchObject({ state: "ready", works: false, atOnce: 32 });
     const { status, body } = await admin.ask("/evaluations", {
       name: "",
       kind: "reviews",

@@ -22,11 +22,11 @@ Then choose the models and how thoroughly to test, and start it. The rest is und
 | How thoroughly | **Quick** takes some of [each group](#the-test-pull-requests), for a first impression. **Full** takes all that make up the score, for a decision. With **My own choice** you pick them. The large ones take three to five times the tokens of the standard ones. **The same bugs in ever larger changes** shows [how big a change a model can handle](#how-big-a-change-a-model-can-handle) |
 | Tries          | A model does not say the same twice. With one try on all pull requests, two models have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                                   |
 | Judge          | The model that [grades what they find](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                                                                                                                                                                                                                  |
-| Token limit    | Nothing more starts once the evaluation has used this many. It can go on later                                                                                                                                                                                                                                                                                                              |
+| Token limit    | Nothing more starts once the evaluation has used this many. What runs already still ends, so with many at once it can use clearly more. It can go on later                                                                                                                                                                                                                                  |
 
 The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue. Both can be stopped there.
 
-**On your machine** the admin app runs them in a process of its own, four at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
+**On your machine** the admin app runs them in a process of its own, 32 at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says, up to 100. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
 
 **In a deployment** auto review runs them besides the real reviews. It runs none until a setting says how many at once:
 
@@ -37,6 +37,8 @@ AF_AUTO_REVIEW_EVALUATIONS=2
 - Everyone who [may open the admin app](admin.md#who-sees-it) can start evaluations then. They use tokens like real reviews do, from the same account and within the same limits.
 - The chats’ service offers the models, and auto review runs them. So auto review needs access to each of them.
 - If auto review signs in to the database as another user than the chats, name the chats’ user in `AF_AUTO_REVIEW_READERS`. With the setting above, that user may start evaluations, too.
+
+While a provider says that it is too busy, half as many run, and then more again as reviews get through. A review that was turned away waits a minute, and that does not count as one of its tries. What it had used by then is lost. If this happens often, set a lower number.
 
 ## Read the results
 

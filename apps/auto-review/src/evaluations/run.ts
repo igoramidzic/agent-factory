@@ -16,12 +16,15 @@ import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/wat
 import type { ReviewCase } from "@af/review-cases";
 import { REVIEW_MS } from "../run";
 import { gradeFindings, type Grade } from "./judge";
+import { Places } from "./places";
 import type { KnownFinding, Shortfall, TrialRun, TrialStore, Work } from "./store";
 import { judgeScores, noScores, reviewScores, trialSpan } from "./trace";
 import { reviewCase } from "./trial";
 
 /** A provider that is busy gets longer pauses each time. */
 const ATTEMPTS = 4;
+/** Limits of providers are often for a minute. */
+const BUSY_SECONDS = 60;
 /** A judge gets no more at once than one review can have. */
 const AT_ONCE = 10;
 /** Of its time, a model can lose so much to its provider and still be the one that was too slow. */
@@ -32,6 +35,7 @@ export interface EvaluationsInput {
   cases: ReviewCase[];
   /** The model with this name. Throws when nothing here serves it. */
   model: (name: string) => LanguageModel;
+  /** At most. While a provider is too busy for them, fewer run. */
   atOnce: number;
   /** Never told a provider's own words. */
   log: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
@@ -100,6 +104,8 @@ export function startEvaluations({
   tickMs,
   timeMs = REVIEW_MS,
 }: EvaluationsInput): WorkLoop {
+  const places = new Places(atOnce);
+
   /** One part of a trial, with what its model did meanwhile. */
   async function part<T>(
     which: "review" | "judge",
@@ -180,6 +186,7 @@ export function startEvaluations({
     if (!test) return void (await store.fail(trial, "no_case"));
     // It ended the process it ran in, again and again.
     if (trial.attempts > ATTEMPTS) return void (await store.fail(trial, "unknown"));
+    const place = places.take();
     const lease = keepLease(() => store.renew(trial));
     const signal = AbortSignal.any([stopped, lease.lost]);
     const span = startSpan(trialSpan(trial, test));
@@ -187,6 +194,7 @@ export function startEvaluations({
       await span.within(() =>
         (trial.kind === "judges" ? judge : review)(trial, test, signal, span),
       );
+      place.done();
       log("info", about(trial), "Finished a trial");
     } catch (error) {
       const failed = error instanceof Unfinished ? error : undefined;
@@ -195,7 +203,18 @@ export function startEvaluations({
         span.add(noScores(trial, test, failed.shortfall));
       else span.add({ error: signal.aborted ? "aborted" : (failed?.failure ?? "unknown") });
       if (signal.aborted) await store.putBack(trial, { counts: false, lost });
-      else await missed(trial, test, error, lost);
+      else if (failed?.failure === "busy" && !failed.shortfall && place.busy()) {
+        log("info", { ...about(trial), atOnce: places.now }, "A provider is busy, so fewer run");
+        await store.putBack(trial, {
+          counts: false,
+          seconds: BUSY_SECONDS,
+          reason: "provider",
+          lost,
+        });
+      } else {
+        if (failed?.shortfall) place.done();
+        await missed(trial, test, error, lost);
+      }
     } finally {
       span.end();
       lease.end();
@@ -232,7 +251,7 @@ export function startEvaluations({
     claim: () => store.claim(),
     dueIn: () => store.dueIn(),
     work: run,
-    atOnce,
+    atOnce: () => places.now,
     failed: () => log("warn", {}, "Could not save how a trial ended"),
     ...(tickMs !== undefined && { tickMs }),
   });

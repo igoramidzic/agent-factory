@@ -81,4 +81,27 @@ describe("the work loop", () => {
     expect(work).toHaveBeenCalledTimes(1);
     await loop.stop();
   });
+
+  it("goes by how many may run at once now", async () => {
+    let places = 3;
+    const running: (() => void)[] = [];
+    const loop = startWorkLoop({
+      claim: async () => "piece",
+      work: () => new Promise<void>((resolve) => void running.push(resolve)),
+      failed: vi.fn(),
+      atOnce: () => places,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(running).toHaveLength(3);
+    places = 2;
+    running[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(running).toHaveLength(3);
+    running[1]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(running).toHaveLength(4);
+    for (const end of running) end();
+    places = 0;
+    await loop.stop();
+  });
 });
