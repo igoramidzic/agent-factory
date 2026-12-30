@@ -4,14 +4,15 @@ Run commands from the repository root with Node 24. Tests use temporary files, d
 
 ## Pick the shortest useful run
 
-| Goal                                   | Command                                                                                                                  |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Reproduce one regression               | `pnpm test packages/core/test/drafts.test.ts -t "replays"`                                                               |
-| Check one workspace                    | `pnpm --filter @af/web test`                                                                                             |
-| Check the repository                   | `pnpm check`                                                                                                             |
-| Check formatting, lint and types alone | `pnpm check:static`                                                                                                      |
-| Measure all workspace source           | `REQUIRE_DB_TESTS=1 pnpm test:coverage` with the database below                                                          |
-| Reproduce order-dependent failures     | `pnpm test <file> --sequence.shuffle.tests`, then replay with `--sequence.seed=<printed seed>` and the same shuffle flag |
+| Goal                                     | Command                                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Reproduce one regression                 | `pnpm test packages/core/test/drafts.test.ts -t "replays"`                                                               |
+| Check one workspace                      | `pnpm --filter @af/web test`                                                                                             |
+| Check the repository                     | `pnpm check`                                                                                                             |
+| Check formatting, lint and types alone   | `pnpm check:static`                                                                                                      |
+| Measure all workspace source             | `REQUIRE_DB_TESTS=1 pnpm test:coverage` with the database below                                                          |
+| Reproduce order-dependent failures       | `pnpm test <file> --sequence.shuffle.tests`, then replay with `--sequence.seed=<printed seed>` and the same shuffle flag |
+| See whether chats work with a real model | [`pnpm chat-checks`](chat-checks.md). It uses tokens, and is not part of `pnpm check`                                    |
 
 A run can pass with skipped integrations, so report what actually ran. A file filter that matches nothing fails. A `-t` name that matches nothing passes with every test skipped, so look at the count. Coverage means something only for the whole suite, without a file filter.
 
@@ -48,13 +49,13 @@ If several runs share one PostgreSQL, its connection limit can fail them with "t
 
 Start with the smallest real boundary that would expose the change. For a fix, first see the test fail against the old behavior, for the expected reason.
 
-| Change                             | Evidence                                                                                                                                                                                                |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain rule or agent protocol      | A table of valid, invalid and boundary inputs, incomplete model output included. Check decisions and saved state with a scripted model                                                                  |
-| Queue, migration, API or chat work | The real PostgreSQL store. Check ownership, denial for other people and retries. [The end-to-end suite](../apps/api/test/chat-work.test.ts) is for behavior that crosses components                     |
-| External provider                  | A simulated remote with local Git repositories and the shared contracts. Never depend on a public repository                                                                                            |
-| Prompt or tool                     | What the model was sent and what its calls did, never the wording for its own sake. [The repository suite](../packages/core/test/repository.test.ts) shows how                                          |
-| Web                                | The real control, the visible result and the request it sent, with cancelling and recovery. See [the composer](../apps/web/test/task-composer.test.tsx). Use a real browser for layout and browser APIs |
+| Change                             | Evidence                                                                                                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Domain rule or agent protocol      | A table of valid, invalid and boundary inputs, incomplete model output included. Check decisions and saved state with a scripted model                                                                                                     |
+| Queue, migration, API or chat work | The real PostgreSQL store. Check ownership, denial for other people and retries. [The end-to-end suite](../apps/api/test/chat-work.test.ts) is for behavior that crosses components                                                        |
+| External provider                  | A simulated remote with local Git repositories and the shared contracts. Never depend on a public repository                                                                                                                               |
+| Prompt or tool                     | What the model was sent and what its calls did, never the wording for its own sake. [The repository suite](../packages/core/test/repository.test.ts) shows how. Then hold [test chats](chat-checks.md) with a real model, before and after |
+| Web                                | The real control, the visible result and the request it sent, with cancelling and recovery. See [the composer](../apps/web/test/task-composer.test.tsx). Use a real browser for layout and browser APIs                                    |
 
 These helpers save most of the setup.
 

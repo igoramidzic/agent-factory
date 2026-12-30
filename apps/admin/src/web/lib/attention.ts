@@ -34,7 +34,7 @@ const some = (names: string[], most = 3) =>
 export function attention({ index, reviews, chats }: Json<Overview>, now: number): Item[] {
   const homes = { index: to.repositories(), reviews: to.queue, chats: to.chats };
   const items: Item[] = Object.entries({ index, reviews, chats }).flatMap(([key, look]) => {
-    const area = key as Area;
+    const area = key as keyof typeof homes;
     // What was never set up is no trouble. Its card says how to do it.
     if (!look.problem || look.problem === "missing") return [];
     return {

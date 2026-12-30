@@ -66,4 +66,8 @@ export const to = {
   chats: "/chats",
   usage: "/chats/usage",
   chatFailures: "/chats/failures",
+  checks: list("/chats/checks"),
+  newChecks: list("/chats/checks/new"),
+  checkRun: (id: string) => `/chats/checks/${id}`,
+  checkTrial: (id: string) => `/chats/checks/trial/${id}`,
 };

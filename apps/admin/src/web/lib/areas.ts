@@ -1,4 +1,4 @@
-/** The three parts as the pages speak of them: how each one begins, and what can be wrong with it. */
+/** The parts as the pages speak of them: how each one begins, and what can be wrong with it. */
 
 import type { Area, AreaProblem } from "@af/admin-api";
 
@@ -32,6 +32,14 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
       title: "This database has no chats",
       text: "The tables of the chats’ service are not there. This command makes them.",
       command: "pnpm admin migrate",
+    },
+  },
+  checks: {
+    name: "the test chats",
+    missing: {
+      title: "No test chat was ever held with this database",
+      text: "The first run makes the tables. Start one here, or with this command.",
+      command: "pnpm chat-checks",
     },
   },
 };

@@ -5,6 +5,7 @@ import {
   FolderGit2Icon,
   GitPullRequestIcon,
   LayoutDashboardIcon,
+  ListChecksIcon,
   ListOrderedIcon,
   MessageSquareTextIcon,
   RefreshCwIcon,
@@ -16,7 +17,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
-import type { Area } from "@af/admin-api";
+import type { Area, AppInfo } from "@af/admin-api";
+import { useApp } from "@/lib/app-info";
 import { useOverview } from "@/lib/overview";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -27,6 +29,8 @@ interface Entry {
   icon: LucideIcon;
   /** Pages that belong to it, besides its own. */
   also?: RegExp;
+  /** Only where test chats can be held. */
+  checks?: true;
 }
 
 export const OVERVIEW: Entry = { label: "Overview", to: to.overview, icon: LayoutDashboardIcon };
@@ -79,9 +83,19 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
       { label: "Activity", to: to.chats, icon: ActivityIcon },
       { label: "Usage", to: to.usage, icon: ChartColumnIcon },
       { label: "Failures", to: to.chatFailures, icon: TriangleAlertIcon },
+      {
+        label: "Test chats",
+        to: to.checks(),
+        icon: ListChecksIcon,
+        also: /^\/chats\/checks\//,
+        checks: true,
+      },
     ],
   },
 ];
+
+/** Whether a page is there where this app runs. */
+export const isThere = ({ checks }: Entry, app: Pick<AppInfo, "checks">) => !checks || app.checks;
 
 const ITEM =
   "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 px-2 text-left text-xs outline-none hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
@@ -107,6 +121,7 @@ function Item({ entry, onGo }: { entry: Entry; onGo?: () => void }) {
 /** Where one can go. A part that needs a look has a mark. */
 export function Navigation({ onGo }: { onGo?: () => void }) {
   const { items } = useOverview();
+  const app = useApp();
   return (
     <nav aria-label="Pages" className="grid gap-4 p-2">
       <Item entry={OVERVIEW} onGo={onGo} />
@@ -128,9 +143,11 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
                 </span>
               )}
             </h2>
-            {entries.map((entry) => (
-              <Item key={entry.to} entry={entry} onGo={onGo} />
-            ))}
+            {entries
+              .filter((entry) => isThere(entry, app))
+              .map((entry) => (
+                <Item key={entry.to} entry={entry} onGo={onGo} />
+              ))}
           </div>
         );
       })}

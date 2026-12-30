@@ -11,6 +11,10 @@ import { SEARCH_KEYS } from "@/lib/keys";
 import { ActivityPage } from "@/pages/chats/activity";
 import { ChatFailuresPage } from "@/pages/chats/failures";
 import { UsagePage } from "@/pages/chats/usage";
+import { ChecksPage } from "@/pages/checks/checks";
+import { NewChecksPage } from "@/pages/checks/new";
+import { CheckRunPage } from "@/pages/checks/run";
+import { CheckTrialPage } from "@/pages/checks/trial";
 import { ExperimentPage } from "@/pages/experiments/experiment";
 import { ExperimentsPage } from "@/pages/experiments/experiments";
 import { GradingPage } from "@/pages/experiments/grading";
@@ -89,6 +93,10 @@ export function App() {
               <Route path="chats" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="chats/failures" element={<ChatFailuresPage />} />
+              <Route path="chats/checks" element={<ChecksPage />} />
+              <Route path="chats/checks/new" element={<NewChecksPage />} />
+              <Route path="chats/checks/trial/:id" element={<CheckTrialPage />} />
+              <Route path="chats/checks/:id" element={<CheckRunPage />} />
               <Route path="*" element={<Missing />} />
             </Route>
           </Routes>

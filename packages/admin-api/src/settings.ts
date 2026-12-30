@@ -1,4 +1,4 @@
-/** Where the three parts have their tables, for whoever shows them. */
+/** Where the parts have their tables, for whoever shows them. */
 
 import { envSchema } from "@af/core";
 import { z } from "zod";
@@ -15,6 +15,9 @@ export const adminSettings = envSchema
     AF_CODEBASE_INDEX_DB_SCHEMA: true,
     AF_SCM_GITLAB_URL: true,
   })
-  .extend({ AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review") });
+  .extend({
+    AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review"),
+    AF_CHAT_CHECKS_DB_SCHEMA: z.string().default("chat_checks"),
+  });
 
 export type AdminSettings = z.infer<typeof adminSettings>;

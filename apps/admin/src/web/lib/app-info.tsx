@@ -5,11 +5,17 @@ import { useApi } from "@/lib/api";
 /** Until the server has said it. */
 const USUAL: AppInfo = {
   database: { name: "", host: "" },
-  schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
+  schemas: {
+    index: "codebase_index",
+    reviews: "auto_review",
+    chats: "public",
+    checks: "chat_checks",
+  },
   gitlabUrl: "https://gitlab.com",
   // So that it offers nothing that a deployment does not have.
   deployed: true,
   startsRuns: false,
+  checks: false,
 };
 const Context = createContext(USUAL);
 

@@ -37,10 +37,16 @@ export const listed = <T>(...rows: T[]) => ({ total: rows.length, rows });
 
 export const app: AppInfo = {
   database: { name: "factory", host: "db.example.test" },
-  schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
+  schemas: {
+    index: "codebase_index",
+    reviews: "auto_review",
+    chats: "public",
+    checks: "chat_checks",
+  },
   gitlabUrl: "https://git.example.test",
   deployed: false,
   startsRuns: false,
+  checks: true,
 };
 
 export const run = (more: Partial<Json<IndexRun>> = {}): Json<IndexRun> => ({

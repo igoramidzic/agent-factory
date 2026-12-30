@@ -2,12 +2,13 @@
  * The addresses that the pages of the admin app ask. The service of the chats has them where it is
  * deployed, and the admin app has them on one machine. All of them only read, except for the one that
  * asks Cloud Run to start the job of the index, those that save which repositories are chosen, and those
- * of the experiments with auto review.
+ * of the experiments with auto review and of the test chats.
  */
 
 import { SHARED_KINDS } from "@af/core";
 import type { FastifyInstance } from "fastify";
 import { z, ZodError } from "zod";
+import { checksApi, type CheckParts } from "./chat-checks/routes";
 import { failures } from "./chat-failures";
 import { adoption, usage } from "./chat-usage";
 import { activeChats, endedTurns, TURN_OUTCOMES, type ActiveChat } from "./chats";
@@ -54,18 +55,20 @@ import { TIME_UNITS } from "./time";
 export interface AppInfo {
   /** The database and its server, without anything that opens it. */
   database: { name: string; host: string };
-  /** Where each of the three parts has its tables. */
+  /** Where each part has its tables. */
   schemas: Record<Area, string>;
   gitlabUrl: string;
   /** Whether this is a deployment, where nobody can run a command or edit `.env`. */
   deployed: boolean;
   /** Whether runs of the index can be started here, by asking the deployed job. */
   startsRuns: boolean;
+  /** Whether test chats can be held here. */
+  checks: boolean;
 }
 
 export interface Problem {
   message: string;
-  /** Set when one of the three parts cannot be read, and why. */
+  /** Set when one of the parts cannot be read, and why. */
   area?: Area;
   problem?: AreaError["problem"];
 }
@@ -86,6 +89,8 @@ export interface AdminParts extends ExperimentParts {
   choices: ChoiceParts;
   /** Starts the deployed job of the index. Without it nobody can do that here. */
   startJob?: StartJob;
+  /** Holds test chats, which takes a machine that can start the programs of each. */
+  checks?: CheckParts;
 }
 
 const uuid = z.object({ id: z.uuid() });
@@ -123,7 +128,7 @@ export function databaseOf(settings: AdminSettings): AppInfo["database"] {
 /** Adds the addresses to a part of a server that has nothing else in it. Who may ask is up to that. */
 export function adminApi(
   app: FastifyInstance,
-  { settings, deployed, isOver, startJob, choices, ...parts }: AdminParts,
+  { settings, deployed, isOver, startJob, choices, checks, ...parts }: AdminParts,
 ): void {
   const { database, who } = parts;
   const browser = new IndexBrowser(database.pools.index);
@@ -167,6 +172,7 @@ export function adminApi(
     gitlabUrl: settings.AF_SCM_GITLAB_URL,
     deployed,
     startsRuns: !!startJob,
+    checks: !!checks,
   }));
   api("/overview", () => overview(database, index));
 
@@ -296,6 +302,7 @@ export function adminApi(
   api("/chats/failures", ({ query }) => failures(database, time.parse(query)));
   api("/chats/usage", ({ query }) => usage(database, time.parse(query)));
   api("/chats/adoption", ({ query }) => adoption(database, time.parse(query)));
+  if (checks) checksApi(app, { database, who, checks });
 
   app.get("/*", async (_request, reply) =>
     reply.code(404).send({ message: "There is no such address." } satisfies Problem),

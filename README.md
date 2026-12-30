@@ -8,6 +8,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. [Experiments](docs/auto-review-experiments.md) show which model does that best.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository.
 - **See how all three are doing:** [the admin app](docs/admin.md), with `pnpm admin:web` or under `/admin` in a deployment. It shows what they work on and what went wrong, and lets you browse the index.
+- **See whether chats still work:** [test chats](docs/chat-checks.md), with `pnpm chat-checks` or in the admin app. They try the tools, GitLab, Jira, the index and pushing with a real model.
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).
 
@@ -45,12 +46,14 @@ Plain Git, which pushes branches, works in both.
 | `apps/codebase-index`        | The nightly job that reads repositories into the codebase index, with an image of its own                                          |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/admin`                 | The admin app for operators: its pages, and a small server for one machine. A deployment serves them from `apps/api`               |
+| `apps/chat-checks`           | Holds the test chats with the real chat service and a simulated GitLab, on one machine                                             |
 | `apps/macos`                 | A native macOS client                                                                                                              |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |
 | `packages/codebase-index`    | The tables of the codebase index, and the questions that chats ask it                                                              |
 | `packages/admin-api`         | What the admin app shows: it reads the tables of the chats, auto review and the codebase index                                     |
 | `packages/review-cases`      | Small codebases, and pull requests to them with planted bugs, to compare models for auto review                                    |
+| `packages/chat-cases`        | The test chats, what has to come of each, and the made-up company they are about                                                   |
 | `packages/client`            | Typed client for the API, shared by the web app and CLI                                                                            |
 | `packages/models`            | Model providers for chats, titles and dictation                                                                                    |
 | `packages/tracing`           | Records what the agent does in Braintrust                                                                                          |

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import type {
   Contender,
@@ -9,6 +9,7 @@ import type {
   Setup,
 } from "@af/admin-api";
 import { RunnerNotice } from "@/components/experiment-bits";
+import { Field } from "@/components/field";
 import { Segments } from "@/components/filters";
 import { LimitInput, limitOf, limitText } from "@/components/limit-input";
 import { Loaded } from "@/components/loaded";
@@ -280,32 +281,5 @@ function Form({
         error={create.error}
       />
     </form>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  hint: string;
-  /** Without it, what is in here names itself. */
-  htmlFor?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="grid content-start justify-items-start gap-1.5">
-      {htmlFor ? (
-        <label htmlFor={htmlFor} className="font-medium">
-          {label}
-        </label>
-      ) : (
-        <span className="font-medium">{label}</span>
-      )}
-      {children}
-      <p className="text-muted-foreground">{hint}</p>
-    </div>
   );
 }

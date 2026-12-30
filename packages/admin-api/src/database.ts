@@ -1,13 +1,13 @@
 /**
- * The three parts of the database that the pages show. Two things are written: which repositories are
- * chosen, and the experiments with auto review.
+ * The parts of the database that the pages show. Three things are written: which repositories are
+ * chosen, the experiments with auto review, and the runs of the test chats.
  */
 
 import { createPool, poolOptions, transaction } from "@af/db/connection";
 import type pg from "pg";
 import type { AdminSettings } from "./settings";
 
-export type Area = "index" | "reviews" | "chats";
+export type Area = "index" | "reviews" | "chats" | "checks";
 
 /**
  * Why there is nothing to show of an area. `missing`: its tables were never made. `forbidden`: this
@@ -76,6 +76,7 @@ export class Database {
       index: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
       reviews: settings.AF_AUTO_REVIEW_DB_SCHEMA,
       chats: settings.AF_DB_SCHEMA ?? "public",
+      checks: settings.AF_CHAT_CHECKS_DB_SCHEMA,
     };
     const open = (schema: string | undefined) => {
       const pool = createPool(settings.DATABASE_URL, {
@@ -92,6 +93,7 @@ export class Database {
       index: open(settings.AF_CODEBASE_INDEX_DB_SCHEMA),
       reviews: open(settings.AF_AUTO_REVIEW_DB_SCHEMA),
       chats: open(settings.AF_DB_SCHEMA),
+      checks: open(settings.AF_CHAT_CHECKS_DB_SCHEMA),
     };
   }
 

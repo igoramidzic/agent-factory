@@ -22,13 +22,22 @@ const TABLES: Record<Area, { schema?: string; folder?: string }> = {
     folder: fileURLToPath(new URL("../../../apps/auto-review/migrations", import.meta.url)),
   },
   chats: {},
+  checks: {
+    schema: "chat_checks",
+    folder: fileURLToPath(new URL("../../../apps/chat-checks/migrations", import.meta.url)),
+  },
 };
 
 /** A throwaway database with the tables of these parts, and a connection to each as its service has. */
 export async function databaseWith(...areas: Area[]) {
   const { databaseUrl, drop } = await createEmptyDatabase();
   const open = (area: Area) => createPool(databaseUrl, { schema: TABLES[area].schema });
-  const pools = { index: open("index"), reviews: open("reviews"), chats: open("chats") };
+  const pools = {
+    index: open("index"),
+    reviews: open("reviews"),
+    chats: open("chats"),
+    checks: open("checks"),
+  };
   for (const area of areas) await migrate(pools[area], TABLES[area].folder);
   const close = async () => {
     await Promise.all(Object.values(pools).map((pool) => pool.end()));

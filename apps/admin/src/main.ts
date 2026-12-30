@@ -6,6 +6,7 @@
 import { Database, databaseOf } from "@af/admin-api";
 import { loadDotEnv } from "@af/core";
 import { createApp } from "./server/app";
+import { ChatChecks } from "./server/chat-checks";
 import { Experiments } from "./server/experiments";
 import { Job } from "./server/job";
 import { buildPages, serveBuiltPages, serveSource } from "./server/pages";
@@ -18,14 +19,15 @@ const settings = loadSettings();
 const database = new Database(settings);
 const job = new Job(settings, { env });
 const experiments = new Experiments(settings, { env });
-const app = createApp({ settings, database, job, experiments });
+const checks = new ChatChecks(settings, { env });
+const app = createApp({ settings, database, job, experiments, checks });
 if (process.argv.includes("--build")) await buildPages();
 if (process.argv.includes("--dev")) await serveSource(app);
 else serveBuiltPages(app);
 
 app.addHook("onClose", async () => {
   // They would go on without anybody who could stop them.
-  await Promise.all([job.stop(), experiments.stop()]);
+  await Promise.all([job.stop(), experiments.stop(), checks.stop()]);
   await database.close();
 });
 // Ctrl-C can come twice: from the terminal, and from whoever started this process. The second must

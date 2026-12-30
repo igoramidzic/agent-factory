@@ -3,10 +3,11 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "
 import { useNavigate } from "react-router";
 import type { Found } from "@af/admin-api";
 import { HostIcon, KindIcon, Slug } from "@/components/code";
-import { GROUPS, OVERVIEW } from "@/components/layout/navigation";
+import { GROUPS, isThere, OVERVIEW } from "@/components/layout/navigation";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Written } from "@/components/written";
 import { useApi } from "@/lib/api";
+import { useApp } from "@/lib/app-info";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 
@@ -52,14 +53,17 @@ function Finder({ onGo }: { onGo: () => void }) {
   const [active, setActive] = useState(0);
   const list = useId();
   const navigate = useNavigate();
+  const app = useApp();
   useEffect(() => {
     const timer = setTimeout(() => setText(typed.trim()), TYPING_MS);
     return () => clearTimeout(timer);
   }, [typed]);
   const { data, error, isFetching } = useApi<Found>("/index/find", { text }, { enabled: !!text });
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  const pages: Entry[] = PAGES.filter(({ label, group }) =>
-    words.every((word) => `${group} ${label}`.toLowerCase().includes(word)),
+  const pages: Entry[] = PAGES.filter(
+    (page) =>
+      isThere(page, app) &&
+      words.every((word) => `${page.group} ${page.label}`.toLowerCase().includes(word)),
   ).map(({ to, label, group, icon: Icon }) => ({
     to,
     heading: "Pages",

@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@af/chat-cases": "workspace:*",
     "@af/codebase-index": "workspace:*",
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",

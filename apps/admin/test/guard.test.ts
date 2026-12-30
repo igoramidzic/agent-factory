@@ -95,10 +95,16 @@ describe("every address", () => {
     const { headers, body } = await admin.app.inject({ url: "/api/app" });
     expect(JSON.parse(body)).toEqual({
       database: { name: "none", host: "localhost" },
-      schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
+      schemas: {
+        index: "codebase_index",
+        reviews: "auto_review",
+        chats: "public",
+        checks: "chat_checks",
+      },
       gitlabUrl: "https://gitlab.com",
       deployed: false,
       startsRuns: false,
+      checks: true,
     });
     expect(headers).toMatchObject({
       "cache-control": "private, no-store",
