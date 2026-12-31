@@ -1,4 +1,4 @@
-/** `scripts/start.mjs`, which can run this service beside the chats in their container. */
+/** `scripts/start.mjs`, which can run this service and the chat evaluator beside the chats in their container. */
 
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,11 +12,17 @@ const TOKEN = "glpat-secret";
 
 /** Says how it was started, stays, and needs a moment to stop, as the real ones do. */
 const program = `
-const { PORT, AF_API_PORT, AF_AUTO_REVIEW_GITLAB_TOKEN } = process.env;
+import { spawn } from "node:child_process";
+const { PORT, AF_API_PORT, AF_AUTO_REVIEW_GITLAB_TOKEN, AF_CHAT_EVALUATOR_MAX, AF_SECRET_KEY } = process.env;
+if (process.env.LEAVES_ONE && process.argv.includes("--serve")) {
+  const { pid } = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  console.log("leaves " + pid);
+}
 console.log(JSON.stringify({
   app: process.cwd().split("/").at(-1),
   pid: process.pid,
-  env: { PORT, AF_API_PORT, AF_AUTO_REVIEW_GITLAB_TOKEN },
+  args: process.argv.slice(2),
+  env: { PORT, AF_API_PORT, AF_AUTO_REVIEW_GITLAB_TOKEN, AF_CHAT_EVALUATOR_MAX, AF_SECRET_KEY },
 }));
 setInterval(() => {}, 1000);
 process.once("SIGTERM", () => setTimeout(() => {
@@ -25,9 +31,18 @@ process.once("SIGTERM", () => setTimeout(() => {
 }, 200));
 `;
 
+function isThere(pid: number) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
 interface Started {
   app: string;
   pid: number;
+  args: string[];
   env: Record<string, string>;
 }
 
@@ -127,6 +142,38 @@ it("ends with the chats, so that the platform starts both again", async () => {
   process.kill((await running("api")).pid, "SIGKILL");
   expect(await ended).toBe(1);
   expect(said()).toContain("auto-review stopped");
+}, 30_000);
+
+it("holds test chats beside the chats, without what opens their accounts", async () => {
+  const secret = { AF_SECRET_KEY: "of-the-chats" };
+  const { running, said, stop, ended } = start(
+    { AF_START_ROLES: "api,chat-evaluator", ...secret },
+    ["api", "chat-evaluator"],
+  );
+  expect((await running("api")).env).toMatchObject(secret);
+  const { args, env } = await running("chat-evaluator");
+  expect(args).toEqual(["--serve"]);
+  // A few at a time, unless the deployment says more.
+  expect(env).toEqual({ PORT: "8080", AF_API_PORT: "8080", AF_CHAT_EVALUATOR_MAX: "2" });
+  stop();
+  expect(await ended).toBe(0);
+  expect(said()).toContain("chat-evaluator stopped");
+}, 30_000);
+
+it("leaves no program of a test chat behind when the evaluator is killed", async () => {
+  const { running, said, stop, ended } = start(
+    { AF_START_ROLES: "api,chat-evaluator", LEAVES_ONE: "true" },
+    ["api", "chat-evaluator"],
+  );
+  const { pid } = await running("chat-evaluator");
+  const left = Number(/leaves (\d+)/.exec(said())![1]);
+  expect(process.kill(left, 0)).toBe(true);
+  process.kill(pid, "SIGKILL");
+  await expect.poll(() => isThere(left), { timeout: 10_000 }).toBe(false);
+  await running("chat-evaluator", 2);
+  expect(said()).toContain("The chat evaluator ended (SIGKILL)");
+  stop();
+  expect(await ended).toBe(0);
 }, 30_000);
 
 it.each(["worker", "api,runner", "auto-review"])("refuses the roles %s", async (roles) => {

@@ -8,7 +8,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. Its [evaluator](docs/auto-review-evaluator.md) shows which model does that best.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository.
 - **See how all three are doing:** [the admin app](docs/admin.md), with `pnpm admin:web` or under `/admin` in a deployment. It shows what they work on and what went wrong, and lets you browse the index.
-- **Evaluate the chats:** the [chat evaluator](docs/chat-evaluator.md), with `pnpm chat-evaluator` or in the admin app. Short test chats show whether the tools, GitLab, Jira, the index and pushing still work with a real model. In long ones another model plays a person, and a judge grades them.
+- **Evaluate the chats:** the [chat evaluator](docs/chat-evaluator.md), with `pnpm chat-evaluator` or in the admin app, also in a deployment. Short test chats show whether the tools, GitLab, Jira, the index and pushing still work with a real model. In long ones another model plays a person, and a judge grades them.
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).
 
@@ -46,7 +46,7 @@ Plain Git, which pushes branches, works in both.
 | `apps/codebase-index`        | The nightly job that reads repositories into the codebase index, with an image of its own                                          |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/admin`                 | The admin app for operators: its pages, and a small server for one machine. A deployment serves them from `apps/api`               |
-| `apps/chat-evaluator`        | Holds the test chats with the real chat service and a simulated GitLab, on one machine                                             |
+| `apps/chat-evaluator`        | Holds the test chats with the real chat service and a simulated GitLab                                                             |
 | `apps/macos`                 | A native macOS client                                                                                                              |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |

@@ -18,11 +18,12 @@ import { Page, Section } from "@/components/page";
 import { WITH_START } from "@/components/start-box";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
+import { useApp } from "@/lib/app-info";
 import { chatsOf } from "@/lib/chat-evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { BrokenRunner } from "./frame";
+import { ChatRunnerNotice } from "./frame";
 import { Start } from "./start";
 import { TestChoice } from "./test-choice";
 
@@ -67,6 +68,7 @@ function choicesOf(
 }
 
 export function NewChatEvaluationPage() {
+  const { deployed } = useApp();
   const { get, set } = useFilters();
   const like = get("like");
   const setup = useApi<ChatSetup>("/chat-evaluations/setup");
@@ -80,9 +82,13 @@ export function NewChatEvaluationPage() {
     <Page
       title="New evaluation"
       tab="New evaluation of the chats"
-      note="It runs with the code that is checked out here."
+      note={
+        deployed
+          ? "It runs with the version of the app that is deployed here."
+          : "It runs with the code that is checked out here."
+      }
     >
-      <BrokenRunner />
+      <ChatRunnerNotice />
       <Loaded query={setup}>
         {(setup) =>
           // One that was deleted meanwhile leaves the form as it always begins.

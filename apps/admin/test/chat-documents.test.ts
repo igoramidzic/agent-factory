@@ -93,7 +93,7 @@ describe("the report on an evaluation of the chats", () => {
     const partly = { ...fine, tally: tally({ works: 50, unknown: 5, skipped: 2 }), passed: false };
     expect(decision(chatDocumentOf(chatReport({ short: partly })), WORKS)).toMatchObject({
       answer: "Cannot be said",
-      text: "50 short chats work. 2 short chats did not fit this machine. 5 short chats came to no result.",
+      text: "50 short chats work. 2 short chats were left out, because something it takes is missing here. 5 short chats came to no result.",
     });
     const only = chatDocumentOf(
       chatReport({ short: null, evaluation: reported({ chats: { short: 0, long: 14 } }) }),

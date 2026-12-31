@@ -12,7 +12,7 @@ import { hasTables } from "./trials";
 
 export interface LatestChats {
   state: LatestState;
-  /** The commit that is checked out. Null: there is no git here. */
+  /** The commit that is checked out. Null: there is no git here, as in a deployment. */
   revision: string | null;
   /** Files of the chats that are not committed. */
   uncommitted: string[];

@@ -89,7 +89,7 @@ export interface AdminParts extends EvaluationParts {
   choices: ChoiceParts;
   /** Starts the deployed job of the index. Without it nobody can do that here. */
   startJob?: StartJob;
-  /** Holds test chats, which takes a machine that can start the programs of each. */
+  /** Holds test chats. Without it, the chats cannot be evaluated here. */
   evaluator?: ChatEvaluatorParts;
 }
 

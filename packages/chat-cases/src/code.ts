@@ -1,12 +1,14 @@
 /**
- * Which code the chats run on, to tell whether it has changed since they were tested. It takes git and
- * the source, which a deployment has neither of.
+ * Which code the chats run on, to tell whether it has changed since they were tested. It takes the
+ * source, and git to say which commits changed it. The image of a deployment has no git repository, so
+ * there it only tells one state from another.
  */
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The service that holds the chats. Whatever it needs of this repository has a part in them. */
@@ -15,6 +17,8 @@ const SERVICE = "@af/api";
 const APART = new Set(["@af/admin-api"]);
 /** Files that are there for whoever works on the code. */
 const BESIDE = /(^|\/)test\/|\.md$|(^|\/)(eslint|vitest)\.config\.\w+$/;
+/** What is made from the source, or put beside it. Git leaves it out by itself. */
+const MADE = /(^|\/)(node_modules|dist|coverage|\.turbo|\.DS_Store)(\/|$)/;
 /** More than anybody reads. */
 const COMMITS = 100;
 const MOST_OUTPUT = 64 * 1024 * 1024;
@@ -28,8 +32,8 @@ export interface Commit {
 export interface CodeState {
   /** Tells one state of these files from any other, whether it was committed or not. */
   code: string;
-  /** The commit that is checked out. */
-  revision: string;
+  /** The commit that is checked out. Null: there is no git here. */
+  revision: string | null;
   /** Files of the chats that are not as they are in that commit. */
   changed: string[];
 }
@@ -40,10 +44,40 @@ export class ChatCode {
 
   constructor(private readonly root = fileURLToPath(new URL("../../..", import.meta.url))) {}
 
-  /** Null: there is no git here, or this is no checkout. */
+  /** Null: the source is not here. */
   async now(): Promise<CodeState | null> {
+    let folders: string[];
     try {
-      const folders = this.folders();
+      folders = this.folders();
+    } catch {
+      return null;
+    }
+    return (await this.fromGit(folders)) ?? (await this.fromFiles(folders));
+  }
+
+  /** The same `code` as git has for these files. */
+  private async fromFiles(folders: string[]): Promise<CodeState | null> {
+    try {
+      const listed = await Promise.all(
+        folders.map((folder) => readdir(this.at(folder), { recursive: true, withFileTypes: true })),
+      );
+      const files = listed
+        .flat()
+        .filter((entry) => entry.isFile())
+        .map(({ parentPath, name }) =>
+          relative(this.root, join(parentPath, name)).split(sep).join("/"),
+        )
+        .filter((file) => matters(file) && !MADE.test(file));
+      const hashes: [string, string][] = [];
+      for (const file of files) hashes.push([file, blobOf(await readFile(this.at(file)))]);
+      return { code: hashOf(hashes), revision: null, changed: [] };
+    } catch {
+      return null;
+    }
+  }
+
+  private async fromGit(folders: string[]): Promise<CodeState | null> {
+    try {
       const [revision, listed, status] = await Promise.all([
         this.git(["rev-parse", "--short", "HEAD"]),
         this.git(["ls-files", "-z", "-co", "--exclude-standard", "--", ...folders]),
@@ -157,6 +191,10 @@ export class ChatCode {
 
 const matters = (file: string) => !BESIDE.test(file);
 const namesIn = (said: string) => said.split("\0").filter(Boolean);
+
+/** What git calls the content of a file. */
+const blobOf = (content: Buffer) =>
+  createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 
 function hashOf(files: [file: string, hash: string][]): string {
   const lines = files.map(([file, hash]) => `${file} ${hash}`).sort();

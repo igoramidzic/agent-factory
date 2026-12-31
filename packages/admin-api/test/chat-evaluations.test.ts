@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PAIRS, TEST_CHATS } from "@af/chat-cases";
 import { hasTestDatabase } from "@af/db/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   AppInfo,
   WatchedChatEvaluation,
@@ -9,8 +9,10 @@ import type {
   ChatRunner,
   ChatSetup,
   ChatTrialDetail,
+  LatestChats,
   NewChatEvaluation,
 } from "../src";
+import { deployedEvaluator } from "../src";
 import { adminWith, insert } from "../src/testing";
 import {
   evaluationWith,
@@ -162,7 +164,7 @@ describe.skipIf(!hasTestDatabase)("evaluations of the chats", () => {
   it("say why their runner ended", async () => {
     const { admin, state } = await setup();
     const runner = () => admin.get<ChatRunner>("/chat-evaluations/runner");
-    expect(await runner()).toEqual({ state: "ready", atOnce: 4, said: [] });
+    expect(await runner()).toMatchObject({ state: "ready", atOnce: 4, said: [] });
     state.said = ["No model"];
     expect(await runner()).toMatchObject({ state: "broken", said: ["No model"] });
   });
@@ -480,5 +482,86 @@ describe.skipIf(!hasTestDatabase)("an evaluation of the chats", () => {
     for (let index = 0; index < 21; index++) await evaluationWith(pool, [{ test: "thanks" }]);
     expect((await list()).rows).toHaveLength(20);
     expect(await list("?skip=20")).toMatchObject({ total: 21, rows: [{}] });
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("evaluations of the chats in a deployment", () => {
+  const code = {
+    now: vi.fn(() => Promise.resolve({ code: "c1", revision: null, changed: [] })),
+    in: () => Promise.resolve(null),
+    since: () => Promise.resolve(null),
+  };
+  const deployed = (tables = true) =>
+    adminWith(tables ? ["evaluator"] : [], {
+      evaluator: deployedEvaluator(
+        "api, chat-evaluator",
+        () => ({ available: [SLOW], usual: FAST }),
+        code,
+      )!,
+    });
+
+  it("are offered only where the evaluator runs beside the chats", () => {
+    const models = () => ({ available: [], usual: FAST });
+    expect(deployedEvaluator(undefined, models)).toBeUndefined();
+    expect(deployedEvaluator("api,auto-review", models)).toBeUndefined();
+    expect(deployedEvaluator("api,chat-evaluator", models)).toMatchObject({ models });
+  });
+
+  it("wait for the evaluator, which first makes the tables", async () => {
+    const { admin } = await deployed(false);
+    const runner = await admin.get<ChatRunner>("/chat-evaluations/runner");
+    expect(runner).toMatchObject({ state: "new", works: false, seenAt: null });
+    expect(await admin.get("/chat-evaluations")).toEqual({ active: [], total: 0, rows: [] });
+    for (const [path, body] of [
+      ["", NEW],
+      ["/reports", { evaluations: [randomUUID()], name: "" }],
+    ] as const)
+      expect(await admin.ask("/chat-evaluations" + path, body)).toMatchObject({
+        status: 409,
+        body: { message: expect.stringContaining("try again in a minute") as string },
+      });
+  });
+
+  it("go on by themselves once the evaluator is back", async () => {
+    const { admin, pools } = await deployed();
+    const pool = pools.evaluator;
+    const runner = () => admin.get<ChatRunner>("/chat-evaluations/runner");
+    expect(await runner()).toMatchObject({ state: "new" });
+    await pool.query("INSERT INTO service(at_once) VALUES(2)");
+    expect(await runner()).toMatchObject({ state: "ready", works: true, atOnce: 2 });
+    const start = async () => {
+      const { status, body } = await admin.ask("/chat-evaluations", NEW);
+      expect(status, JSON.stringify(body)).toBe(201);
+      return (body as { id: string }).id;
+    };
+    const first = await start();
+
+    await pool.query("UPDATE service SET seen_at=now()-interval '10 minutes'");
+    expect(await runner()).toMatchObject({
+      state: "gone",
+      works: true,
+      seenAt: expect.any(String) as string,
+    });
+    // Another one does not end the first, which still waits.
+    const second = await start();
+    const { active } = await admin.get<ChatEvaluationList>("/chat-evaluations");
+    expect(active.map(({ id, state }) => [id, state])).toEqual([
+      [first, "running"],
+      [second, "running"],
+    ]);
+    await admin.ask(`/chat-evaluations/${first}/stop`, {});
+    expect((await admin.ask(`/chat-evaluations/${first}/continue`, {})).status).toBe(200);
+  });
+
+  it("are due again after a deployment with other code, without git", async () => {
+    code.now.mockClear();
+    const { admin, pools } = await deployed();
+    await evaluationWith(pools.evaluator, [{ test: "thanks" }], { revision: null, code: "c0" });
+    const latest = () => admin.get<LatestChats>("/chat-evaluations/latest");
+    expect(await latest()).toMatchObject({ state: "changed", revision: null, commits: null });
+    await evaluationWith(pools.evaluator, [{ test: "thanks" }], { revision: null, code: "c1" });
+    expect(await latest()).toMatchObject({ state: "evaluated" });
+    // It stays the same for as long as the service runs.
+    expect(code.now).toHaveBeenCalledOnce();
   });
 });

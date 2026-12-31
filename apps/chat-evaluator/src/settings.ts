@@ -28,6 +28,7 @@ const schema = envSchema
     AF_CHAT_SHELL: true,
     AF_SANDBOX_PROVIDER: true,
     AF_CHAT_WEB: true,
+    AF_CHAT_WEB_PROXY: true,
   })
   .extend({
     AF_CHAT_EVALUATOR_DB_SCHEMA: z.string().default("chat_evaluator"),

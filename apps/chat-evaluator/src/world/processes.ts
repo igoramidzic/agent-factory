@@ -25,9 +25,13 @@ const PASSED = [
 const LOCAL = "localhost,127.0.0.1";
 
 export function passedOn(source: Record<string, string | undefined>): Environment {
+  // What the commands of a chat get by name, such as the address of a company's registry.
+  const named = new Set(
+    (source.AF_SANDBOX_ENV ?? "").split(/[,\n]/).map((entry) => entry.split("=")[0]!.trim()),
+  );
   const kept = Object.entries(source).filter(
     (entry): entry is [string, string] =>
-      !!entry[1] && PASSED.some((pattern) => pattern.test(entry[0])),
+      !!entry[1] && (named.has(entry[0]) || PASSED.some((pattern) => pattern.test(entry[0]))),
   );
   const env = Object.fromEntries(kept);
   // What is simulated is on this machine, where no proxy leads.

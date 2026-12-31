@@ -28,7 +28,7 @@ import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { BrokenRunner, JudgeLabel, StopButton } from "./frame";
+import { ChatRunnerNotice, JudgeLabel, StopButton } from "./frame";
 import { MarkBox } from "./mark";
 
 type Evaluation = Json<ChatEvaluationRow>;
@@ -55,7 +55,7 @@ export function ChatEvaluationsPage() {
           </Link>
         </Button>
       </Actions>
-      <BrokenRunner />
+      <ChatRunnerNotice />
       <Loaded query={query}>
         {({ active, total, rows }) => {
           if (!active.length && !total) return <First />;

@@ -162,6 +162,18 @@ describe("the evaluations of the chats", () => {
     });
     expect(await screen.findByText("No key.")).toBeTruthy();
   });
+
+  it.each([
+    ["new", "The evaluator has not started yet"],
+    ["gone", "The evaluator is not running"],
+  ])("say that the evaluator of a deployment is not there: %s", async (state, title) => {
+    const seenAt = state === "gone" ? new Date(Date.now() - 600_000).toISOString() : null;
+    visit("/chats/evaluations", {
+      "/chat-evaluations": going([], evaluationRow()),
+      "/chat-evaluations/runner": { state, works: !!seenAt, atOnce: 2, seenAt, said: [] },
+    });
+    expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+  });
 });
 
 describe("a new evaluation of the chats", () => {
@@ -741,7 +753,7 @@ describe("one try of a test chat", () => {
         siblings: [tryOf({ status: "failed", right: null, reason: "needs" })],
       }),
     });
-    expect(await screen.findByText(/This machine is missing something/)).toBeTruthy();
+    expect(await screen.findByText(/Something this chat needs is missing here/)).toBeTruthy();
     expect(screen.getByText("Left out")).toBeTruthy();
   });
 });

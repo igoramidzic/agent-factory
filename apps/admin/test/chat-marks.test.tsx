@@ -54,7 +54,7 @@ describe("the mark of an evaluation of the chats", () => {
     const left = { tests: 3, tally: tally({ works: 2, skipped: 1 }), passed: true };
     expect(markOf({ state: "finished", tries: 1, short: left, long: null })).toEqual({
       mark: "pass",
-      why: "Every short chat that fits this machine works.",
+      why: "Every short chat that can be held here works.",
     });
   });
 

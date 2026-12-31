@@ -58,9 +58,26 @@ Several evaluations can go on at the same time. One from a terminal ends with th
 | `AF_CHAT_EVALUATOR_MAX`       | `4`              | Test chats at the same time. Each one starts a chat service, which takes memory and database connections |
 | `AF_CHAT_EVALUATOR_DB_SCHEMA` | `chat_evaluator` | Where the results are                                                                                    |
 
-It needs Git, OpenSSL, the database and access to the models. Test chats that run commands need [a sandbox](local.md), and one needs the internet. Where that is missing, they are left out, and the evaluation says so.
+On your machine it needs Git, OpenSSL, the database and access to the models. Test chats that run commands need [a sandbox](local.md), and one needs the internet. Where that is missing, they are left out, and the evaluation says so.
 
-It runs on one machine only. A deployment does not offer it.
+### In a deployment
+
+The [image of the chats](cloud-run.md) holds the evaluator, too. It starts there only when you ask for it, as a process of its own beside the chats. It needs no other service, account or job. Set this on the chats’ service, together with `auto-review` if that [runs there as well](auto-review.md#run-it-beside-the-chats), and turn on the [admin app](admin.md#in-a-deployment):
+
+```bash
+AF_START_ROLES=api,chat-evaluator
+```
+
+**Use it in a test environment, not where people work.** It takes the database, the models and the sandboxes from the chats’ service, and shares its CPU and memory:
+
+- **What it takes.** It holds two test chats at a time, unless `AF_CHAT_EVALUATOR_MAX` says otherwise. On a laptop, everything together took up to 1.8 GB with two at a time, and 20 database connections more than without an evaluation. Measure it where you deploy it before you raise the number.
+- **CPU.** Test chats go on while nobody has the page open, so the service needs CPU that is always allocated, as the chats do.
+- **What it reaches.** Each test chat has a chat service of its own in the same container, with a simulated GitLab and Jira and empty tables, which are removed afterwards. It is not given the tokens for the real ones. It uses the real models, so evaluations count towards the same limits as people’s chats.
+- **What it leaves out.** Test chats that run commands need `AF_CHAT_SHELL` or a sandbox provider other than `process`. Behind a proxy, the one that reads a web page needs `AF_CHAT_WEB_PROXY=true`.
+- **When you deploy.** A new version ends the test chats that run at that moment. Finished ones are kept, and the others are held again with the new version. The evaluation still counts for the version that it began with, so start a new one if the change matters.
+- **When it fails,** the chats go on. It starts again after a second, then after longer pauses of up to five minutes. Look for `The chat evaluator ended` in the log.
+
+It makes its tables in the schema `chat_evaluator` when it first starts, for which the chats’ database user needs `CREATE` on the database. Everyone who is signed in can start evaluations, which use tokens. To turn it off, take it out of `AF_START_ROLES`. The results stay, and the pages are back when it is.
 
 ### Use your Claude plan
 
@@ -163,7 +180,7 @@ A report says all this in words, for whoever decides. It is on one evaluation, o
 
 A report on one evaluation begins with three answers: whether everything works, how well the model handles long chats, and whether the grades can be trusted. Below them are the numbers and what mostly went wrong. All else is closed until you open it.
 
-**Reports** also says [whether the chats as they are now were evaluated](admin.md#whether-the-latest-changes-were-evaluated), and which commits came since.
+**Reports** also says [whether the chats as they are now were evaluated](admin.md#whether-the-latest-changes-were-evaluated), and on your machine which commits came since.
 
 ## Compare several
 

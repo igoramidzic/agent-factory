@@ -13,7 +13,7 @@ import {
   type ChatEvaluationDetail,
   type NewChatEvaluation,
 } from "@af/admin-api";
-import { AREAS, isLong, PAIRS, TEST_CHATS, type Need } from "@af/chat-cases";
+import { AREAS, isLong, PAIRS, TEST_CHATS } from "@af/chat-cases";
 import { ChatCode, type CodeState } from "@af/chat-cases/code";
 import { keepLease, loadDotEnvAtStart } from "@af/core";
 import { CLAUDE_CODE } from "@af/core/model-name";
@@ -22,8 +22,10 @@ import { createClaudeCode } from "@af/models/claude-code";
 import { startTracing } from "@af/tracing";
 import { z } from "zod";
 import { openDatabase } from "./database";
+import { lacksOf } from "./lacks";
 import { report } from "./report";
 import { workOff, type EvaluatorInput } from "./run";
+import { serve } from "./serve";
 import { modelsOf, readSettings, type Settings } from "./settings";
 import { TrialStore } from "./store";
 import { sweep } from "./world/service";
@@ -51,16 +53,9 @@ const write = (severity: "INFO" | "WARNING" | "ERROR", message: string, fields: 
   void process.stdout.write(JSON.stringify({ severity, message, ...fields }) + "\n");
 const say = (text: string) => void process.stdout.write(text + "\n");
 
-function lacksOf({ AF_CHAT_SHELL: shell, AF_SANDBOX_PROVIDER, AF_CHAT_WEB: web }: Settings) {
-  const lacks = new Set<Need>();
-  if (!(shell ?? AF_SANDBOX_PROVIDER !== "process")) lacks.add("shell");
-  if (!web) lacks.add("web");
-  return lacks;
-}
-
 /** The commit that is checked out, with a mark if files of the chats differ from it. */
 const revisionOf = ({ revision, changed }: CodeState) =>
-  revision + (changed.length ? "+changes" : "");
+  revision && revision + (changed.length ? "+changes" : "");
 
 /** The test chats that these words name. All short ones, without any. */
 function chosen(words: string[]): string[] {
@@ -87,9 +82,14 @@ const { values, positionals } = parseArgs({
     list: { type: "boolean", default: false },
     /** Holds what others have started, and says it in lines for a program. */
     waiting: { type: "boolean", default: false },
+    /** The same, but it stays and waits for more. This is how it runs beside the chats of a deployment. */
+    serve: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
 });
+
+/** Whether a program reads what it says, and no person at a terminal. */
+const forProgram = values.waiting || values.serve;
 
 async function main(stopped: AbortSignal) {
   if (values.help) return say(USAGE);
@@ -127,11 +127,15 @@ async function main(stopped: AbortSignal) {
   const tracing = startTracing(
     settings,
     "chat-evaluator",
-    values.waiting ? lines : (_, __, message) => say(message),
+    forProgram ? lines : (_, __, message) => say(message),
   );
   tracing.check();
   try {
     await prepare();
+    if (values.serve) {
+      await serve(input(lines), stopped);
+      return write("INFO", "Stopped");
+    }
     const left = await sweep(pool);
     if (values.waiting) {
       if (left) write("INFO", "Removed what killed test chats had left", { schemas: left });
@@ -232,7 +236,7 @@ try {
   await main(stop.signal);
 } catch (error) {
   const text = error instanceof z.ZodError ? z.prettifyError(error) : String(error);
-  if (values.waiting) write("ERROR", text);
+  if (forProgram) write("ERROR", text);
   else process.stderr.write(text + "\n");
   process.exitCode = 1;
 }

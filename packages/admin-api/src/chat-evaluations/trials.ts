@@ -6,7 +6,7 @@ import type { Query } from "../database";
 /** `chats`: a model answers in test chats. `judges`: one grades chats whose grade is known. */
 export type ChatEvaluationKind = "chats" | "judges";
 
-/** Why a test chat said nothing. `needs`: this machine lacks something for it. */
+/** Why a test chat said nothing. `needs`: something for it is missing there. */
 export type ChatObstacle =
   "provider" | "unknown_model" | "needs" | "no_test" | "person" | "unknown";
 

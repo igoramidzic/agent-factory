@@ -85,3 +85,18 @@ it("knows nothing without git, or of a commit that is gone", async () => {
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   expect(await new ChatCode(folder).now()).toBeNull();
 });
+
+it("tells the same without git, as in the image of a deployment", async () => {
+  const { root, write, code } = repository();
+  const known = (await code.now())!;
+  rmSync(join(root, ".git"), { recursive: true });
+  // What an install and a build leave there says nothing about the chats.
+  write({
+    "packages/core/node_modules/zod/index.js": "1",
+    "packages/db/dist/b.js": "1",
+    "apps/web/src/a.ts": "2",
+  });
+  expect(await code.now()).toEqual({ code: known.code, revision: null, changed: [] });
+  write({ "packages/db/src/b.ts": "2" });
+  expect((await code.now())!.code).not.toBe(known.code);
+});

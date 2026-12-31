@@ -125,7 +125,7 @@ export function chatStatusOf(latest: Json<LatestChats>): Status {
   ];
   const text = {
     unknown:
-      "The app does not run from a git repository here, so its versions cannot be told apart.",
+      "The source code of the app is not here, so nobody can tell whether it changed since the last evaluation.",
     changed: !before
       ? "No evaluation of the chats is over yet, so there is nothing that says how well they work."
       : came.length

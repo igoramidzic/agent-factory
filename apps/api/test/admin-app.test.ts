@@ -164,6 +164,9 @@ describe("what the pages ask the service", () => {
       inUse: null,
     });
     expect((await ask("/evaluations/runner")).json()).toMatchObject({ state: "new" });
+    // The chats can only be evaluated where the evaluator runs beside them.
+    expect(app.json()).toMatchObject({ evaluator: false });
+    expect((await ask("/chat-evaluations")).statusCode).toBe(404);
     // Nothing here starts a run unless the deployment names the job.
     expect(app.json()).toMatchObject({ startsRuns: false });
     for (const path of ["/index/start", "/index/job", "/index/job/plan", "/nothing"])
@@ -246,6 +249,54 @@ describe("what the pages ask the service", () => {
       expect((await ask("kim", "", { chosen, seen: null })).json()).toMatchObject({
         chosen,
         by: "Kim",
+      });
+    },
+  );
+
+  it.skipIf(!hasTestDatabase)(
+    "let people evaluate the chats where the evaluator runs beside them",
+    async () => {
+      const { databaseUrl, pools, close } = await databaseWith("evaluator");
+      onTestFinished(close);
+      const auth = {
+        id: "token",
+        authenticate: async ({ authorization }: { authorization?: string }) =>
+          authorization === "Bearer ada" ? { userId: "u1", displayName: "Ada" } : null,
+      } as unknown as AppOptions["auth"];
+      const open = await service(
+        {
+          DATABASE_URL: databaseUrl,
+          AF_START_ROLES: "api,chat-evaluator",
+          AF_AVAILABLE_MODELS: "a:one,b:two",
+          AF_DEFAULT_MODEL: "b:two",
+        },
+        { auth },
+      );
+      const ask = (path: string, body?: object, who = "ada") =>
+        open("/admin/api" + path, { authorization: `Bearer ${who}` }, body);
+      expect((await ask("/app")).json()).toMatchObject({ evaluator: true, deployed: true });
+      expect((await ask("/chat-evaluations/runner")).json()).toMatchObject({ state: "new" });
+      expect((await ask("/chat-evaluations/setup")).json()).toMatchObject({
+        available: ["b:two", "a:one"],
+        usual: "b:two",
+      });
+      await pools.evaluator.query("INSERT INTO service(at_once) VALUES(2)");
+      const wanted = {
+        kind: "chats",
+        name: "",
+        model: "b:two",
+        person: null,
+        judge: null,
+        tests: ["thanks"],
+        tries: 1,
+      };
+      expect((await ask("/chat-evaluations", wanted, "eve")).statusCode).toBe(401);
+      const created = await ask("/chat-evaluations", wanted);
+      expect(created.statusCode).toBe(201);
+      const { id } = created.json<{ id: string }>();
+      expect((await ask(`/chat-evaluations/${id}`)).json()).toMatchObject({
+        startedBy: "Ada",
+        state: "running",
       });
     },
   );

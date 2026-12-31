@@ -32,7 +32,7 @@ import {
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { Areas, useEvaluation } from "./areas";
-import { BrokenRunner, JudgeLabel, StopButton, useChange } from "./frame";
+import { ChatRunnerNotice, JudgeLabel, StopButton, useChange } from "./frame";
 import { JudgedPairs } from "./judges";
 import { MarkPanel } from "./mark";
 import { RightNow } from "./right-now";
@@ -74,7 +74,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
       <Actions>
         <EvaluationActions evaluation={evaluation} />
       </Actions>
-      <BrokenRunner />
+      <ChatRunnerNotice />
       <Progress evaluation={evaluation} />
       <RightNow live={evaluation.live} />
       <MarkPanel evaluation={evaluation} />
@@ -109,7 +109,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
 function Progress({ evaluation }: { evaluation: Detail }) {
   const { id, state, trials, rows } = evaluation;
   const go = useChange(() => post(`/chat-evaluations/${id}/continue`));
-  /** What this machine cannot do will not work the next time either. */
+  /** What cannot be done here will not work the next time either. */
   const missing = rows
     .flatMap(({ tries }) => tries)
     .filter(({ status, reason }) => status === "failed" && reason !== "needs").length;

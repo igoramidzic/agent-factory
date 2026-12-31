@@ -25,7 +25,7 @@ import { OutOfCharacter } from "./person";
 import type { Obstacle, Tokens, Trial, TrialStore } from "./store";
 import { storyOf, UNTOLD, type Story } from "./story";
 import { broke, verdictOn, type Verdict } from "./verdict";
-import { createCertificate } from "./world/certificate";
+import { certificatesIn, type Certificate } from "./world/certificate";
 import { Broken, startService, type Service } from "./world/service";
 
 /** A provider that is busy gets longer pauses each time. */
@@ -124,7 +124,7 @@ export async function holdOnce(
     story = UNTOLD,
   }: {
     signal: AbortSignal;
-    certificate: Parameters<typeof startService>[0]["certificate"];
+    certificate: Certificate;
     /** Plays the person of a long chat. */
     person?: WatchedModel | undefined;
     /** Told what happens in the chat. */
@@ -183,7 +183,9 @@ export async function startEvaluator({
   tickMs,
 }: EvaluatorInput): Promise<WorkLoop> {
   const directory = await mkdtemp(join(tmpdir(), "chat-evaluator-"));
-  const certificate = await createCertificate(directory);
+  const certificates = certificatesIn(directory);
+  // Without OpenSSL no test chat can be held, so that it ends here.
+  await certificates();
   type About = Record<string, unknown>;
 
   /** Puts a trial back in line, or ends it when another attempt would come to nothing as well. */
@@ -301,7 +303,7 @@ export async function startEvaluator({
           db,
           env,
           claudeCode,
-          certificate,
+          certificate: await certificates(),
           person,
           story,
           signal: AbortSignal.any([stopped, AbortSignal.timeout(most)]),
@@ -430,7 +432,7 @@ export async function workOff(input: EvaluatorInput, stopped: AbortSignal, every
 }
 
 /** What an error is and where it came from, without its words, which can be a provider's. */
-function traceOf(error: unknown): Record<string, unknown> {
+export function traceOf(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return {};
   const { name, message, stack = "" } = error;
   const at = stack.slice(stack.indexOf(message) + message.length).match(/(?<=^ +at ).+/gm);

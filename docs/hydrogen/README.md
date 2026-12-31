@@ -9,6 +9,7 @@ Hydrogen, this page has the open work for the company's copy of Agent Factory. D
 | [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge                | The resources checkout, uncommitted     |
 | [70](#70-repair-terraform-and-go-to-the-next-environment)   | Finds out why Terraform lost the chats, repairs it, and takes them to the environment after dev | The resources checkout, uncommitted     |
 | [71](#71-try-the-evaluator-in-dev)                          | Renames a setting, then the operator tests and compares models for auto review in dev           | The resources checkout, uncommitted     |
+| [72](#72-evaluate-the-chats-in-dev)                         | Runs the evaluator of the chats beside them in dev                                              | The resources checkout, uncommitted     |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -176,7 +177,28 @@ After [task 66](#66-import-the-newest-version). Comparing models for auto review
 3. Then start one evaluation for each model that could be deployed, with the usual judge and **Full**, and under **More options** three tries. They run one after the other. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit for each. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
 4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
 5. Tick them under **Evaluations** and choose **Compare in a report**. Save that report, and one on the evaluation of the model that you would deploy. They stay under **Reports**. Send the PDFs to whoever decides.
-6. Before people get a new version of the chats, follow [these steps](../chat-evaluator.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
+6. Before people get a new version of the chats, follow [these steps](../chat-evaluator.md#before-a-release). [Task 72](#72-evaluate-the-chats-in-dev) lets you hold the test chats in dev. Try the sign-in, GitLab and Jira there by hand.
+
+## 72. Evaluate the chats in dev
+
+After [task 66](#66-import-the-newest-version). The chats’ service can now [evaluate the chats](../chat-evaluator.md#in-a-deployment) in a process of its own. It needs no new service, job, account or right. **Change dev only.** The other environments stay as they are.
+
+1. In the configuration of dev, find `AF_START_ROLES` on the chats’ service. Add `chat-evaluator` to what is there, for example `api,auto-review,chat-evaluator`. Add no other setting. It then holds two test chats at a time.
+2. Check these for the same service, change none of them, and report what you find:
+   - `AF_ADMIN_ENABLED` is `true`.
+   - CPU is always allocated. Report the CPU and memory limits, and the greatest number of instances.
+   - Commands of the chats run in sandboxes, and `AF_CHAT_SHELL` does not turn them off.
+   - The database user may create a schema in the database, or there is a schema `chat_evaluator` that it owns. If you cannot tell, say so.
+   - How many connections the database allows. An evaluation takes about 20 more.
+3. Compare the company’s `Dockerfile` with the imported one. It has to install `openssl`, and its last `pnpm` install has to name `@af/chat-evaluator...` and `@af/codebase-index-job...`. If the import did not bring these, report it.
+4. Run [the checks](#check-the-resources-checkout), report the diff and stop.
+
+### For the operator
+
+1. Deploy the import and this change to dev. In the admin app, open **Chats → Evaluator**. A message there says so if the evaluator does not run.
+2. Open **New evaluation** and start **Check the chats** with two or three short test chats, one of them **Runs the tests, fixes the code and runs them again**, which needs a sandbox. Watch the memory, the CPU and the connections of the database meanwhile, and whether a chat of your own still answers quickly.
+3. If there is room, start one with **Short chats**. If memory runs short, set `AF_CHAT_EVALUATOR_MAX` to `1`.
+4. Do not deploy while an evaluation runs. It would go on by itself, but with the new version.
 
 ## Optional features
 
@@ -184,18 +206,19 @@ Turn on only what the operator names, first in dev. Follow the linked page, use 
 
 On December 28, 2026, these were on in dev: the admin app, auto review, comparing models, starting the index from the admin app, web pages and dictation. Jira showed its demo board. Everything else was off, and all of it was off in the other environments.
 
-| Feature                                                                          | What turns it on                                              | What the operator confirms first                                                                          |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [Admin app](../admin.md#in-a-deployment)                                         | `AF_ADMIN_ENABLED`                                            | Everyone who can sign in may open it                                                                      |
-| [Auto review](../auto-review.md#run-it-beside-the-chats)                         | `AF_START_ROLES=api,auto-review`, with its projects and token | An application may comment on merge requests by itself, and the present reviewer is off in these projects |
-| [Comparing models for auto review](../auto-review-evaluator.md#start-one)        | `AF_AUTO_REVIEW_EVALUATIONS`                                  | Everyone who can sign in may start evaluations, which use many tokens                                     |
-| [Nightly run of the codebase index](../codebase-index.md#set-up-the-nightly-job) | A schedule on the job, with the input of the company's module | A run by hand went well                                                                                   |
-| [Starting the index from the admin app](../admin.md#on-cloud-run)                | `AF_CODEBASE_INDEX_JOB`, and a role on that one job           | Everyone who can sign in may start and reset it                                                           |
-| [Jira](../agent-integrations.md#jira-cloud-plugin)                               | `AF_JIRA_*`                                                   | The Atlassian application is registered                                                                   |
-| [Codebase Analyst](../cloud-run.md#codebase-analyst)                             | `AF_CODEBASE_ANALYST_*`                                       | The service may get people's questions and tokens                                                         |
-| [Web pages in chats](../workspace-chat.md#choose-the-deployment-settings)        | `AF_CHAT_WEB_PROXY=true`                                      | The proxy refuses internal destinations                                                                   |
-| [Dictation](../cloud-run.md#dictation)                                           | `AF_TRANSCRIPTION_*`                                          | Recordings of voices may go to Vertex AI, in the approved region                                          |
-| [FullStory](../analytics.md)                                                     | `AF_FULLSTORY_ORG_ID`                                         | Usage may be sent there                                                                                   |
-| [Braintrust](../braintrust.md)                                                   | `AF_BRAINTRUST_PROJECT`, `BRAINTRUST_API_KEY`                 | Names of repositories and internal IDs of people may be sent there. `AF_BRAINTRUST_CONTENT` stays unset   |
+| Feature                                                                          | What turns it on                                              | What the operator confirms first                                                                           |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [Admin app](../admin.md#in-a-deployment)                                         | `AF_ADMIN_ENABLED`                                            | Everyone who can sign in may open it                                                                       |
+| [Auto review](../auto-review.md#run-it-beside-the-chats)                         | `AF_START_ROLES=api,auto-review`, with its projects and token | An application may comment on merge requests by itself, and the present reviewer is off in these projects  |
+| [Comparing models for auto review](../auto-review-evaluator.md#start-one)        | `AF_AUTO_REVIEW_EVALUATIONS`                                  | Everyone who can sign in may start evaluations, which use many tokens                                      |
+| [Evaluating the chats](../chat-evaluator.md#in-a-deployment)                     | `chat-evaluator` in `AF_START_ROLES`, in dev only             | Everyone who can sign in may start evaluations, which use many tokens and share the service with the chats |
+| [Nightly run of the codebase index](../codebase-index.md#set-up-the-nightly-job) | A schedule on the job, with the input of the company's module | A run by hand went well                                                                                    |
+| [Starting the index from the admin app](../admin.md#on-cloud-run)                | `AF_CODEBASE_INDEX_JOB`, and a role on that one job           | Everyone who can sign in may start and reset it                                                            |
+| [Jira](../agent-integrations.md#jira-cloud-plugin)                               | `AF_JIRA_*`                                                   | The Atlassian application is registered                                                                    |
+| [Codebase Analyst](../cloud-run.md#codebase-analyst)                             | `AF_CODEBASE_ANALYST_*`                                       | The service may get people's questions and tokens                                                          |
+| [Web pages in chats](../workspace-chat.md#choose-the-deployment-settings)        | `AF_CHAT_WEB_PROXY=true`                                      | The proxy refuses internal destinations                                                                    |
+| [Dictation](../cloud-run.md#dictation)                                           | `AF_TRANSCRIPTION_*`                                          | Recordings of voices may go to Vertex AI, in the approved region                                           |
+| [FullStory](../analytics.md)                                                     | `AF_FULLSTORY_ORG_ID`                                         | Usage may be sent there                                                                                    |
+| [Braintrust](../braintrust.md)                                                   | `AF_BRAINTRUST_PROJECT`, `BRAINTRUST_API_KEY`                 | Names of repositories and internal IDs of people may be sent there. `AF_BRAINTRUST_CONTENT` stays unset    |
 
 Auto review needs a dev service whose commands run in sandboxes, because its token is in the same container. The index's job signs in to the database as an account of its own: `AF_CODEBASE_INDEX_WRITER` on the chats' service names it, and `AF_CODEBASE_INDEX_READERS` on the job names the account of the chats.

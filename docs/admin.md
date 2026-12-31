@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [test how well a model reviews](auto-review-evaluator.md), and on your machine [see whether everything in a chat works and how well long chats go](chat-evaluator.md).
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [test how well a model reviews](auto-review-evaluator.md), and [see whether everything in a chat works and how well long chats go](chat-evaluator.md).
 
 It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
@@ -45,17 +45,19 @@ With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer 
 | --------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `AF_ADMIN_ENABLED`                                        | `false`                         | Turns it on. Read [who sees it](#who-sees-it) first                                                                      |
 | `AF_CODEBASE_INDEX_JOB`                                   | None                            | The [job of the index](#on-cloud-run), as `projects/<project>/locations/<region>/jobs/<name>`. Lets people start it here |
+| `AF_START_ROLES`                                          | `api`                           | With `chat-evaluator` in it, people can [evaluate the chats](chat-evaluator.md#in-a-deployment) here                     |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema                                  |
 
 The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [evaluations](auto-review-evaluator.md#start-one) and save reports on them, if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
 It is made to leave the chats alone:
 
-- Its connections are read-only, whatever the account may do. Only saving a choice or an evaluation writes. There are at most two connections for each of the three parts, and none while nobody looks.
+- Its connections are read-only, whatever the account may do. Only saving a choice or an evaluation writes. There are at most two connections for each part, and none while nobody looks.
 - A query gives up after ten seconds.
 - If its database does not answer, or its pages are not in the image, the chats still start and work.
 - Runs of the codebase index never happen in this service. It can only ask Cloud Run to start their [job](codebase-index.md), which has its own account, token and schedule.
-- Evaluations do not run in it either. Auto review does them, as far as `AF_AUTO_REVIEW_EVALUATIONS` allows.
+- Evaluations of auto review do not run in it either. Auto review does them, as far as `AF_AUTO_REVIEW_EVALUATIONS` allows.
+- Evaluations of the chats run in [a process of their own](chat-evaluator.md#in-a-deployment). That one shares the CPU and memory of the service, so turn it on only in a test environment.
 
 ## What it shows
 
@@ -92,20 +94,20 @@ The start page has what needs a look in all three parts. It also says [whether t
 
 Chats are private. These pages show who, when and how it went, the ID of a chat that failed, and nothing else of them.
 
-| Page      | What it is for                                                                                                                                                                                                                                                               |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview  | The last day in short, the answers of the last four weeks, and the newest evaluation                                                                                                                                                                                         |
-| Activity  | Chats that work or wait right now, and the latest answers                                                                                                                                                                                                                    |
-| Usage     | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown                                   |
-| Failures  | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                                                                 |
-| Evaluator | [Tests of a model](chat-evaluator.md) in chats whose outcome is known: whether everything works, and how well long chats go. Starts them. Beside these **Evaluations** it has [the reports](chat-evaluator.md#reports), the test chats and the grading. Only on your machine |
+| Page      | What it is for                                                                                                                                                                                                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Overview  | The last day in short, the answers of the last four weeks, and the newest evaluation                                                                                                                                                                                                                                                       |
+| Activity  | Chats that work or wait right now, and the latest answers                                                                                                                                                                                                                                                                                  |
+| Usage     | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown                                                                                                 |
+| Failures  | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                                                                                                                               |
+| Evaluator | [Tests of a model](chat-evaluator.md) in chats whose outcome is known: whether everything works, and how well long chats go. Starts them. Beside these **Evaluations** it has [the reports](chat-evaluator.md#reports), the test chats and the grading. In a deployment only where [the evaluator runs](chat-evaluator.md#in-a-deployment) |
 
 ### Whether the latest changes were evaluated
 
 The start page and **Reports** in each evaluator say whether anybody has tried what is new, and lead to what comes next: to evaluate it, to the evaluation that is running, to a report on it, or to the one that was saved.
 
 - **Auto review** has changed when its reviewer is told something else than in all evaluations that are over. **What changed** lists the parts. The instructions count, and not the model: if the one in use was not tried with them, the text says so.
-- **The chats** have changed when the code that they run on is not the same as in any evaluation that is over. **What changed** lists the commits, and the files without a commit. That code is `apps/api` and all packages that it needs, without tests and Markdown. It takes Git to tell, so this is only known on your machine.
+- **The chats** have changed when the code that they run on is not the same as in any evaluation that is over. **What changed** lists the commits, and the files without a commit. That code is `apps/api` and all packages that it needs, without tests and Markdown. A deployment has no Git, so there it only says whether something changed, and not what.
 - **Evaluated in part** means that fewer than 80% of the tests were tried, for instance only the short chats.
 
 ### Numbers over time
@@ -164,7 +166,7 @@ The account of the chats’ service needs a right on this job:
 
 ## Who sees it
 
-**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what is in them, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EVALUATIONS` on auto review start evaluations, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what is in them, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EVALUATIONS` on auto review start evaluations, which use tokens. With `chat-evaluator` in `AF_START_ROLES` they can evaluate the chats, too. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
 
 **On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
 

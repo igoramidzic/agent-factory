@@ -149,7 +149,7 @@ describe("whether the latest changes to the chats were evaluated", () => {
     });
     expect(status({ state: "unknown", evaluation: null, report: null })).toMatchObject({
       label: "Not known",
-      text: expect.stringMatching(/git repository/) as string,
+      text: expect.stringMatching(/source code of the app is not here/) as string,
       action: null,
     });
   });

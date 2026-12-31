@@ -74,6 +74,15 @@ export class TrialStore {
     return !!rowCount;
   }
 
+  /** Says that a service is there which holds so many at once. */
+  async isThere(atOnce: number): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO service(at_once) VALUES($1)
+       ON CONFLICT (one) DO UPDATE SET at_once=excluded.at_once,seen_at=now()`,
+      [atOnce],
+    );
+  }
+
   /** The next one in line, held for the caller while it keeps renewing it. */
   async claim(revision: string | null, code: string | null = null): Promise<Trial | null> {
     const { rows } = await this.pool.query<Trial>(
@@ -87,7 +96,7 @@ export class TrialStore {
          FROM next WHERE t.id=next.id RETURNING t.*
        ), noted AS (
          UPDATE evaluations e SET revision=$4,code=$5 FROM held
-         WHERE e.id=held.evaluation_id AND e.kind='chats' AND e.revision IS NULL
+         WHERE e.id=held.evaluation_id AND e.kind='chats' AND e.revision IS NULL AND e.code IS NULL
        )
        SELECT h.id,h.claim,e.id AS evaluation,e.kind,e.model,e.person,e.judge,h.test,h.attempts,h.evidence
        FROM held h JOIN evaluations e ON e.id=h.evaluation_id`,

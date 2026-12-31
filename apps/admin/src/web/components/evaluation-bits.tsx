@@ -1,5 +1,6 @@
 /** Parts that several pages about evaluations show. */
 
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type {
   Contender,
@@ -283,6 +284,19 @@ export function RunnerNotice() {
       "The process that runs them on this machine has ended. This is what it said last. To try again, let an evaluation go on or start one.",
     ],
   }[state];
+  return <RunnerPanel title={title} text={text} said={said} />;
+}
+
+/** What is wrong with whoever runs evaluations. `said`: the end of its log. */
+export function RunnerPanel({
+  title,
+  text,
+  said,
+}: {
+  title: ReactNode;
+  text: ReactNode;
+  said: string[];
+}) {
   return (
     <Panel className="grid gap-3 border-l-2 border-warning p-4 max-md:[border-inline:0]">
       <div className="grid gap-1">

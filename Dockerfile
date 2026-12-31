@@ -14,11 +14,11 @@ ENV APP_HOME=/app
 WORKDIR $APP_HOME
 
 # git and bash: repository access and workspace commands. procps and util-linux: stopping a command
-# with everything it started.
+# with everything it started. openssl: certificates for the simulated GitLab of the chat evaluator.
 RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git jq procps ripgrep util-linux && \
+      bash ca-certificates curl git jq openssl procps ripgrep util-linux && \
     rm -rf /var/lib/apt/lists/*
 
 # Tools for optional dev commands. A tool that is not
@@ -124,7 +124,8 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
 # Keep Vite, React and their dependencies out of Kaniko's final snapshot.
 # Reuse the download store within this RUN, then keep only the server dependency
 # trees and root tsx (scripts/start.mjs). Skip the root Husky prepare hook.
-# Auto review is in here for AF_START_ROLES=api,auto-review. It adds no package of its own.
+# Auto review and the evaluator of the chats are in here for AF_START_ROLES=api,auto-review,chat-evaluator.
+# The evaluator starts the job of the index for its test chats, so that is in here, too.
 COPY --chown=node:node . .
 RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     store="$(mktemp -d)" && \
@@ -133,6 +134,7 @@ RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     pnpm --filter @af/web --filter @af/admin build && \
     rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
     pnpm --filter . --filter-prod @af/api... --filter-prod @af/auto-review... \
+      --filter-prod @af/chat-evaluator... --filter-prod @af/codebase-index-job... \
       install --frozen-lockfile --prod --ignore-scripts --network-concurrency=2 --store-dir="$store" && \
     rm -rf "$store"
 

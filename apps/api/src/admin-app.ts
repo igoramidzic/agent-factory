@@ -2,7 +2,8 @@
  * The admin app inside the service: its pages under /admin, and what they ask under /admin/api.
  * Everyone who is signed in may use it. It only reads, except that it can ask Cloud Run to start the
  * job of the codebase index, that people choose there which repositories that job and auto review work
- * on, and that they leave evaluations for auto review to run. Nothing that chats do depends on it.
+ * on, and that they leave evaluations for auto review and for the evaluator of the chats to run.
+ * Nothing that chats do depends on it.
  */
 
 import { resolve } from "node:path";
@@ -11,6 +12,7 @@ import {
   adminSettings,
   cloudRunJob,
   Database,
+  deployedEvaluator,
   PAGE_HEADERS,
   type AdminParts,
   type Browsers,
@@ -28,7 +30,7 @@ import { createWebApp, type WebApp } from "./web";
 
 /** Where requests arrive: whatever gives the service a base path strips it again. */
 export const ADMIN_PREFIX = "/admin";
-/** For each of its three parts. The chats need the database more. */
+/** For each of its parts. The chats need the database more. */
 const CONNECTIONS = 2;
 
 export interface AdminApp {
@@ -37,7 +39,7 @@ export interface AdminApp {
 }
 
 export interface AdminOptions {
-  /** Where `env` comes from. It has the name of a schema that is not among the settings of the chats. */
+  /** Where `env` comes from. It also has what is not among the settings of the chats. */
   source?: Record<string, string | undefined>;
   startJob?: StartJob;
   /** With whose access somebody looks around on GitLab. */
@@ -61,9 +63,14 @@ export function createAdminApp(
   const settings = adminSettings.parse({
     ...env,
     AF_AUTO_REVIEW_DB_SCHEMA: source.AF_AUTO_REVIEW_DB_SCHEMA || undefined,
+    AF_CHAT_EVALUATOR_DB_SCHEMA: source.AF_CHAT_EVALUATOR_DB_SCHEMA || undefined,
   });
   const database = new Database(settings, CONNECTIONS);
   const { AF_AVAILABLE_MODELS: available, AF_AUTHOR_MODEL: author } = env;
+  const evaluator = deployedEvaluator(source.AF_START_ROLES, () => ({
+    available,
+    usual: env.AF_DEFAULT_MODEL ?? author,
+  }));
   // Only on one machine is there an account of GitHub, as for the chats.
   const github = env.AF_PROFILE === "local" && env.AF_GITHUB_ENABLED ? githubBrowser() : undefined;
   const choices: AdminParts["choices"] = {
@@ -100,6 +107,7 @@ export function createAdminApp(
               return { id: userId, name: displayName };
             },
             ...(startJob && { startJob }),
+            ...(evaluator && { evaluator }),
           });
         },
         // Open pages ask every few seconds. Only what goes wrong is worth a line in the log.

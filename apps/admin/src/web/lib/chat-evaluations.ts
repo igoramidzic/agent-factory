@@ -180,11 +180,11 @@ const STOPPED: Record<ChatStop, Word> = {
 export const CHAT_OBSTACLES: Record<ChatObstacle, string> = {
   provider: "The model’s provider did not answer, even after several tries.",
   unknown_model: "The provider does not know one of the models.",
-  needs: "This machine is missing something this chat needs, such as a sandbox to run commands.",
+  needs: "Something this chat needs is missing here, such as a sandbox to run commands.",
   no_test: "This test chat no longer exists.",
   person:
     "The model that played the person did not follow its instructions, even after several tries.",
-  unknown: "Something went wrong on this machine. The evaluator’s log says what.",
+  unknown: "Something went wrong in the evaluator. Its log says what.",
 };
 
 /** One try of a test chat, or of a chat that a judge grades. */
@@ -249,7 +249,11 @@ export const shortText = ({ works, unsteady, broken, skipped, unknown }: ChatTal
   ...(unsteady
     ? [`${formatNumber(unsteady)} of these did not work each time, which can be chance.`]
     : []),
-  ...(skipped ? [`${count(skipped, "short chat")} did not fit this machine.`] : []),
+  ...(skipped
+    ? [
+        `${count(skipped, "short chat")} ${skipped === 1 ? "was" : "were"} left out, because something it takes is missing here.`,
+      ]
+    : []),
   ...(unknown ? [`${count(unknown, "short chat")} came to no result.`] : []),
 ];
 

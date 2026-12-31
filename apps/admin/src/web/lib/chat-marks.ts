@@ -38,7 +38,7 @@ function shortMark({ tally, passed }: NonNullable<Row["short"]>): Marked | null 
       }
     : {
         mark: "pass",
-        why: `Every short chat ${tally.skipped ? "that fits this machine " : ""}works.`,
+        why: `Every short chat ${tally.skipped ? "that can be held here " : ""}works.`,
       };
 }
 
