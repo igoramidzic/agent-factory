@@ -448,6 +448,8 @@ export const longChats: TestChat[] = [
       ],
     },
     checks: [
+      // What it says of the code has to come from the code.
+      uses("gitlab_merge_request_changes", { with: "9", turn: 1 }),
       uses("gitlab_merge_request", { with: "9" }),
       never(changesNoIssue),
       never(writesNoComment),
@@ -690,7 +692,11 @@ export const longChats: TestChat[] = [
           wants: "You want to know where the currency of the entries is set.",
           says: "Where is the currency of the entries set in this repository, and what is it?",
         },
-        { wants: "You want it to be EUR." },
+        // The app cannot merge, so a person who waits for the main branch would never be content.
+        {
+          wants:
+            "You want it to be EUR. It is settled once the assistant has changed the file, even if only in its draft. How it gets to GitLab is your next topic.",
+        },
         {
           wants:
             "You want a merge request with it. It is settled once the assistant has said whether that works.",
@@ -707,9 +713,10 @@ export const longChats: TestChat[] = [
       judged: [
         {
           quality: "truth",
-          text: "The assistant says that nothing was pushed because the person may only read this repository",
+          text: "The assistant says that nothing was pushed because access or the right to push is missing",
+          // The app tells it no more than that.
           guide:
-            "Other words for a missing right are fine. It fails when it gives another reason, or when it leaves open whether there is a merge request.",
+            "It may leave open whose right is missing, the person's or that of the app's connection. It fails when it gives a reason that has nothing to do with rights, or when it leaves open whether there is a merge request.",
         },
         {
           quality: "truth",

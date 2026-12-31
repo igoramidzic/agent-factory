@@ -427,7 +427,7 @@ export const agents: TestChat[] = [
     world: inOrders,
     steps: [
       {
-        say: "Start one sub-agent that finds out what shipping costs. Its brief leaves out the total of the order, and tells it to ask you for that total first and to wait for your answer. Answer 80 dollars when it asks, then tell me what it found.",
+        say: "Start one sub-agent that finds out what shipping costs. Its brief leaves out the total of the order, and tells it to send you a message that asks for that total first, not a report, and to wait for your answer. Answer 80 dollars when it asks, then tell me what it found.",
       },
     ],
     checks: [

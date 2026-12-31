@@ -37,6 +37,7 @@ function before({ works, memories = [], skills = [], gitlab, jira, index }: Worl
     connected.length
       ? `It can use ${connected.join(", ")}.`
       : "It is connected to no other system.",
+    ...(jira ? ["Jira is a shared demo board, whose only project is CODI."] : []),
     ...memories.map((memory) => `It remembers: ${memory}`),
     ...skills.map(({ name }) => `The person has the skill ${name}.`),
   ].join("\n");

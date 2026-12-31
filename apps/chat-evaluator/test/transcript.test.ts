@@ -60,6 +60,12 @@ const evidence: Evidence = {
   documents: [{ name: "Notes", text: "All" }] as Evidence["documents"],
 };
 
+it("says that Jira is a demo board, as the assistant was told", () => {
+  const told = "Jira is a shared demo board, whose only project is CODI.";
+  expect(transcriptOf(evidence, { jira: {} })).toContain(told);
+  expect(transcriptOf(evidence, {})).not.toContain(told);
+});
+
 it("has all that was said and done, and what is there afterwards", () => {
   const text = transcriptOf(evidence, {
     gitlab: true,
