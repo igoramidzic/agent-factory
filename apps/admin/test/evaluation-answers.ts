@@ -7,6 +7,7 @@ import type {
   Evaluation,
   EvaluationCase,
   EvaluationDetail,
+  EvaluationList,
   EvaluationRef,
   EvaluationRow,
   GradedFinding,
@@ -163,6 +164,20 @@ export const evaluationRow = (more: Partial<Json<EvaluationRow>> = {}): Json<Eva
   repeats: 1,
   ...more,
 });
+
+/** What still goes on, and those that are over. All of these are of one kind. */
+export const evaluationList = (
+  active: Json<EvaluationRow>[],
+  ...rows: Json<EvaluationRow>[]
+): Json<EvaluationList> => {
+  const kind = rows[0]?.kind ?? "reviews";
+  return {
+    active,
+    kind,
+    rows,
+    totals: { reviews: 0, judges: 0, [kind]: rows.length },
+  };
+};
 
 /** Two pull requests, and one of them has no bug. */
 export const evaluationDetail = (

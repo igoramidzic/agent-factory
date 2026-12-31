@@ -27,6 +27,7 @@ export function Page({
   title,
   tab = title,
   icon,
+  mark,
   within = [],
   note,
   children,
@@ -35,6 +36,8 @@ export function Page({
   /** What the tab of the browser says, where the title is not enough without what is above it. */
   tab?: string;
   icon?: ReactNode;
+  /** What kind of thing the page is about, beside its title. */
+  mark?: ReactNode;
   /** What the page is a part of, besides the pages of the navigation. */
   within?: Crumb[];
   /** What one has to know to read the page right, below all else. Most pages need none. */
@@ -47,7 +50,7 @@ export function Page({
   }, [tab]);
   return (
     <Slot value={slot}>
-      <Heading title={title} icon={icon} within={within} actions={setSlot} />
+      <Heading title={title} icon={icon} mark={mark} within={within} actions={setSlot} />
       <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 pt-5 pb-[40vh] motion-reduce:animate-none md:px-8 md:pt-6 print:block print:animate-none print:p-0">
         {children}
         {note && <p className="max-w-3xl leading-relaxed text-muted-foreground">{note}</p>}
@@ -63,11 +66,13 @@ export function Page({
 function Heading({
   title,
   icon,
+  mark,
   within,
   actions,
 }: {
   title: string;
   icon: ReactNode;
+  mark: ReactNode;
   within: Crumb[];
   /** Gets the place for the buttons. */
   actions: (slot: HTMLElement | null) => void;
@@ -94,13 +99,17 @@ function Heading({
             {(own ? place.slice(0, -1) : place).map((entry) => crumb(entry, "shrink-0"))}
             {/* What has a name of its own can be long. It gives way to the title. */}
             {within.map((entry) => crumb(entry, "min-w-16 max-w-60 shrink-[99]"))}
-            <li aria-current="page" className="min-w-0 text-foreground max-lg:basis-full">
+            <li
+              aria-current="page"
+              className="flex min-w-0 flex-wrap items-center gap-x-2 text-foreground max-lg:basis-full lg:flex-nowrap"
+            >
               <h1 className="flex items-center gap-1.5 font-semibold">
                 {icon}
                 <span title={title} className="[overflow-wrap:anywhere] lg:line-clamp-2">
                   {title}
                 </span>
               </h1>
+              {mark}
             </li>
           </ol>
         </nav>

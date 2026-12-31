@@ -40,7 +40,7 @@ async function setup(parts: Partial<AdminParts> = {}, tables = true) {
     pool,
     ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
-    list: () => admin.get<EvaluationList>("/evaluations"),
+    list: (kind = "reviews") => admin.get<EvaluationList>(`/evaluations?kind=${kind}`),
     detail: (id: string) => admin.get<EvaluationDetail>(`/evaluations/${id}`),
     runner: () => admin.get<Runner>("/evaluations/runner"),
     trials: async () =>
@@ -148,7 +148,7 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
         attempts: 0,
       });
     expect(await list()).toMatchObject({
-      total: 0,
+      totals: { reviews: 0, judges: 0 },
       rows: [],
       active: [
         {
@@ -232,7 +232,12 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     const mine = worker();
     const { ask, admin } = await setup({ worker: mine }, false);
     // Nothing is there, which is no mistake before the first one.
-    expect(await admin.get("/evaluations")).toEqual({ active: [], total: 0, rows: [] });
+    expect(await admin.get("/evaluations")).toEqual({
+      active: [],
+      kind: "reviews",
+      rows: [],
+      totals: { reviews: 0, judges: 0 },
+    });
     // The test makes no tables, so that there is nowhere to write to.
     expect((await ask("/evaluations", NEW)).status).toBe(503);
     expect(mine.prepare).toHaveBeenCalledOnce();
@@ -261,9 +266,9 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     expect((await ask("/evaluations", { ...NEW, repeats: 1 })).status).toBe(201);
     expect(mine.wake).toHaveBeenCalledOnce();
     expect(mine.prepare).not.toHaveBeenCalled();
-    const { active, total, rows } = await list();
+    const { active, rows, totals } = await list();
     expect(active.map(({ state, stopped }) => [state, stopped])).toEqual([["running", null]]);
-    expect(total).toBe(2);
+    expect(totals).toEqual({ reviews: 2, judges: 0 });
     expect(rows.map(({ state, stopped }) => [state, stopped])).toEqual([
       ["stopped", "closed"],
       ["finished", null],
@@ -400,7 +405,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       ["Something", "real"],
       ["Unsure", "unclear"],
     ]);
-    expect((await list()).rows[0]).toMatchObject({
+    expect((await list("judges")).rows[0]).toMatchObject({
       model: "small",
       effort: null,
       score: 25,
@@ -502,8 +507,44 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     for (let index = 0; index < 22; index++)
       await evaluationWith(pool, [], { name: `E${index}`, created: -index });
     const page = await get<EvaluationList>("/evaluations?skip=20");
-    expect(page.total).toBe(22);
+    expect(page.totals).toEqual({ reviews: 22, judges: 0 });
     expect(page.rows.map(({ name }) => name)).toEqual(["E20", "E21"]);
+  });
+
+  it("is listed with those of its kind, and all that still run stand together", async () => {
+    const { pool, get, ask } = await setup();
+    await settingsRow(pool);
+    const add = (name: string, kind: "reviews" | "judges", more = {}) =>
+      evaluationWith(pool, kind === "judges" ? [{ effort: null }] : [{ found: 1 }], {
+        name,
+        kind,
+        ...(kind === "judges" && { judge: null }),
+        ...more,
+      });
+    await add("R1", "reviews", { created: -3 });
+    await add("J1", "judges", { created: -2 });
+    await add("R2", "reviews", { created: -1 });
+    await evaluationWith(pool, [{ status: "queued" }], { name: "R3" });
+    await evaluationWith(pool, [{ status: "queued", effort: null }], {
+      name: "J2",
+      kind: "judges",
+      judge: null,
+      created: 1,
+    });
+    const of = async (query: string) => {
+      const { active, kind, rows, totals } = await get<EvaluationList>(`/evaluations${query}`);
+      const names = (all: { name: string }[]) => all.map(({ name }) => name);
+      expect(names(active)).toEqual(["R3", "J2"]);
+      // Each side says how many the other one has.
+      expect(totals).toEqual({ reviews: 2, judges: 1 });
+      return [kind, ...names(rows)];
+    };
+    expect(await of("")).toEqual(["reviews", "R2", "R1"]);
+    expect(await of("?kind=reviews&skip=1")).toEqual(["reviews", "R1"]);
+    expect(await of("?kind=judges")).toEqual(["judges", "J1"]);
+    // Past the last page the counts are still right.
+    expect(await of("?kind=judges&skip=20")).toEqual(["judges"]);
+    expect((await ask("/evaluations?kind=both")).status).toBe(400);
   });
 });
 

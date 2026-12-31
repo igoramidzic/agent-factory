@@ -12,6 +12,7 @@ import {
   createEvaluation,
   deleteEvaluation,
   describeEvaluation,
+  EVALUATION_KINDS,
   listEvaluations,
   NEW_EVALUATION,
   stopEvaluation,
@@ -63,9 +64,12 @@ export function evaluationsApi(
   const changed = (request: FastifyRequest, message: string, fields: Record<string, unknown>) =>
     app.log.info({ ...(who && { user: who(request).id }), ...fields }, message);
 
-  app.get("/evaluations", async ({ query }) =>
-    listEvaluations(database, { ...z.object({ skip }).parse(query), works: await works() }),
-  );
+  app.get("/evaluations", async ({ query }) => {
+    const { kind = "reviews", skip: from } = z
+      .object({ kind: oneOf(EVALUATION_KINDS), skip })
+      .parse(query);
+    return listEvaluations(database, { kind, skip: from, works: await works() });
+  });
   app.get("/evaluations/runner", () => runnerOf(database, worker));
   app.get("/evaluations/setup", async () => {
     await worker?.tell();

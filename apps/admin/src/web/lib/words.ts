@@ -14,11 +14,13 @@ import {
   ContainerIcon,
   FolderGit2Icon,
   GaugeIcon,
+  GitPullRequestIcon,
   KeyRoundIcon,
   LightbulbIcon,
   OctagonXIcon,
   PackageIcon,
   RadioTowerIcon,
+  ScaleIcon,
   ServerIcon,
   SkipForwardIcon,
   Table2Icon,
@@ -332,6 +334,15 @@ const STOPPED: Record<StopReason, Word> = {
     tone: "bad",
     text: "The provider of a model does not let this account in. Look at its key and its rights, and let this go on.",
   },
+};
+
+/** What the model of an evaluation is tried as. */
+export const EVALUATION_KINDS: Record<
+  Evaluation["kind"],
+  { label: string; all: string; icon: LucideIcon }
+> = {
+  reviews: { label: "Reviewer", all: "Reviewers", icon: GitPullRequestIcon },
+  judges: { label: "Judge", all: "Judges", icon: ScaleIcon },
 };
 
 /** How an evaluation is doing. */

@@ -5,7 +5,7 @@ import { reviewCases, type ReviewCase } from "@af/review-cases";
 import { z } from "zod";
 import type { Tokens } from "../chats";
 import type { Database, Query } from "../database";
-import { NotFound, Refused, type Listed } from "../http";
+import { NotFound, Refused } from "../http";
 import { judgedIn, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
 import { resultIn, type Handled, type ModelResult } from "./results";
 import { grouped } from "./score";
@@ -132,37 +132,52 @@ const asItIs = <T extends Evaluation>(evaluation: T, works: boolean): T =>
     : { ...evaluation, state: "stopped", stopped: evaluation.stopped ?? "closed" };
 
 /** Those that go on or wait for their turn, apart from the others, which come in pages. */
-export interface EvaluationList extends Listed<EvaluationRow> {
-  /** In the order in which they run. */
+export interface EvaluationList {
+  /** Of both kinds, in the order in which they run. */
   active: EvaluationRow[];
+  /** What the others here are. A reviewer and a judge are not measured alike. */
+  kind: EvaluationKind;
+  rows: EvaluationRow[];
+  /** How many others there are of each kind. */
+  totals: Record<EvaluationKind, number>;
 }
+
+export const EVALUATION_KINDS = ["reviews", "judges"] as const satisfies EvaluationKind[];
 
 /** `works`: whether anybody runs trials now. Without that, none goes on. */
 export async function listEvaluations(
   database: Database,
-  { skip, works }: { skip: number; works: boolean },
+  { kind, skip, works }: { kind: EvaluationKind; skip: number; works: boolean },
 ): Promise<EvaluationList> {
   return database.read("reviews", async (db) => {
-    if (!(await hasTrials(db))) return { active: [], total: 0, rows: [] };
+    const totals = { reviews: 0, judges: 0 };
+    if (!(await hasTrials(db))) return { active: [], kind, rows: [], totals };
     const all = `(SELECT ${EVALUATION} FROM ${EVALUATIONS}) e`;
     const active = works
       ? await db.query<Evaluation>(
           `SELECT * FROM ${all} WHERE state='running' ORDER BY "createdAt",id`,
         )
       : { rows: [] };
-    const past = await db.query<Evaluation & { total: number }>(
-      `SELECT *,count(*) OVER ()::int AS total FROM ${all} WHERE state<>'running' OR NOT $2::boolean
-       ORDER BY "createdAt" DESC,id LIMIT ${LIST} OFFSET $1`,
-      [skip, works],
+    const over = "(state<>'running' OR NOT $1::boolean)";
+    const counts = await db.query<{ kind: EvaluationKind; count: number }>(
+      `SELECT kind,count(*)::int AS count FROM ${all} WHERE ${over} GROUP BY kind`,
+      [works],
+    );
+    for (const { kind, count } of counts.rows) totals[kind] = count;
+    const past = await db.query<Evaluation>(
+      `SELECT * FROM ${all} WHERE ${over} AND kind=$2
+       ORDER BY "createdAt" DESC,id LIMIT ${LIST} OFFSET $3`,
+      [works, kind, skip],
     );
     const rows = await summed(db, [
       ...active.rows,
-      ...past.rows.map(({ total: _, ...evaluation }) => asItIs(evaluation, works)),
+      ...past.rows.map((evaluation) => asItIs(evaluation, works)),
     ]);
     return {
       active: rows.slice(0, active.rows.length),
-      total: past.rows[0]?.total ?? 0,
+      kind,
       rows: rows.slice(active.rows.length),
+      totals,
     };
   });
 }
@@ -265,7 +280,7 @@ export async function describeEvaluation(
 const tokenLimit = z.int().min(1).max(1e12).nullable();
 export const NEW_EVALUATION = z.strictObject({
   name: z.string().trim().max(120),
-  kind: z.enum(["reviews", "judges"]),
+  kind: z.enum(EVALUATION_KINDS),
   model: z.string().min(1).max(200),
   /** Null for a judge, which always thinks as much. */
   effort: z.enum(EFFORTS).nullable(),

@@ -5,6 +5,7 @@ import { modelName } from "@af/core/model-name";
 import {
   formatRate,
   InstructionsLink,
+  KindLabel,
   Progress,
   RunnerNotice,
   useRunner,
@@ -45,7 +46,10 @@ export function EvaluationPage() {
     { every: (last) => (last?.state === "running" ? LIVE_MS : 6 * LIVE_MS), keep: false },
   );
   return (
-    <Page title={query.data ? titleOf(query.data) : "An evaluation"}>
+    <Page
+      title={query.data ? titleOf(query.data) : "An evaluation"}
+      mark={query.data && <KindLabel kind={query.data.kind} />}
+    >
       <Loaded query={query} single>
         {(evaluation) => <Evaluation evaluation={evaluation} />}
       </Loaded>

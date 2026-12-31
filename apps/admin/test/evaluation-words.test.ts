@@ -35,12 +35,11 @@ describe("the name of a model", () => {
   });
 
   it("makes the title of an evaluation that has none", () => {
-    const title = (kind: "reviews" | "judges", more = {}) =>
-      evaluations.titleOf({ name: "", kind, ...high, ...more });
+    const title = (more = {}) => evaluations.titleOf({ name: "", ...high, ...more });
     // Nothing stands beside it to tell the effort from, so that is always there.
-    expect(title("reviews")).toBe("Claude Opus 5.6 (high)");
-    expect(title("judges", { effort: null })).toBe("Judge: Claude Opus 5.6");
-    expect(title("judges", { name: "Mine" })).toBe("Mine");
+    expect(title()).toBe("Claude Opus 5.6 (high)");
+    expect(title({ effort: null })).toBe("Claude Opus 5.6");
+    expect(title({ name: "Mine" })).toBe("Mine");
   });
 
   it("is in what an evaluation takes in, unless that is its title", () => {

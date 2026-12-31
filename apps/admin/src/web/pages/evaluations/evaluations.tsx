@@ -1,9 +1,10 @@
 import { PlusIcon } from "lucide-react";
 import { Link } from "react-router";
-import type { EvaluationList, EvaluationRow } from "@af/admin-api";
+import type { EvaluationKind, EvaluationList, EvaluationRow } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { ROW_LINK } from "@/components/code";
-import { Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
-import { Paged } from "@/components/filters";
+import { KindLabel, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
+import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel, Section, Actions } from "@/components/page";
 import { RunningCard } from "@/components/running-card";
@@ -17,7 +18,7 @@ import { useFilters } from "@/lib/filters";
 import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { evaluationWord } from "@/lib/words";
+import { EVALUATION_KINDS, evaluationWord } from "@/lib/words";
 import { StopButton } from "./actions";
 
 type Evaluation = Json<EvaluationRow>;
@@ -25,13 +26,22 @@ type Evaluation = Json<EvaluationRow>;
 /** Evaluations on one page. Each has many trials, so the server hands out fewer than of other rows. */
 const LIST = 20;
 
+const KINDS: EvaluationKind[] = ["reviews", "judges"];
+const NONE: Record<EvaluationKind, string> = {
+  reviews: "No evaluation of a reviewer has ended yet.",
+  judges: "No evaluation of a judge has ended yet.",
+};
+/** What came out of one. That of a judge says how many of the known grades it gave as well. */
+const MEASURE: Record<EvaluationKind, string> = { reviews: "Score", judges: "Grades right" };
+
 export function EvaluationsPage() {
   const filters = useFilters();
   const { data: runner } = useRunner();
   const possible = runner?.state !== "off" && runner?.state !== "new";
+  const chosen: EvaluationKind = filters.get("kind") === "judges" ? "judges" : "reviews";
   const query = useApi<EvaluationList>(
     "/evaluations",
-    { skip: (filters.page - 1) * LIST },
+    { kind: chosen, skip: (filters.page - 1) * LIST },
     { every: (last) => (last?.active.length ? LIVE_MS : 6 * LIVE_MS) },
   );
   return (
@@ -48,8 +58,8 @@ export function EvaluationsPage() {
       </Actions>
       <RunnerNotice />
       <Loaded query={query}>
-        {({ active, total, rows }) => {
-          if (!active.length && !total) return <First />;
+        {({ active, kind, rows, totals }) => {
+          if (!active.length && !totals.reviews && !totals.judges) return <First />;
           const queued = active.filter(isQueued);
           const running = active.filter((one) => !isQueued(one));
           return (
@@ -66,15 +76,30 @@ export function EvaluationsPage() {
                   <Queue evaluations={queued} />
                 </Section>
               )}
-              <Section title={<Counted count={total}>Past evaluations</Counted>}>
+              <Section
+                title="Past evaluations"
+                actions={
+                  <Choice
+                    filters={filters}
+                    name="kind"
+                    label="What the models were tried as"
+                    options={KINDS.map((kind) => ({
+                      value: kind,
+                      label: EVALUATION_KINDS[kind].all,
+                      count: totals[kind],
+                    }))}
+                  />
+                }
+              >
                 <Paged
                   filters={filters}
-                  total={total}
+                  total={totals[kind]}
                   size={LIST}
                   shown={rows.length}
-                  none={<Nothing>None has ended yet.</Nothing>}
+                  none={<Nothing>{NONE[kind]}</Nothing>}
                 >
-                  <Past evaluations={rows} />
+                  {/* While the other kind loads, these are still those of the one before. */}
+                  <Past kind={kind} evaluations={rows} />
                 </Paged>
               </Section>
             </>
@@ -105,6 +130,7 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
     <RunningCard
       to={to.evaluation(evaluation.id)}
       title={titleOf(evaluation)}
+      mark={<KindLabel kind={evaluation.kind} />}
       about={
         <>
           {sizeOf(evaluation)}. Started <Started evaluation={evaluation} />
@@ -116,7 +142,7 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
     >
       {evaluation.score !== null && (
         <p className="border-t pt-3 text-muted-foreground">
-          Score so far: <ScoreOf evaluation={evaluation} />
+          {MEASURE[evaluation.kind]} so far: <ScoreOf evaluation={evaluation} />
         </p>
       )}
     </RunningCard>
@@ -134,12 +160,15 @@ const Queue = ({ evaluations }: { evaluations: Evaluation[] }) => (
         >
           <span className="w-4 text-right text-muted-foreground tabular-nums">{index + 1}</span>
           <div className="min-w-0 flex-1">
-            <Link
-              to={to.evaluation(evaluation.id)}
-              className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
-            >
-              {titleOf(evaluation)}
-            </Link>
+            <div className="flex flex-wrap items-center gap-x-2">
+              <Link
+                to={to.evaluation(evaluation.id)}
+                className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
+              >
+                {titleOf(evaluation)}
+              </Link>
+              <KindLabel kind={evaluation.kind} />
+            </div>
             <p className="text-muted-foreground">{sizeOf(evaluation)}</p>
           </div>
           <p className="text-right text-muted-foreground max-sm:hidden">
@@ -152,13 +181,14 @@ const Queue = ({ evaluations }: { evaluations: Evaluation[] }) => (
   </Panel>
 );
 
-const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
+const Past = ({ kind, evaluations }: { kind: EvaluationKind; evaluations: Evaluation[] }) => (
   <Table>
     <Head>
       <Row>
         <Column>Evaluation</Column>
         <Column>State</Column>
-        <Column className={cn(NUMBER, "max-md:hidden")}>Score</Column>
+        <Column className={cn(NUMBER, "max-md:hidden")}>{MEASURE[kind]}</Column>
+        {kind === "reviews" && <Column className="max-md:hidden">Judge</Column>}
         <Column className={cn(NUMBER, "max-lg:hidden")}>Tokens</Column>
         <Column className="max-sm:hidden">Started</Column>
       </Row>
@@ -176,7 +206,8 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
             </Link>
             <p className="text-muted-foreground">{sizeOf(row)}</p>
             <p className="text-muted-foreground md:hidden">
-              Score: <ScoreOf evaluation={row} />
+              {MEASURE[kind]}: <ScoreOf evaluation={row} />
+              {row.judge && `, graded by ${modelName(row.judge)}`}
             </p>
           </Cell>
           <Cell>
@@ -186,6 +217,9 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
           <Cell className={cn(NUMBER, "max-md:hidden")}>
             <ScoreOf evaluation={row} />
           </Cell>
+          {kind === "reviews" && (
+            <Cell className="max-md:hidden">{row.judge && modelName(row.judge)}</Cell>
+          )}
           <Cell className={cn(NUMBER, "max-lg:hidden")}>{formatShort(row.used)}</Cell>
           <Cell className="text-muted-foreground max-sm:hidden">
             <Ago at={row.createdAt} />
@@ -209,10 +243,10 @@ function Done({ evaluation: { trials, state } }: { evaluation: Evaluation }) {
 }
 
 /** Where only the size of a change was tried there is no score, and that is what it says instead. */
-const ScoreOf = ({ evaluation: { score, handles } }: { evaluation: Evaluation }) => (
+const ScoreOf = ({ evaluation: { kind, score, handles } }: { evaluation: Evaluation }) => (
   <span className="whitespace-nowrap text-foreground tabular-nums">
     {score !== null ? (
-      Math.round(score)
+      `${Math.round(score)}${kind === "judges" ? "%" : ""}`
     ) : handles ? (
       handledIn(handles)
     ) : (

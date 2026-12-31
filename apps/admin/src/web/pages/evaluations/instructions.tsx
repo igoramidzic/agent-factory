@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { InstructionsFor, InstructionsVersion } from "@af/admin-api";
 import { LINK } from "@/components/code";
-import { InstructionsLink, VersionId } from "@/components/evaluation-bits";
+import { InstructionsLink, KindLabel, VersionId } from "@/components/evaluation-bits";
 import { Choice, FilterRow, optionsOf } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel } from "@/components/page";
@@ -126,10 +126,12 @@ export function Tried({
   return (
     <ul className="grid gap-0.5">
       {shown.map((evaluation) => (
-        <li key={evaluation.id}>
+        <li key={evaluation.id} className="flex flex-wrap items-center gap-x-2">
           <Link to={to.evaluation(evaluation.id)} className={LINK}>
             {titleOf(evaluation)}
           </Link>
+          {/* What a judge is told is in the evaluations of both kinds. */}
+          {evaluation.kind === "judges" && <KindLabel kind="judges" />}
         </li>
       ))}
       {evaluations.length > shown.length && (

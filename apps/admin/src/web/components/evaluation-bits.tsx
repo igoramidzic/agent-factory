@@ -1,7 +1,15 @@
 /** Parts that several pages about evaluations show. */
 
 import { Link } from "react-router";
-import type { Contender, EvaluationState, Runner, Score, Share, TrialStatus } from "@af/admin-api";
+import type {
+  Contender,
+  EvaluationKind,
+  EvaluationState,
+  Runner,
+  Score,
+  Share,
+  TrialStatus,
+} from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
 import { LINK, ROW_LINK } from "@/components/code";
 import { Panel } from "@/components/page";
@@ -13,6 +21,7 @@ import { formatNumber, formatShare } from "@/lib/format";
 import { useVersionNames } from "@/lib/instructions";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { EVALUATION_KINDS } from "@/lib/words";
 
 /** A model that takes part, with how much it thinks. */
 export function ContenderName({
@@ -35,6 +44,17 @@ export function ContenderName({
           {[effort, used && "in use"].filter(Boolean).join(", ")}
         </span>
       )}
+    </span>
+  );
+}
+
+/** Whether a model is tried as a reviewer or as a judge, beside the name of its evaluation. */
+export function KindLabel({ kind }: { kind: EvaluationKind }) {
+  const { label, icon: Icon } = EVALUATION_KINDS[kind];
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[0.75rem] font-normal whitespace-nowrap text-muted-foreground">
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      {label}
     </span>
   );
 }

@@ -240,7 +240,7 @@ function Form({
                 maxLength={120}
                 autoComplete="off"
                 className="bg-card"
-                placeholder={contender ? titleOf({ name: "", kind, ...contender }) : undefined}
+                placeholder={contender ? titleOf({ name: "", ...contender }) : undefined}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />

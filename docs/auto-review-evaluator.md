@@ -23,7 +23,9 @@ Then choose the model, who grades its findings and how thoroughly to test, and s
 | Tries          | A model does not say the same twice. With one try on all pull requests, two evaluations have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                              |
 | Token limit    | Nothing more starts once the evaluation has used this many. What runs already still ends, so with many at once it can use clearly more. It can go on later                                                                                                                                                                                                                                  |
 
-The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue. Both can be stopped there.
+The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue, each marked as **Reviewer** or **Judge**. Both can be stopped there.
+
+Below those are the past ones. Switch between **Reviewers** and **Judges**, since the two are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
 
 **On your machine** the admin app runs them in a process of its own, 32 at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says, up to 100. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
 

@@ -52,13 +52,9 @@ export function namesOf(contenders: Contender[]): (contender: Contender) => stri
 export const calledAlone = ({ model, effort }: Contender): string =>
   effort ? `${modelName(model)} (${effort})` : modelName(model);
 
-type Named = Contender & Pick<EvaluationRow, "name" | "kind">;
-
 /** An evaluation without a name of its own is called after its model. */
-export function titleOf({ name, kind, ...contender }: Named): string {
-  if (name) return name;
-  return `${kind === "judges" ? "Judge: " : ""}${calledAlone(contender)}`;
-}
+export const titleOf = ({ name, ...contender }: Contender & { name: string }): string =>
+  name || calledAlone(contender);
 
 /** What it takes in: "Claude Opus 5.6 (low), 30 pull requests, 2 tries each". */
 export const sizeOf = ({

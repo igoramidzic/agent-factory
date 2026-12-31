@@ -40,6 +40,7 @@ export function Bar({
 export function RunningCard({
   to,
   title,
+  mark,
   about,
   over,
   all,
@@ -48,6 +49,8 @@ export function RunningCard({
 }: {
   to: string;
   title: string;
+  /** What kind of thing it is, beside its title. */
+  mark?: ReactNode;
   about: ReactNode;
   over: number;
   all: number;
@@ -59,14 +62,17 @@ export function RunningCard({
     <Panel className="grid grid-cols-[minmax(0,1fr)] gap-4 border-l-2 border-info p-4 max-md:[border-inline:0]">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="grid min-w-0 gap-0.5">
-          <h3 className="text-sm font-medium [overflow-wrap:anywhere]">
-            <Link
-              to={to}
-              className="underline-offset-4 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {title}
-            </Link>
-          </h3>
+          <div className="flex flex-wrap items-center gap-x-2">
+            <h3 className="text-sm font-medium [overflow-wrap:anywhere]">
+              <Link
+                to={to}
+                className="underline-offset-4 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {title}
+              </Link>
+            </h3>
+            {mark}
+          </div>
           <p className="text-muted-foreground">{about}</p>
         </div>
         {actions}
