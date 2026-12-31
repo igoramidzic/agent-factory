@@ -692,11 +692,16 @@ describe("one try of a test chat", () => {
     expect(checks[0]).toMatch(/Does not hold: Pushes nothing, each time.*Pushed fix/);
     await turnTo(user, "Details");
     expect(screen.queryByRole("heading", { name: "What was there afterwards" })).toBeNull();
-    expect(
-      screen
-        .getAllByRole("link", { name: "Before the change" })
-        .some((link) => link.getAttribute("href") === "/chats/evaluations/r1"),
-    ).toBe(true);
+    // The evaluation is further up than the page right above, so the menu has it.
+    await user.click(button("Pages further up"));
+    expect(screen.getAllByRole("menuitem").map(said)).toEqual([
+      "Chats",
+      "Evaluator",
+      "Before the change",
+    ]);
+    expect(screen.getByRole("menuitem", { name: "Before the change" }).getAttribute("href")).toBe(
+      "/chats/evaluations/r1",
+    );
   });
 
   it("shows what a judge made of a chat whose grade is known", async () => {

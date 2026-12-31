@@ -299,6 +299,8 @@ describe("the evaluations", () => {
     expect(current().map(({ textContent }) => textContent)).toEqual(["Models"]);
     const way = screen.getByRole("navigation", { name: "Breadcrumbs" });
     expect(said(way)).toBe("Auto reviewEvaluatorModels");
+    // Three fit, so nothing is put away.
+    expect(within(way).queryByRole("button")).toBeNull();
   });
 });
 
@@ -694,7 +696,12 @@ describe("an evaluation", () => {
   it("with a judge has its mistakes on a page, a line each until one is opened", async () => {
     const { user } = visit(`${at}/mistakes`, { "/evaluations/e1": judging() });
     const main = within(await screen.findByRole("main"));
-    const lines = () => main.getAllByRole("button", { expanded: false }).map(said);
+    const lines = () =>
+      main
+        .getAllByRole("button", { expanded: false })
+        // The menu of the pages further up is no line.
+        .filter((button) => !button.ariaHasPopup)
+        .map(said);
     await waitFor(() => expect(lines()).toHaveLength(3));
     expect(lines()[0]).toBe(
       "total is wrongChange shop/aThe judge said: Right, not plantedThe right grade: False alarm",
@@ -722,6 +729,12 @@ describe("an evaluation", () => {
     );
     const way = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
     expect(way.getByRole("link", { name: "Claude Haiku 5.5" }).getAttribute("href")).toBe(at);
+    // Only the page right above is named. The menu before it has the rest.
+    expect(way.getAllByRole("link").map(said)).toEqual(["Claude Haiku 5.5"]);
+    await user.click(way.getByRole("button", { name: "Pages further up" }));
+    expect(screen.getAllByRole("menuitem").map(said)).toEqual(["Auto review", "Evaluator"]);
+    await user.click(screen.getByRole("menuitem", { name: "Evaluator" }));
+    expect(where()).toBe("/reviews/evaluations");
   });
 
   it.each([at, `${at}/mistakes`])("with a judge that made no mistake says so: %s", async (page) => {

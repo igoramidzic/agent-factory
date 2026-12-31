@@ -1,7 +1,14 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { placeOf } from "@/lib/places";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +16,12 @@ export interface Crumb {
   label: string;
   to: string;
 }
+
+/**
+ * How many pages above its own fit beside the title. Of more, only the last is named, and a menu
+ * has the others. So the menu never has just one.
+ */
+const ABOVE = 2;
 
 /** Where the title is, there is room for buttons. */
 const Slot = createContext<HTMLElement | null>(null);
@@ -61,7 +74,8 @@ export function Page({
 
 /**
  * The title of the page, at the end of the way that leads to it from its part. It stays in view
- * where there is room for that. On a phone the way has a line of its own.
+ * where there is room for that. On a phone the way has a line of its own. Of a long way only the
+ * last page is named, and a menu has the rest.
  */
 function Heading({
   title,
@@ -80,7 +94,16 @@ function Heading({
   const { pathname } = useLocation();
   const place = placeOf(pathname);
   const own = place.at(-1)?.to === pathname;
-  const crumb = ({ label, to }: Crumb, className: string) => (
+  const way = [
+    ...(own ? place.slice(0, -1) : place).map((entry) => ({ ...entry, className: "shrink-0" })),
+    // What has a name of its own can be long.
+    ...within.map((entry) => ({
+      ...entry,
+      className: "max-w-60 shrink-0 lg:max-w-40 xl:max-w-60",
+    })),
+  ];
+  const hidden = way.length > ABOVE ? way.slice(0, -1) : [];
+  const crumb = ({ label, to, className }: (typeof way)[number]) => (
     <li key={to} className={cn("flex items-center gap-1.5", className)}>
       <Link
         to={to}
@@ -96,9 +119,26 @@ function Heading({
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:px-8 lg:h-11 lg:flex-nowrap lg:py-0">
         <nav aria-label="Breadcrumbs" className="min-w-0 grow basis-44">
           <ol className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-muted-foreground lg:flex-nowrap">
-            {(own ? place.slice(0, -1) : place).map((entry) => crumb(entry, "shrink-0"))}
-            {/* What has a name of its own can be long. It gives way to the title. */}
-            {within.map((entry) => crumb(entry, "min-w-16 max-w-60 shrink-[99]"))}
+            {hidden.length > 0 && (
+              <li className="flex shrink-0 items-center gap-1.5">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-xs" aria-label="Pages further up">
+                      <EllipsisIcon />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    {hidden.map(({ label, to }) => (
+                      <DropdownMenuItem key={to} asChild>
+                        <Link to={to}>{label}</Link>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              </li>
+            )}
+            {way.slice(hidden.length).map(crumb)}
             <li
               aria-current="page"
               className="flex min-w-0 flex-wrap items-center gap-x-2 text-foreground max-lg:basis-full lg:flex-nowrap"
