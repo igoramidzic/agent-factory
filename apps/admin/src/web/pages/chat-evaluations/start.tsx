@@ -82,12 +82,12 @@ function Takes({
     <p className="text-muted-foreground">
       {unknown ? (
         <>
-          Its cost is not known yet
+          The cost is not known yet
           <span className="max-sm:hidden">
             , because{" "}
             {unknown === tests.length
-              ? "none of its chats was held before"
-              : `${formatNumber(unknown)} of its ${count(tests.length, "chat")} ${unknown === 1 ? "was" : "were"} never held before`}
+              ? "none of these chats has run before"
+              : `${formatNumber(unknown)} of these ${count(tests.length, "chat")} ${unknown === 1 ? "has" : "have"} not run before`}
           </span>
           .
         </>

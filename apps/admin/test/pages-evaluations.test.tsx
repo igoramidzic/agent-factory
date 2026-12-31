@@ -1439,7 +1439,9 @@ describe("a new evaluation", () => {
     );
     // It is the judge as well, which nobody should overlook.
     expect(
-      screen.getByText("It is also the reviewer, so it grades its own findings."),
+      screen.getByText(
+        "This model is also the reviewer, so it would grade its own work and may be too kind.",
+      ),
     ).toBeTruthy();
 
     // The list of pull requests is only there for whoever wants to choose.
@@ -1464,7 +1466,11 @@ describe("a new evaluation", () => {
       /anthropic, the usual judge$/,
     );
     await user.click(judge(modelName(SONNET.model)));
-    expect(screen.getByText("Its scores cannot be compared with the usual ones.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This is not the usual judge, so you cannot fairly compare its scores with earlier ones.",
+      ),
+    ).toBeTruthy();
     const limit = screen.getByRole("textbox", { name: "Token limit" });
     await user.type(limit, "x");
     expect(status()).toBe("The token limit is not a number.");
@@ -1608,12 +1614,16 @@ describe("a new evaluation", () => {
     const chosen = screen.getAllByRole("checkbox", { name: /^infrastructure \d/, checked: true });
     expect(chosen.filter((box) => said(box.closest("label")!).includes("no bug"))).toHaveLength(1);
 
-    const warning = /^It is also the reviewer/;
+    const warning = /^This model is also the reviewer/;
     expect(screen.queryByText(warning)).toBeNull();
     // Its line is always there, so that nothing on the page moves.
-    expect(screen.getByText(/^Keep the same judge/)).toBeTruthy();
+    expect(screen.getByText(/^Use the same judge/)).toBeTruthy();
     await user.click(judge(modelName(SONNET.model)));
-    expect(screen.getByText("It grades itself, and scores cannot be compared.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This model would grade its own work, and you cannot fairly compare its scores with earlier ones.",
+      ),
+    ).toBeTruthy();
     await user.click(judge(modelName(OPUS.model)));
     await user.click(reviewer(modelName(OPUS.model)));
     expect(screen.getByText(warning)).toBeTruthy();

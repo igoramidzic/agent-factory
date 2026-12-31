@@ -68,10 +68,10 @@ export function ChatComparePage() {
 const None = () => (
   <Panel className="grid justify-items-start gap-4 p-4 md:p-6">
     <div className="grid gap-1">
-      <h2 className="text-sm font-medium">There are no two evaluations yet</h2>
+      <h2 className="text-sm font-medium">You need two evaluations to compare</h2>
       <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        An evaluation tries one model. With another one, such as of another model or after a change
-        of the app, the two can be compared here.
+        Here you can compare two evaluations, for example of two models, or from before and after a
+        change to the app.
       </p>
     </div>
     <Button asChild>
@@ -84,11 +84,11 @@ const None = () => (
 const NoOther = ({ like }: { like: string | null }) => (
   <Panel className="grid justify-items-start gap-4 p-4 md:p-6">
     <div className="grid gap-1">
-      <h2 className="text-sm font-medium">No other evaluation goes with this one</h2>
+      <h2 className="text-sm font-medium">Nothing to compare this one with yet</h2>
       <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        It takes one that has held at least five of the same test chats, with the same models as the
-        person and the judge. Start one like it with another model, or choose one above to see its
-        numbers beside these.
+        A fair comparison needs another evaluation with at least five of the same test chats and the
+        same models for the person and the judge. Start one like it with another model, or choose
+        any evaluation above to see the numbers side by side.
       </p>
     </div>
     <Button asChild>

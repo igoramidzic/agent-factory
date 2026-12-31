@@ -63,6 +63,7 @@ export const chatSizeOf = (
     ...(row.tries > 1 ? [`${row.tries} tries each`] : []),
   ].join(", ");
 
+const RUNNING: Word = { label: "Running", icon: ActivityIcon, tone: "busy" };
 const STANDINGS: Record<ChatStanding, Word> = {
   works: { label: "Works", icon: CircleCheckIcon, tone: "good" },
   unsteady: { label: "Works, not each time", icon: WavesIcon, tone: "warn" },
@@ -80,6 +81,59 @@ const LONG_STANDINGS: Record<ChatStanding, Word> = {
 };
 export const standingWord = ({ state, long }: Pick<ChatRow, "state" | "long">): Word =>
   (long ? LONG_STANDINGS : STANDINGS)[state];
+
+/** The same while it goes on: whether it is being held right now. */
+export const rowWord = (row: Pick<ChatRow, "state" | "long" | "tries">): Word => {
+  if (row.state !== "open") return standingWord(row);
+  if (row.tries.some(({ status }) => status === "running")) return RUNNING;
+  const { icon, tone } = STANDINGS.open;
+  return row.tries.every(({ status }) => status === "queued")
+    ? { label: "Waits", icon, tone }
+    : STANDINGS.open;
+};
+
+/** How many of several things are right, and what is with the others. The worst of them marks it. */
+function sumOf(right: number, all: number, verb: string, others: [number, string, Word][]): Word {
+  const some = others.filter(([many]) => many);
+  const worst = some[0]?.[2];
+  return {
+    label: [
+      right === all
+        ? `All ${formatNumber(all)} ${verb}`
+        : `${formatNumber(right)} of ${formatNumber(all)} ${verb}`,
+      ...some.map(([many, what]) => `${formatNumber(many)} ${what}`),
+    ].join(", "),
+    icon: worst?.icon ?? STANDINGS.works.icon,
+    tone: worst?.tone ?? "good",
+  };
+}
+
+/** What came of several test chats that belong together. */
+export function areaWord(rows: ChatRow[]): Word {
+  const words = rows.map(rowWord);
+  const of = (state: ChatStanding) => rows.filter((row) => row.state === state).length;
+  if (of("skipped") === rows.length) return STANDINGS.skipped;
+  const running = words.includes(RUNNING);
+  if (!running && of("open") === rows.length) return words[0]!;
+  const long = rows.some((row) => row.long);
+  return sumOf(of("works"), rows.length, long ? "done right" : "work", [
+    [of("broken"), long ? "not right" : "broken", STANDINGS.broken],
+    [of("unsteady"), "not each time", STANDINGS.unsteady],
+    [of("unknown"), "without a result", STANDINGS.unknown],
+    [of("open"), "to go", running ? RUNNING : STANDINGS.open],
+    [of("skipped"), "left out", STANDINGS.skipped],
+  ]);
+}
+
+/** What came of the tools that the agent was to use. */
+export function toolsWord(tools: Pick<ChatTool, "state">[]): Word {
+  const of = (which: ChatTool["state"]) => tools.filter(({ state }) => state === which).length;
+  return sumOf(of("works"), tools.length, "answered", [
+    [of("fails"), "failed each time", TOOL_WORDS.fails],
+    [of("unused"), "not called", TOOL_WORDS.unused],
+    [of("open"), "to go", STANDINGS.open],
+  ]);
+}
 
 export const TOOL_WORDS: Record<ChatTool["state"], Word> = {
   works: { label: "Answered", icon: CheckIcon, tone: "good" },
@@ -101,35 +155,36 @@ const STOPPED: Record<ChatStop, Word> = {
     label: "Stopped",
     icon: BanIcon,
     tone: "quiet",
-    text: "Somebody stopped it. The rest can go on at any time.",
+    text: "Somebody stopped it. You can continue at any time.",
   },
   closed: {
     label: "Stopped",
     icon: UnplugIcon,
     tone: "quiet",
-    text: "Whatever ran it was closed. The rest can go on at any time.",
+    text: "The program that ran it was closed. You can continue at any time.",
   },
   limit: {
     label: "Provider’s limit reached",
     icon: CircleAlertIcon,
     tone: "bad",
-    text: "The account of a model’s provider has used up what it may. Raise the limit there, or wait until it begins anew, and let this go on.",
+    text: "The account at the model’s provider has reached its limit. Raise the limit or wait until it resets, then choose Go on.",
   },
   key: {
     label: "Provider refused the key",
     icon: KeyRoundIcon,
     tone: "bad",
-    text: "The provider of a model does not let this account in. Look at its key and its rights, and let this go on.",
+    text: "The model’s provider rejected the key. Check the key and what it may access, then choose Go on.",
   },
 };
 
 export const CHAT_OBSTACLES: Record<ChatObstacle, string> = {
-  provider: "The provider of a model did not answer, also not on later tries.",
+  provider: "The model’s provider did not answer, even after several tries.",
   unknown_model: "The provider does not know one of the models.",
-  needs: "This machine lacks something that it needs, such as a sandbox for commands.",
-  no_test: "This test chat is not there any more.",
-  person: "The model that played the person did not keep to its brief, also not on later tries.",
-  unknown: "Something on this machine kept it from running. The log of the evaluator says what.",
+  needs: "This machine is missing something this chat needs, such as a sandbox to run commands.",
+  no_test: "This test chat no longer exists.",
+  person:
+    "The model that played the person did not follow its instructions, even after several tries.",
+  unknown: "Something went wrong on this machine. The evaluator’s log says what.",
 };
 
 /** One try of a test chat, or of a chat that a judge grades. */
@@ -140,7 +195,7 @@ export function tryWord({
   unclear,
 }: Pick<ChatTry, "status" | "right" | "reason" | "unclear">): Word {
   if (status === "queued") return { label: "Waits", icon: Clock3Icon, tone: "quiet" };
-  if (status === "running") return { label: "Running", icon: ActivityIcon, tone: "busy" };
+  if (status === "running") return RUNNING;
   if (status === "failed") return STANDINGS[reason === "needs" ? "skipped" : "unknown"];
   if (!right) return { label: "Not right", icon: OctagonXIcon, tone: "bad" };
   return unclear
@@ -159,7 +214,7 @@ export function chatWord({ state, stopped }: Pick<ChatEvaluation, "state" | "sto
         tone: "busy",
         text: "What runs now ends within half a minute.",
       }
-    : { label: "Running", icon: ActivityIcon, tone: "busy" };
+    : RUNNING;
 }
 
 /** Whether everything works, as far as the short chats tell. */

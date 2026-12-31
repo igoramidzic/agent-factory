@@ -27,6 +27,7 @@ import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { BrokenRunner, JudgeLabel, StopButton } from "./frame";
+import { MarkBox } from "./mark";
 
 type Evaluation = Json<ChatEvaluationRow>;
 
@@ -129,11 +130,12 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
     <Head>
       <Row>
         <Column>Evaluation</Column>
+        <Column>Result</Column>
         <Column className="max-md:hidden">Long chats</Column>
         <Column className="max-md:hidden">Short chats</Column>
         <Column>State</Column>
-        <Column className="max-xl:hidden">Judge</Column>
-        <Column className={cn(NUMBER, "max-lg:hidden")}>Cost</Column>
+        <Column className="max-2xl:hidden">Judge</Column>
+        <Column className={cn(NUMBER, "max-xl:hidden")}>Cost</Column>
         <Column className="max-sm:hidden">Started</Column>
       </Row>
     </Head>
@@ -155,6 +157,9 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
               </div>
               <p className="text-muted-foreground">{chatSizeOf(row)}</p>
               <p className="text-muted-foreground tabular-nums md:hidden">{soFar(row)}</p>
+            </Cell>
+            <Cell>
+              <MarkBox evaluation={row} />
             </Cell>
             {kind === "judges" ? (
               <Cell colSpan={2} className="max-md:hidden">
@@ -178,8 +183,8 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
                 </p>
               )}
             </Cell>
-            <Cell className="max-xl:hidden">{judge ? modelName(judge) : "–"}</Cell>
-            <Cell className={cn(NUMBER, "max-lg:hidden")}>
+            <Cell className="max-2xl:hidden">{judge ? modelName(judge) : "–"}</Cell>
+            <Cell className={cn(NUMBER, "max-xl:hidden")}>
               <CostOf parts={costParts(row, use)} lost={lost} />
             </Cell>
             <Cell className="text-muted-foreground max-sm:hidden">
@@ -242,9 +247,9 @@ const First = () => (
     <div className="grid gap-1">
       <h2 className="text-sm font-medium">There is no evaluation yet</h2>
       <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        A model answers in test chats as in any other. Short ones show whether every tool works. In
-        long ones, another model plays a person who works on something, and a judge grades what came
-        of it. Nothing reaches a real GitLab or Jira.
+        An evaluation runs test chats with a model of your choice. Short chats check that every tool
+        works. In long chats, a second model plays the person, and a judge grades the result.
+        Nothing reaches a real GitLab or Jira.
       </p>
     </div>
     <Button asChild>

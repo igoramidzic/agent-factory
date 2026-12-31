@@ -22,8 +22,7 @@ export function ToolList({ tools }: { tools: Tool[] }) {
   const [elsewhere, never] = [left.filter(({ note }) => !note), left.filter(({ note }) => note)];
   return (
     <Section
-      title="Tools"
-      description={`${reached} of the ${count(mine.length, "tool")} that the agent was to use answered.`}
+      title={`${reached} of the ${count(mine.length, "tool")} that the agent was to use answered`}
     >
       <Panel>
         <dl className="divide-y">

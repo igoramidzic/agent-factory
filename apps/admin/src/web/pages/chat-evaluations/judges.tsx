@@ -53,7 +53,7 @@ export function ChatJudgeTable({
               <Cell className="min-w-40">
                 <Model model={model} among={judges.map(({ model }) => model)} />
                 {current && model === inUse && <p className="text-muted-foreground">in use</p>}
-                {!current && <p className="text-warning">told something else then</p>}
+                {!current && <p className="text-warning">had different instructions</p>}
               </Cell>
               <Cell>
                 <ShareOf share={result.pairs} />

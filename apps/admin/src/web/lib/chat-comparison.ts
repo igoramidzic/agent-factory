@@ -73,7 +73,7 @@ function differenceIn(one: ChatMeasured): ReportCell {
 const UNKNOWN: Record<NonNullable<Data["unknown"]>, string> = {
   running: "Not all test chats of the two are over yet.",
   graded:
-    "The person was played or the chats were graded by another model, or they were told something else. Run both with the same ones.",
+    "These two used a different model for the person or the judge, or gave them different instructions. For a fair comparison, use the same ones in both.",
   few: "The two have too few long chats in common. It takes at least five.",
   gaps: "Too many long chats have no result, for reasons that say nothing about the agent. Let these run again first.",
 };

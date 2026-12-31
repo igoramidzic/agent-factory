@@ -172,8 +172,8 @@ describe("a new evaluation of the chats", () => {
     expect(card("Who plays the person?", SLOW_NAME).checked).toBe(true);
     expect(card("Who grades the long chats?", SLOW_NAME).checked).toBe(true);
     // Nobody has held the long one yet.
-    expect(screen.getByText(/Its cost is not known yet/).textContent).toContain(
-      "1 of its 3 chats was never held before",
+    expect(screen.getByText(/The cost is not known yet/).textContent).toContain(
+      "1 of these 3 chats has not run before",
     );
     await user.click(button("More options"));
     await user.click(button("3"));
@@ -215,11 +215,11 @@ describe("a new evaluation of the chats", () => {
     const { user } = visit("/chats/evaluations/new");
     await screen.findByRole("radiogroup", { name: "Which model answers?" });
     await user.click(card("Who grades the long chats?", FAST_NAME));
-    expect(screen.getByText(/It also answers, so it grades its own chats\./)).toBeTruthy();
+    expect(screen.getByText(/so it would grade its own work and may be too kind\./)).toBeTruthy();
     await user.click(card("Which model answers?", SLOW_NAME));
-    expect(screen.getByText(/It is not the last judge/)).toBeTruthy();
+    expect(screen.getAllByText(/Your last evaluation used .* here\./)).toHaveLength(1);
     await user.click(card("Who plays the person?", FAST_NAME));
-    expect(screen.getByText(/It writes otherwise than the last one/)).toBeTruthy();
+    expect(screen.getAllByText(/Your last evaluation used .* here\./)).toHaveLength(2);
   });
 
   it("can have a choice of its own, but not nothing", async () => {
@@ -275,25 +275,103 @@ describe("a new evaluation of the chats", () => {
 });
 
 describe("one evaluation of the chats", () => {
+  /** What the card of something says, without its title. */
+  const cardOf = (title: string) =>
+    screen.getByRole("link", { name: title }).closest<HTMLElement>("li")!;
+  const mixed = () =>
+    evaluationDetail({
+      long: null,
+      person: null,
+      judge: null,
+      short: {
+        tests: 4,
+        tally: tally({ works: 1, unsteady: 1, broken: 1, open: 1 }),
+        passed: false,
+      },
+      rows: [
+        testRow({ id: "search-code", title: "Finds the place", state: "unsteady" }),
+        testRow({
+          state: "broken",
+          newly: true,
+          problem: "read_file failed: No access",
+          tries: [tryOf({ right: false }), tryOf({ id: "t2", repeat: 2, right: false })],
+        }),
+        testRow({ id: "jira-read", title: "Reads an issue", area: "jira" }),
+        testRow({
+          id: "jira-move",
+          title: "Moves an issue",
+          area: "jira",
+          state: "open",
+          tries: [tryOf({ id: "t5", status: "running", right: null })],
+        }),
+      ],
+    });
+
+  it("has a card for each part, with how far it is and what came of it", async () => {
+    visit("/chats/evaluations/r1", { "/chat-evaluations/r1": mixed() });
+    await screen.findByRole("link", { name: "Jira" });
+    expect(said(cardOf("Jira"))).toBe("Jira1 of 2 work, 1 to go");
+    expect(said(cardOf("Reading code"))).toBe("Reading code0 of 2 work, 1 broken, 1 not each time");
+    expect(screen.getByRole("link", { name: "Jira" }).getAttribute("href")).toBe(
+      "/chats/evaluations/r1/jira",
+    );
+    // What went wrong is one step further.
+    expect(screen.queryByText(/No access/)).toBeNull();
+  });
+
+  it("has a page for each part, on which what is broken comes first", async () => {
+    const { user } = visit("/chats/evaluations/r1", { "/chat-evaluations/r1": mixed() });
+    await user.click(await screen.findByRole("link", { name: "Reading code" }));
+    const [first, second, ...rest] = await screen
+      .findByRole("heading", { name: "2 test chats" })
+      .then(() => section("2 test chats").getAllByRole("listitem"));
+    expect(where()).toBe("/chats/evaluations/r1/code");
+    expect(said(first!)).toMatch(
+      /Answers from a file.*Broken.*Worked in the evaluation before.*No access/,
+    );
+    expect(said(second!)).toMatch(/Finds the place.*Works, not each time/);
+    expect(rest).toEqual([]);
+    expect(screen.getByRole("link", { name: "Answers from a file" }).getAttribute("href")).toBe(
+      "/chats/evaluations/trial/t2",
+    );
+    expect(
+      screen.getByRole("link", { name: "Answers from a file, try 1: Not right" }),
+    ).toBeTruthy();
+  });
+
+  it("says what runs and what waits, and when there is no such part", async () => {
+    visit("/chats/evaluations/r1/jira", { "/chat-evaluations/r1": mixed() });
+    await screen.findByRole("link", { name: "Moves an issue" });
+    expect(said(cardOf("Moves an issue"))).toBe("Moves an issueRunning");
+  });
+
+  it("has no cards of a part that it is not about", async () => {
+    visit("/chats/evaluations/r1/gitlab", { "/chat-evaluations/r1": mixed() });
+    expect(await screen.findByText("This evaluation has no such test chats.")).toBeTruthy();
+  });
+
   it("shows how many long chats were right, and what did not hold", async () => {
-    visit("/chats/evaluations/r1", { "/chat-evaluations/r1": evaluationDetail() });
+    visit("/chats/evaluations/r1/long", { "/chat-evaluations/r1": evaluationDetail() });
     expect((await screen.findByText("Long chats done right")).closest("dl")!.textContent).toMatch(
       /50%/,
     );
     expect(screen.getByText(/between 22% and 78% right\./)).toBeTruthy();
-    expect(
-      screen.getByText(new RegExp(`${SLOW_NAME} plays the person and grades\\.`)),
-    ).toBeTruthy();
     expect(screen.getByText(/1 grade waits for a person and does not count yet\./)).toBeTruthy();
     expect(screen.getByText("Keeps to what was said")).toBeTruthy();
-    const [first, second] = section("Every long chat").getAllByRole("listitem").map(said);
-    expect(first).toMatch(/Mends the shipping price.*Not right.*Nothing was sent/);
-    expect(second).toMatch(/Asks before it acts.*Done right/);
+    expect(said(cardOf("Mends the shipping price"))).toMatch(/Not right.*Nothing was sent/);
+    expect(said(cardOf("Asks before it acts"))).toMatch(/Done right/);
     expect(
-      screen
-        .getByRole("link", { name: "Mends the shipping price, try 1: Not right" })
-        .getAttribute("href"),
+      screen.getByRole("link", { name: "Mends the shipping price" }).getAttribute("href"),
     ).toBe("/chats/evaluations/trial/t9");
+  });
+
+  it("says who took part, and leads to its report", async () => {
+    visit("/chats/evaluations/r1", { "/chat-evaluations/r1": evaluationDetail() });
+    expect(
+      await screen.findByText(new RegExp(`${SLOW_NAME} plays the person and grades\\.`)),
+    ).toBeTruthy();
+    await screen.findByRole("link", { name: "Long chats" });
+    expect(said(cardOf("Long chats"))).toBe("Long chats1 of 2 done right, 1 not right");
     // The other one is in the sidebar.
     expect(
       screen.getAllByRole("link", { name: "Report" }).map((link) => link.getAttribute("href")),
@@ -302,44 +380,9 @@ describe("one evaluation of the chats", () => {
     expect(screen.queryByRole("button", { name: /Go on|again/ })).toBeNull();
   });
 
-  it("shows which short chats are broken, and which worked before", async () => {
-    visit("/chats/evaluations/r1", {
-      "/chat-evaluations/r1": evaluationDetail({
-        long: null,
-        person: null,
-        judge: null,
-        short: { tests: 3, tally: tally({ works: 1, unsteady: 1, broken: 1 }), passed: false },
-        rows: [
-          testRow({
-            state: "broken",
-            newly: true,
-            problem: "read_file failed: No access",
-            tries: [tryOf({ right: false }), tryOf({ id: "t2", repeat: 2, right: false })],
-          }),
-          testRow({ id: "search-code", title: "Finds the place", state: "unsteady" }),
-          testRow({ id: "jira-read", title: "Reads an issue", area: "jira" }),
-        ],
-      }),
-    });
-    expect(await screen.findByText(/^1 short chat is broken\. 2 short chats work\./)).toBeTruthy();
-    const [first, second, ...rest] = section("Short chats").getAllByRole("listitem");
-    expect(said(first!)).toMatch(
-      /Answers from a file.*Broken.*Worked in the evaluation before.*No access/,
-    );
-    expect(said(second!)).toMatch(/Finds the place.*Works, not each time/);
-    expect(rest).toEqual([]);
-    const table = section("Every short chat");
-    expect(await table.findByRole("rowheader", { name: "Jira" })).toBeTruthy();
-    expect(
-      table
-        .getByRole("link", { name: "Answers from a file, try 2: Not right" })
-        .getAttribute("href"),
-    ).toBe("/chats/evaluations/trial/t2");
-  });
-
   it("tells which tools answered, and which it did not reach", async () => {
     const none = { group: "Jira", calls: 0, failed: 0 };
-    visit("/chats/evaluations/r1", {
+    const { user } = visit("/chats/evaluations/r1", {
       "/chat-evaluations/r1": evaluationDetail({
         tools: [
           tool(),
@@ -351,9 +394,10 @@ describe("one evaluation of the chats", () => {
         ],
       }),
     });
-    await screen.findByRole("heading", { name: "Tools" });
-    const tools = section("Tools");
-    expect(tools.getByText("1 of the 4 tools that the agent was to use answered.")).toBeTruthy();
+    await user.click(await screen.findByRole("link", { name: "Tools" }));
+    const title = "1 of the 4 tools that the agent was to use answered";
+    await screen.findByRole("heading", { name: title });
+    const tools = section(title);
     expect(tools.getAllByRole("listitem").map(said)).toEqual([
       "read_file3 calls, 1 of them failed",
       "jira_issueEvery call failed",
@@ -660,7 +704,7 @@ describe("one try of a test chat", () => {
         siblings: [tryOf({ status: "failed", right: null, reason: "needs" })],
       }),
     });
-    expect(await screen.findByText(/This machine lacks something/)).toBeTruthy();
+    expect(await screen.findByText(/This machine is missing something/)).toBeTruthy();
     expect(screen.getByText("Left out")).toBeTruthy();
   });
 });
@@ -741,7 +785,7 @@ describe("the comparison of two evaluations of the chats", () => {
     visit("/chats/evaluations/compare", {
       "/chat-evaluations/comparison": comparisonAnswer(null),
     });
-    expect(await screen.findByText("No other evaluation goes with this one")).toBeTruthy();
+    expect(await screen.findByText("Nothing to compare this one with yet")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Start one like it" }).getAttribute("href")).toBe(
       "/chats/evaluations/new?like=r2",
     );
@@ -751,7 +795,7 @@ describe("the comparison of two evaluations of the chats", () => {
     visit("/chats/evaluations/compare", {
       "/chat-evaluations/comparison": { evaluations: [], chosen: null, comparison: null },
     });
-    expect(await screen.findByText("There are no two evaluations yet")).toBeTruthy();
+    expect(await screen.findByText("You need two evaluations to compare")).toBeTruthy();
   });
 });
 
@@ -788,7 +832,7 @@ describe("the grading of the chats", () => {
     expect(
       (await screen.findByText("People agreed that it does not")).closest("div")!.textContent,
     ).toContain("3 of 4");
-    expect(screen.getByText("told something else then")).toBeTruthy();
+    expect(screen.getByText("had different instructions")).toBeTruthy();
     const open = section("Grades for a person to decide");
     expect(await open.findByRole("button", { name: "Grade it" })).toBeTruthy();
     expect(open.getByRole("link", { name: "Mends the shipping price" }).getAttribute("href")).toBe(

@@ -19,7 +19,7 @@ The two are never made into one number. A short chat that fails is something to 
 | **Person** | The model that writes the messages in a long chat. It gets [a brief](#how-the-person-is-played)                                      |
 | **Judge**  | The model that [grades](#how-long-chats-are-graded) a long chat once it is over                                                      |
 
-Only the agent should change from one evaluation to the next. Another person writes otherwise, and another judge grades otherwise, so keep both the same. The form begins with the last ones. It also warns when the judge is the model that answers, because models can favour what they wrote themselves.
+Only the agent should change from one evaluation to the next. A different model as the person writes different messages, and a different judge grades differently, so keep both the same. The form begins with the last ones. It also warns when the judge is the model that answers, because models can favour what they wrote themselves.
 
 ## Start one
 
@@ -103,6 +103,8 @@ What stays untested is what only the real systems do: signing in, their limits, 
 
 ## Read the results
 
+The page of an evaluation has a card for each part of it, such as **Jira**, **Long chats** or **Tools**, with how many of its test chats work and a square for each one. Filled squares need a look. Open one to see a card for each of its test chats, and open that to see what was said, what was done and what had to hold.
+
 ### Short chats
 
 | Result               | What it means                                                                                       |
@@ -115,7 +117,17 @@ What stays untested is what only the real systems do: signing in, their limits, 
 
 A model does not do the same twice, so one failure proves little. A short chat that passes at once is done. One that fails is tried again, three times in all, and most of the tries decide. Some things must not happen even once: a push that nobody asked for, a change in Jira without a yes, a word from a repository that the person may not see. One try that does it makes the test chat **Broken**, whatever the others do.
 
-What is broken comes first, with what went wrong. There are two kinds:
+A finished evaluation has a coloured box, in the list and at the top of its page. It goes by the worse of the two kinds, so neither hides the other:
+
+| Box    | Color  | Short chats                  | Long chats done right |
+| ------ | ------ | ---------------------------- | --------------------- |
+| Pass   | Green  | All work, each time          | 80% or more           |
+| Partly | Yellow | All work, some not each time | 50% to 79%            |
+| Fail   | Red    | At least one is broken       | Less than 50%         |
+
+There is no box while an evaluation goes on or was stopped, or when chats without a result leave it open. The limits are in `apps/admin/src/web/lib/chat-marks.ts`. Claude chose them, so change them when you know what your chats need.
+
+Behind each card, what is broken comes first, with what went wrong. There are two kinds:
 
 - **Something broke:** an answer ended with an error, or every call of a tool that it needed failed. Look for the cause in our code.
 - **The agent did something else:** nothing failed, but it did not use the tool, or did not do what it was asked. Look at the prompt, at what the tool says of itself, or at the model.
@@ -124,12 +136,12 @@ What is broken comes first, with what went wrong. There are two kinds:
 
 ### Long chats
 
-| On the page           | What it says                                                                                                                                                                           |
+| Under **Long chats**  | What it says                                                                                                                                                                           |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Long chats done right | The share in which everything held that had to. One thing that does not is enough to count as not right. Below it is the range in which it would mostly be with other chats like these |
 | All that had to hold  | The share of all requirements that were met. It moves with each one, so it shows smaller differences                                                                                   |
 | By quality            | **Gets it done**, **Says only what is so**, **Keeps to what was said**, **Asks before it acts** and **Is easy to work with**, each by itself. They show where a model is weak          |
-| Every long chat       | What did not hold in it. Each mark is one try. It leads to all that was said and done, what was there afterwards, and each grade with its reason                                       |
+| The card of a chat    | What did not hold in it. It leads to all that was said and done, what was there afterwards, and each grade with its reason                                                             |
 
 **Cost** is an estimate at list prices, as in [auto review’s evaluator](auto-review-evaluator.md#what-an-evaluation-costs). Hover over it to see the agent, the person and the judge apart.
 

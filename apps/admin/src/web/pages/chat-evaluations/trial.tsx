@@ -20,6 +20,7 @@ import {
 import { formatDuration, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { modelName } from "@af/core/model-name";
+import { useAreaName } from "./areas";
 import { Afterwards, Conversation, Text } from "./conversation";
 import { GradeCard } from "./grade";
 import { TryLinks } from "./try-links";
@@ -37,11 +38,18 @@ export function ChatTrialPage() {
     },
   );
   const evaluation = query.data?.evaluation;
+  const area = query.data?.test.area;
+  const { nameOf } = useAreaName();
   return (
     <Page
       title={query.data?.test.title ?? "A test chat"}
       within={
-        evaluation && [{ label: chatTitleOf(evaluation), to: to.chatEvaluation(evaluation.id) }]
+        evaluation && [
+          { label: chatTitleOf(evaluation), to: to.chatEvaluation(evaluation.id) },
+          ...(area && evaluation.kind === "chats"
+            ? [{ label: nameOf(area), to: to.chatArea(evaluation.id, area) }]
+            : []),
+        ]
       }
     >
       <Loaded query={query} single>

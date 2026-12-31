@@ -126,7 +126,7 @@ const UNKNOWN: Record<NonNullable<Data["unknown"]>, string> = {
   mixed:
     "The instructions changed while one of the two ran, so its reviews are not all alike. Run it again.",
   judge:
-    "The two were not graded alike: the judge was another one, or was told something else. Run both with the same judge.",
+    "These two had a different judge, or gave it different instructions. For a fair comparison, use the same judge in both.",
   sizes: "All that both have reviewed are ever larger changes, which give no score.",
   gaps: "Too many reviews have no result, for reasons that say nothing about auto review. Let these run again first.",
   few: "The two have too few pull requests in common. It takes at least five.",

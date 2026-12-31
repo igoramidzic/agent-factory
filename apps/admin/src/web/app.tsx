@@ -13,6 +13,7 @@ import { ActivityPage } from "@/pages/chats/activity";
 import { ChatFailuresPage } from "@/pages/chats/failures";
 import { ChatsOverviewPage } from "@/pages/chats/overview";
 import { UsagePage } from "@/pages/chats/usage";
+import { ChatAreaPage } from "@/pages/chat-evaluations/area";
 import { ChatComparePage } from "@/pages/chat-evaluations/compare";
 import { ChatEvaluationPage } from "@/pages/chat-evaluations/evaluation";
 import { ChatEvaluationsPage } from "@/pages/chat-evaluations/evaluations";
@@ -126,6 +127,7 @@ export function App() {
               <Route path="chats/evaluations/new" element={<NewChatEvaluationPage />} />
               <Route path="chats/evaluations/trial/:id" element={<ChatTrialPage />} />
               <Route path="chats/evaluations/:id" element={<ChatEvaluationPage />} />
+              <Route path="chats/evaluations/:id/:area" element={<ChatAreaPage />} />
               {/* What was tested there before the evaluator is not in it. */}
               <Route
                 path="chats/checks/*"

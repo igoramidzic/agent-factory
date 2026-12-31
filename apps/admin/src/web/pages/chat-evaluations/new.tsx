@@ -168,13 +168,13 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
         {judging ? (
           <Section
             title={CANDIDATE}
-            description={`It grades ${count(setup.labelled, "chat")} whose grade is known, in pairs that hardly differ.`}
+            description={`It grades ${count(setup.labelled, "chat")} for which we already know the right grade. You then see how often it was right.`}
           >
             <ModelCards
               label={CANDIDATE}
               models={available}
               chosen={judge}
-              note={(model) => model === last?.judge && "the last judge"}
+              note={(model) => model === last?.judge && "used last time"}
               onChange={setJudge}
             />
           </Section>
@@ -185,7 +185,7 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
                 label={AGENT}
                 models={available}
                 chosen={model}
-                note={(model) => model === usual && "chats begin with it"}
+                note={(model) => model === usual && "the default for chats"}
                 onChange={setModel}
               />
             </Section>
@@ -201,10 +201,10 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
               description={
                 last?.person && last.person !== person ? (
                   <Warning>
-                    It writes otherwise than the last one, so results cannot be compared.
+                    {`Your last evaluation used ${modelName(last.person)} here. If you change it, you cannot fairly compare the two evaluations.`}
                   </Warning>
                 ) : (
-                  "Keep the same one, so that results can be compared."
+                  "This model writes the messages in the long chats. Use the same one each time, so you can compare evaluations."
                 )
               }
             >
@@ -212,7 +212,7 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
                 label={PERSON}
                 models={available}
                 chosen={person}
-                note={(model) => model === last?.person && "the last one"}
+                note={(model) => model === last?.person && "used last time"}
                 onChange={setPerson}
               />
             </Section>
@@ -221,12 +221,15 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
               description={
                 judge === model ? (
                   <Warning>
-                    It also answers, so it grades its own chats. That can favour it.
+                    This model also answers the chats, so it would grade its own work and may be too
+                    kind. Pick a different one.
                   </Warning>
                 ) : last?.judge && last.judge !== judge ? (
-                  <Warning>It is not the last judge, so results cannot be compared.</Warning>
+                  <Warning>
+                    {`Your last evaluation used ${modelName(last.judge)} here. If you change it, you cannot fairly compare the two evaluations.`}
+                  </Warning>
                 ) : (
-                  "Keep the same judge, so that results can be compared."
+                  "This model decides how good each long chat was. Use the same one each time, so you can compare evaluations."
                 )
               }
             >
@@ -234,7 +237,7 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
                 label={JUDGE}
                 models={available}
                 chosen={judge}
-                note={(model) => model === last?.judge && "the last judge"}
+                note={(model) => model === last?.judge && "used last time"}
                 onChange={setJudge}
               />
             </Section>
@@ -245,8 +248,8 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
             label={judging ? "Tries for each chat" : "Tries for each test chat"}
             hint={
               judging
-                ? "With more of them, less is left to chance."
-                : "With three, one sees what it does each time. A short chat that misses gets more by itself."
+                ? "More tries give a more reliable result, but cost more."
+                : "A model does not answer the same way twice, so three tries show more than one. A short chat that fails is always tried again."
             }
           >
             <Segments
@@ -259,7 +262,7 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
           <Field
             label="Name"
             htmlFor={`${id}-name`}
-            hint="Such as what you have changed. Without one it is called after its model."
+            hint="Optional. For example, what you changed. If you leave it empty, it gets the name of the model."
           >
             <Input
               id={`${id}-name`}
@@ -325,17 +328,17 @@ function Extent({
           {
             value: "full",
             label: "Full",
-            text: `${chatsOf({ short: presets.short.length, long: presets.long.length })}, for a decision`,
+            text: `${chatsOf({ short: presets.short.length, long: presets.long.length })}. Use this before a decision.`,
           },
           {
             value: "short",
             label: "Short chats",
-            text: `${formatNumber(presets.short.length)} of them. Does everything work?`,
+            text: `${formatNumber(presets.short.length)} of them. Checks that everything works.`,
           },
           {
             value: "long",
             label: "Long chats",
-            text: `${formatNumber(presets.long.length)} of them. How well does it work with somebody?`,
+            text: `${formatNumber(presets.long.length)} of them. Shows how well longer conversations go.`,
           },
           {
             value: "own",

@@ -265,7 +265,7 @@ describe("the comparison of two evaluations of the chats", () => {
   it("says why the long chats cannot tell", () => {
     for (const [unknown, text] of [
       ["running", /not all test chats/i],
-      ["graded", /another model/],
+      ["graded", /a different model/],
       ["few", /at least five/],
       ["gaps", /have no result/],
     ] as const)

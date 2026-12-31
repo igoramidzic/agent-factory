@@ -80,6 +80,8 @@ export const to = {
   chatEvaluations: list("/chats/evaluations"),
   newChatEvaluation: list("/chats/evaluations/new"),
   chatEvaluation: (id: string) => `/chats/evaluations/${id}`,
+  /** One part of an evaluation: an area of the test chats, or `tools`. */
+  chatArea: (id: string, area: string) => `/chats/evaluations/${id}/${area}`,
   chatTrial: (id: string) => `/chats/evaluations/trial/${id}`,
   chatReport: list("/chats/evaluations/report"),
   /** Of two evaluations, `of` beside `with`. */

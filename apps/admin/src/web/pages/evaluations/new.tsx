@@ -204,7 +204,7 @@ function Form({
         <MoreOptions open={start.repeats > 1 || start.tokenLimit !== null}>
           <Field
             label="Tries for each pull request"
-            hint="With more of them, less is left to chance."
+            hint="More tries give a more reliable result, but cost more."
           >
             <Segments
               label="Tries for each pull request"
@@ -223,7 +223,7 @@ function Form({
           <Field
             label="Name"
             htmlFor={`${id}-name`}
-            hint="Without one it is called after its model."
+            hint="Optional. If you leave it empty, it gets the name of the model."
           >
             <Input
               id={`${id}-name`}
@@ -260,13 +260,13 @@ function AboutJudge({ itself, usual }: { itself: boolean; usual: boolean }) {
     return (
       <span className="text-warning">
         {!itself
-          ? "Its scores cannot be compared with the usual ones."
+          ? "This is not the usual judge, so you cannot fairly compare its scores with earlier ones."
           : usual
-            ? "It is also the reviewer, so it grades its own findings."
-            : "It grades itself, and scores cannot be compared."}
+            ? "This model is also the reviewer, so it would grade its own work and may be too kind."
+            : "This model would grade its own work, and you cannot fairly compare its scores with earlier ones."}
       </span>
     );
-  return "Keep the same judge, so that scores can be compared.";
+  return "Use the same judge each time, so you can compare scores.";
 }
 
 type ExtentName = "quick" | "full" | "own";
