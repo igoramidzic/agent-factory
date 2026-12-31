@@ -70,7 +70,7 @@ AF_START_ROLES=api,chat-evaluator
 
 **Use it in a test environment, not where people work.** It takes the database, the models and the sandboxes from the chats’ service, and shares its CPU and memory:
 
-- **What it takes.** It holds two test chats at a time, unless `AF_CHAT_EVALUATOR_MAX` says otherwise. On a laptop, everything together took up to 1.8 GB with two at a time, and 20 database connections more than without an evaluation. Measure it where you deploy it before you raise the number.
+- **What it takes.** It holds two test chats at a time, unless `AF_CHAT_EVALUATOR_MAX` says otherwise. In the image on a laptop, everything together took 550 MB without an evaluation, and up to 800 MB with two short ones at a time. They took about 20 database connections more. Sandboxes and long test chats come on top. Measure it where you deploy it before you raise the number.
 - **CPU.** Test chats go on while nobody has the page open, so the service needs CPU that is always allocated, as the chats do.
 - **What it reaches.** Each test chat has a chat service of its own in the same container, with a simulated GitLab and Jira and empty tables, which are removed afterwards. It is not given the tokens for the real ones. It uses the real models, so evaluations count towards the same limits as people’s chats.
 - **What it leaves out.** Test chats that run commands need `AF_CHAT_SHELL` or a sandbox provider other than `process`. Behind a proxy, the one that reads a web page needs `AF_CHAT_WEB_PROXY=true`.
