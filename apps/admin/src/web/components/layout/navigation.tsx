@@ -31,7 +31,7 @@ export const ICONS = {
   chats: BotIcon,
 };
 
-export const ITEM =
+const ITEM =
   "flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 px-2 text-left text-xs outline-none hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset aria-[current]:bg-foreground/[0.08] aria-[current]:font-medium aria-[current]:text-foreground";
 /** The line that the pages of a group hang from. The current one marks its place on it. */
 const BRANCH = "ml-[0.9375rem] grid border-l pl-2";
@@ -153,7 +153,7 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
     // readers scrolls with its row.
     <nav
       aria-label="Pages"
-      className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-2"
+      className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain p-2"
     >
       <ul ref={list}>
         {page(OVERVIEW, named({ ...OVERVIEW, id: "home" }), true)}

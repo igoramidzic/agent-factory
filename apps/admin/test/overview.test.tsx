@@ -356,14 +356,9 @@ describe("the app around the pages", () => {
     expect(await screen.findByText("There is no such name.")).toBeTruthy();
   });
 
-  it("opens the palette with a key as well", async () => {
+  it("opens and closes the palette with a key", async () => {
     const { user } = open("/", { "/index/find": { repositories: [], names: [] } });
     await screen.findByRole("heading", { name: "Everything is all right" });
-    // There is a button as well, for whoever does not know the key.
-    await user.click(screen.getAllByRole("button", { name: /^Go to/ })[0]!);
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await user.keyboard("{Meta>}k{/Meta}");
     expect(await screen.findByRole("dialog")).toBeTruthy();
     await user.keyboard("{Control>}k{/Control}");
@@ -395,15 +390,6 @@ describe("the app around the pages", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("link", { name: "acme/common" })).toBeTruthy();
     expect(where()).toBe("/index/repositories");
-
-    // The search takes the place of the menu.
-    await user.click(screen.getByRole("button", { name: "Open the menu" }));
-    const again = within(screen.getByRole("dialog", { name: "Menu" }));
-    await user.click(again.getByRole("button", { name: /^Go to/ }));
-    expect(
-      await screen.findByRole("combobox", { name: "Go to a page, repository or name" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull();
   });
 });
 

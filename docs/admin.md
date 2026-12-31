@@ -112,7 +112,7 @@ The start page and **Reports** in each evaluator say whether anybody has tried w
 
 Usage and Failures go back up to half a year, by day for up to four weeks and by week beyond that, in your time zone. Each number is compared with the same length of time before it. A share is only called better or worse when the change is more than chance.
 
-**Go to…** at the top of the navigation, or ⌘K or Ctrl-K, goes to a page, a repository or a name from anywhere.
+⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 
 ## Choose the repositories
 
