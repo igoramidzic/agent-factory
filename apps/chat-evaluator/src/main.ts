@@ -4,7 +4,6 @@
  * out, and ends with 1 if a short chat is broken or not all of it was held.
  */
 
-import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import {
   adminSettings,
@@ -15,6 +14,7 @@ import {
   type NewChatEvaluation,
 } from "@af/admin-api";
 import { AREAS, isLong, PAIRS, TEST_CHATS, type Need } from "@af/chat-cases";
+import { ChatCode, type CodeState } from "@af/chat-cases/code";
 import { keepLease, loadDotEnvAtStart } from "@af/core";
 import { CLAUDE_CODE } from "@af/core/model-name";
 import { createModelRegistry } from "@af/models";
@@ -58,16 +58,9 @@ function lacksOf({ AF_CHAT_SHELL: shell, AF_SANDBOX_PROVIDER, AF_CHAT_WEB: web }
   return lacks;
 }
 
-/** The commit that is checked out, with a mark if files differ from it. */
-function revision(): string | null {
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  try {
-    return git("rev-parse", "--short", "HEAD") + (git("status", "--porcelain") ? "+changes" : "");
-  } catch {
-    return null;
-  }
-}
+/** The commit that is checked out, with a mark if files of the chats differ from it. */
+const revisionOf = ({ revision, changed }: CodeState) =>
+  revision + (changed.length ? "+changes" : "");
 
 /** The test chats that these words name. All short ones, without any. */
 function chosen(words: string[]): string[] {
@@ -109,6 +102,7 @@ async function main(stopped: AbortSignal) {
   const { pool, prepare } = openDatabase(settings);
   const registry = createModelRegistry(settings);
   const claude = createClaudeCode();
+  const tested = await new ChatCode().now();
   const input = (log: EvaluatorInput["log"], evaluation?: string): EvaluatorInput => ({
     store: new TrialStore(pool, evaluation),
     db: pool,
@@ -124,7 +118,8 @@ async function main(stopped: AbortSignal) {
     pairs: PAIRS,
     lacks: lacksOf(settings),
     atOnce: settings.AF_CHAT_EVALUATOR_MAX,
-    revision: revision(),
+    revision: tested && revisionOf(tested),
+    code: tested?.code ?? null,
     log,
   });
   const lines: EvaluatorInput["log"] = (level, fields, message) =>

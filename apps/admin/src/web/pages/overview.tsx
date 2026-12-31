@@ -4,9 +4,10 @@ import { Link } from "react-router";
 import type { Area, ChatSummary, IndexState, Look, Overview } from "@af/admin-api";
 import { Attention } from "@/components/attention";
 import { CommandLine } from "@/components/command-line";
+import { LatestPanel, useChatStatus, useReviewStatus } from "@/components/latest";
 import { ICONS } from "@/components/layout/navigation";
 import { Loaded } from "@/components/loaded";
-import { Page, Panel } from "@/components/page";
+import { Page, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago, Running } from "@/components/time";
 import type { Json } from "@/lib/api";
@@ -15,7 +16,7 @@ import { noticeOf } from "@/lib/areas";
 import type { Item } from "@/lib/attention";
 import { count, formatMinutes, formatNumber } from "@/lib/format";
 import { useOverview } from "@/lib/overview";
-import { SECTIONS } from "@/lib/places";
+import { homeOf, PARTS } from "@/lib/places";
 import { CHAT_WORDS, REVIEW_WORDS, RUN_WORDS } from "@/lib/words";
 
 type Reviews = NonNullable<Json<Overview>["reviews"]["data"]>;
@@ -45,10 +46,23 @@ export function OverviewPage() {
                 {(data) => <ChatNumbers chats={data} />}
               </AreaCard>
             </div>
+            <Evaluated />
           </>
         )}
       </Loaded>
     </Page>
+  );
+}
+
+/** Whether anybody has looked at how good the latest changes are. */
+function Evaluated() {
+  const all = [useReviewStatus(), useChatStatus({ enabled: useApp().evaluator })];
+  return (
+    all.some(Boolean) && (
+      <Section title="Were the latest changes evaluated?">
+        <LatestPanel all={all} />
+      </Section>
+    )
   );
 }
 
@@ -89,18 +103,18 @@ function AreaCard<T>({
   look: Look<T>;
   children: (data: T) => ReactNode;
 }) {
-  const { label, to } = SECTIONS.find((section) => section.area === area)!;
+  const part = PARTS.find(({ id }) => id === area)!;
   const Icon = ICONS[area];
   const missing = noticeOf(area, "missing", { deployed: useApp().deployed });
   return (
     <Panel className="grid grid-cols-[minmax(0,1fr)] content-start">
       <h2 className="border-b text-sm font-medium">
         <Link
-          to={to}
+          to={homeOf(part)}
           className="flex items-center gap-2 px-4 py-3 outline-none hover:bg-foreground/[0.03] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <Icon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="flex-1">{label}</span>
+          <span className="flex-1">{part.label}</span>
           <ChevronRightIcon aria-hidden="true" className="size-4 text-muted-foreground" />
         </Link>
       </h2>

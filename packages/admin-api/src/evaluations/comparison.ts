@@ -172,17 +172,14 @@ export const overlooked = (trials: Trial[]): MissedBug[] =>
       .map((bug) => ({ caseId: tries[0]!.caseId, bug, tries: tries.length })),
   );
 
-/** The reviews of the pull requests that both have, and that were the same in both. */
-export function shared(next: Trial[], base: Trial[]): [Trial[], Trial[]] {
+/** The reviews of each on the pull requests that all of them have, and that were the same in all. */
+export function shared(sides: Trial[][]): Trial[][] {
   const nameOf = ({ caseId, tested }: Trial) => `${caseId} ${tested!.version}`;
-  const over = (trials: Trial[]) =>
-    trials.filter(({ status, tested }) => status === "done" && tested);
-  const [mine, theirs] = [over(next), over(base)];
-  const [had, has] = [new Set(theirs.map(nameOf)), new Set(mine.map(nameOf))];
-  return [
-    mine.filter((trial) => had.has(nameOf(trial))),
-    theirs.filter((trial) => has.has(nameOf(trial))),
-  ];
+  const over = sides.map((trials) =>
+    trials.filter(({ status, tested }) => status === "done" && tested),
+  );
+  const names = over.map((trials) => new Set(trials.map(nameOf)));
+  return over.map((trials) => trials.filter((one) => names.every((has) => has.has(nameOf(one)))));
 }
 
 const versions = (trials: Trial[], whose: "reviewer" | "judge") =>
@@ -232,7 +229,7 @@ export function compare({
   finished: boolean;
   targets: Targets;
 }): Comparison {
-  const [all, others] = shared(next, base);
+  const [all, others] = shared([next, base]) as [Trial[], Trial[]];
   const [mine, theirs] = [usual(all), usual(others)];
   const reviewed = (trials: Trial[]) => new Set(usual(trials).map(({ caseId }) => caseId)).size;
   const cases = { shared: reviewed(mine), base: reviewed(base), next: reviewed(next) };

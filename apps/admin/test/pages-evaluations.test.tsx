@@ -5,7 +5,6 @@ import { modelName } from "@af/core/model-name";
 import { ago, HOUR, listed, MINUTE } from "./answers";
 import {
   cell,
-  compared,
   evaluationDetail,
   evaluationList,
   evaluationRef,
@@ -21,8 +20,6 @@ import {
   OPUS,
   past,
   pullRequest,
-  released,
-  report,
   result,
   runner,
   setup,
@@ -140,25 +137,26 @@ describe("the evaluations", () => {
     expect(asked("/evaluations/q1/stop")).toHaveLength(1);
   });
 
-  it("have their own pages below them, while somebody is there or opens them", async () => {
+  it("are one of the pages of the evaluator, which stay while somebody looks elsewhere", async () => {
     const { user } = visit("/reviews/evaluations", {
       "/evaluations": evaluationList([], evaluationRow()),
       "/evaluations/cases": [testCase("c1")],
       "/reviews/findings": new Failure(500, { message: "Not of interest" }),
     });
-    await screen.findByRole("heading", { level: 1, name: "Evaluator" });
+    await screen.findByRole("heading", { level: 1, name: "Evaluations" });
     const pages = within(screen.getAllByRole("navigation", { name: "Pages" })[0]!);
-    expect(document.title).toBe("Evaluator · Agent Factory admin");
+    expect(document.title).toBe("Evaluations of auto review · Agent Factory admin");
     await user.click(pages.getByRole("link", { name: "Test pull requests" }));
     expect(await screen.findByRole("link", { name: "Change c1" })).toBeTruthy();
     expect(where()).toBe("/reviews/evaluations/tests");
     expect(document.title).toBe("Test pull requests · Agent Factory admin");
     await user.click(pages.getByRole("link", { name: "Findings" }));
-    expect(pages.queryByRole("link", { name: "Test pull requests" })).toBeNull();
-    const caret = pages.getByRole("button", { name: "Pages of Evaluator" });
-    expect(caret.ariaExpanded).toBe("false");
-    await user.click(caret);
+    expect(where()).toBe("/reviews/findings");
     expect(pages.getByRole("link", { name: "Test pull requests" })).toBeTruthy();
+    // The group itself is no page. It only opens and closes.
+    expect(pages.queryByRole("link", { name: "Evaluator" })).toBeNull();
+    await user.click(pages.getByRole("button", { name: "Evaluator", expanded: true }));
+    expect(pages.queryByRole("link", { name: "Test pull requests" })).toBeNull();
     expect(where()).toBe("/reviews/findings");
   });
 
@@ -188,10 +186,10 @@ describe("the evaluations", () => {
     });
     await screen.findByRole("columnheader", { name: "Result" });
     const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map(said);
-    const [reviewer, score, , grader] = cells("A first look");
+    const [, reviewer, score, , grader] = cells("A first look");
     expect(reviewer).toMatch(/^A first lookReviewer/);
     expect([score, grader]).toEqual(["75 of 100Score", "Claude Opus 5.6"]);
-    const [judged, right, , nobody] = cells("Can it grade?");
+    const [, judged, right, , nobody] = cells("Can it grade?");
     expect(judged).toMatch(/^Can it grade\?Judge.*Grades right: 95%$/);
     expect([right, nobody]).toEqual(["95% Grades right", ""]);
     expect(screen.getByText("1–20 of 45")).toBeTruthy();
@@ -215,7 +213,15 @@ describe("the evaluations", () => {
     expect(kinds.getByRole("button", { pressed: true }).textContent).toContain("All");
     await user.click(kinds.getByRole("button", { name: /^Reviewers/ }));
     await screen.findByRole("columnheader", { name: "Score" });
-    expect(columns()).toEqual(["Evaluation", "Score", "State", "Judge", "Tokens", "Started"]);
+    expect(columns()).toEqual([
+      "Chosen",
+      "Evaluation",
+      "Score",
+      "State",
+      "Judge",
+      "Tokens",
+      "Started",
+    ]);
     // It stands in the address, and begins at the first page.
     expect(where()).toBe("/reviews/evaluations?kind=reviews");
     expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "reviews", skip: "0" });
@@ -481,16 +487,12 @@ describe("an evaluation", () => {
     );
   });
 
-  it("says what its model was told, and leads to its report and to a comparison", async () => {
+  it("says what its model was told, and leads to a report on it", async () => {
     show(evaluationDetail({ ...OPUS, instructions: { reviewer: ["r1", "r2"], judge: ["j1"] } }));
     await screen.findByRole("heading", { name: "A first look" });
     const page = within(screen.getByRole("main"));
     expect(page.getByRole("link", { name: "Report" }).getAttribute("href")).toBe(
-      "/reviews/evaluations/report?of=e1",
-    );
-    // The list of pages has one of this name as well, but not of this evaluation.
-    expect(page.getByRole("link", { name: "Compare" }).getAttribute("href")).toBe(
-      "/reviews/evaluations/compare?of=e1",
+      "/reviews/evaluations/reports/new?of=e1",
     );
     const link = await screen.findByRole("link", { name: "28 Dec 2026" });
     expect(link.getAttribute("href")).toBe("/reviews/evaluations/instructions/r2");
@@ -732,8 +734,12 @@ describe("an evaluation", () => {
     // Only the page right above is named. The menu before it has the rest.
     expect(way.getAllByRole("link").map(said)).toEqual(["Claude Haiku 5.5"]);
     await user.click(way.getByRole("button", { name: "Pages further up" }));
-    expect(screen.getAllByRole("menuitem").map(said)).toEqual(["Auto review", "Evaluator"]);
-    await user.click(screen.getByRole("menuitem", { name: "Evaluator" }));
+    expect(screen.getAllByRole("menuitem").map(said)).toEqual([
+      "Auto review",
+      "Evaluator",
+      "Evaluations",
+    ]);
+    await user.click(screen.getByRole("menuitem", { name: "Evaluations" }));
     expect(where()).toBe("/reviews/evaluations");
   });
 
@@ -1649,279 +1655,6 @@ describe("a new evaluation", () => {
     show(`${at}?like=e1`, { "/evaluations/e1": new Failure(404, { message: "Gone." }) });
     await ready();
     expect(status()).toMatch(/^3 reviewsClaude Sonnet 5\.6 \(low\) on 3 pull requests/);
-  });
-});
-
-describe("the report", () => {
-  const at = "/reviews/evaluations/report";
-  const evaluations = [
-    evaluationRef({ id: "e1", createdAt: "2026-12-28T12:00:00.000Z" }),
-    evaluationRef({
-      ...OPUS,
-      id: "e2",
-      name: "",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      finished: false,
-    }),
-    evaluationRef({
-      id: "e0",
-      name: "The first",
-      instructions: { reviewer: ["r1"], judge: ["j1"] },
-      createdAt: "2026-12-20T12:00:00.000Z",
-    }),
-  ];
-  const name = "Auto review with Claude Sonnet 5.6 (low)";
-  const show = (more: Parameters<typeof open>[1] = {}) =>
-    visit(at, { "/evaluations/report": { evaluations, report: report() }, ...more });
-
-  it("begins with how well the model reviews, and has what that rests on below", async () => {
-    show();
-    const article = within(await screen.findByRole("article", { name }));
-    const decision = (question: string) =>
-      said(section(question).getByText(/./, { selector: "h3 + p" }));
-    expect(decision("How well does it review?")).toBe("It finds 91% of the bugs");
-    expect(decision("Can the grades be trusted?")).toBe("People agreed with 9 of 10 grades");
-    const terms = section("The numbers").getAllByRole("term").slice(0, 3);
-    expect(terms.map((term) => said(term.parentElement!))).toEqual([
-      "Score80 of 10070 to 90 on others like these",
-      "Bugs found91%41 of 45",
-      "False alarms6wrong findings in 30 reviews",
-    ]);
-    expect(section("The most serious bugs that it missed").getAllByRole("row").map(said)).toEqual([
-      "SeverityBugPull requestFound in another evaluation",
-      "HighThe tax counts twiceAdd the taxYes",
-    ]);
-    const groups = article.getAllByRole("heading", { level: 2 }).map(said);
-    expect(groups.slice(1)).toEqual([
-      "More results",
-      "Can these numbers be trusted?",
-      "Background",
-    ]);
-    // Nobody needs to know who ran it.
-    expect(said(screen.getByRole("article", { name }))).not.toContain("Ada");
-    const page = within(screen.getByRole("main"));
-    expect(page.getByRole("link", { name: "Compare" }).getAttribute("href")).toBe(
-      "/reviews/evaluations/compare?of=e1",
-    );
-  });
-
-  it("keeps the rest closed, each with a word on what it comes down to", async () => {
-    const { user } = show();
-    const row = await screen.findByRole("button", { name: /^What can be chance/ });
-    expect(said(row)).toBe("What can be chance3 tries for each pull request");
-    const content = document.getElementById(row.getAttribute("aria-controls")!)!;
-    // Paper has no buttons, so everything is open there.
-    expect([...content.classList]).toEqual(expect.arrayContaining(["invisible", "print:visible"]));
-    await user.click(row);
-    expect(row.ariaExpanded).toBe("true");
-    expect(content.classList).not.toContain("invisible");
-    await user.click(row);
-    expect(row.ariaExpanded).toBe("false");
-
-    await user.click(button("Open all"));
-    const open = () =>
-      within(screen.getByRole("article")).queryAllByRole("button", { expanded: true });
-    expect(open().length).toBeGreaterThan(8);
-    // Somebody can do something about this. It is not on paper.
-    const link = screen.getByRole("link", { name: "Check some of its grades" });
-    expect(link.getAttribute("href")).toBe(
-      "/reviews/evaluations/grading?filter=sample&evaluation=e1",
-    );
-    await user.click(button("Close all"));
-    expect(open()).toEqual([]);
-  });
-
-  it("is about any evaluation", async () => {
-    const { user, asked } = show();
-    await user.click(await screen.findByRole("combobox", { name: "Report on" }));
-    const list = within(await screen.findByRole("listbox"));
-    expect(list.getAllByRole("group").map(said)).toEqual([
-      "instructions of 28 Dec 2026A first lookClaude Sonnet 5.6 (low), 28 DecClaude Opus 5.6 (low)24 Dec, not finished",
-      "instructions of 20 Dec 2026The firstClaude Sonnet 5.6 (low), 20 Dec",
-    ]);
-    await user.click(list.getByRole("option", { name: /^The first/ }));
-    await waitFor(() => expect(asked("/evaluations/report").at(-1)!.query).toEqual({ of: "e0" }));
-    expect(where()).toBe(`${at}?of=e0`);
-  });
-
-  it("waits while no review has ended", async () => {
-    visit(`${at}?of=e2`, { "/evaluations/report": { evaluations, report: null } });
-    expect(await screen.findByText("No review of this evaluation has ended yet.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save as PDF" })).toBeNull();
-  });
-
-  it("is saved as Markdown, and printed under the name of its model", async () => {
-    const files: { blob: Blob; name: string }[] = [];
-    let blob: Blob;
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: (given: Blob) => {
-          blob = given;
-          return "blob:report";
-        },
-        revokeObjectURL() {},
-      }),
-    );
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      files.push({ blob, name: this.download });
-    });
-    const printed: string[] = [];
-    vi.stubGlobal("print", () => printed.push(document.title));
-    onTestFinished(() => click.mockRestore());
-    const { user } = show();
-    await user.click(await screen.findByRole("button", { name: "Markdown" }));
-    expect(files.map(({ name }) => name)).toEqual([
-      "auto-review-claude-sonnet-5-6-low-28-dec-2026.md",
-    ]);
-    expect(await files[0]!.blob.text()).toMatch(
-      /^# Auto review with Claude Sonnet 5\.6 \(low\)\n\n[^]*\n## How well does it review\?\n\n\*\*It finds 91% of the bugs\.\*\* /,
-    );
-    const title = document.title;
-    await user.click(button("Save as PDF"));
-    expect(printed).toEqual(["auto-review-claude-sonnet-5-6-low-28-dec-2026"]);
-    window.dispatchEvent(new Event("afterprint"));
-    expect(document.title).toBe(title);
-  });
-
-  it("has nothing to say before the first evaluation", async () => {
-    show({ "/evaluations/report": { evaluations: [], report: null } });
-    expect(
-      await screen.findByRole("heading", { name: "There is nothing to report on yet" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Start an evaluation" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save as PDF" })).toBeNull();
-  });
-});
-
-describe("a comparison", () => {
-  const at = "/reviews/evaluations/compare";
-  const shared = (id: string, count: number, more: Parameters<typeof evaluationRef>[0] = {}) => ({
-    ...evaluationRef({ id, createdAt: "2026-12-28T12:00:00.000Z", ...more }),
-    shared: count,
-  });
-  const evaluations = [
-    shared("e1", 10, { ...OPUS, name: "" }),
-    shared("e0", 10, { name: "" }),
-    shared("e4", 0, { name: "Another judge" }),
-  ];
-  const answer = (comparison: ReturnType<typeof compared> | null) => ({
-    evaluations,
-    chosen: "e1",
-    comparison,
-  });
-  const show = (more: Parameters<typeof open>[1] = {}, address = at) =>
-    visit(address, { "/evaluations/comparison": answer(compared()), ...more });
-
-  it("begins with which one is better, and what both have in common", async () => {
-    show();
-    const name = "Claude Opus 5.6 beside Claude Sonnet 5.6";
-    await screen.findByRole("article", { name });
-    const decision = (question: string) =>
-      said(section(question).getByText(/./, { selector: "h3 + p" }));
-    expect(decision("Which one reviews better?")).toBe("Claude Opus 5.6");
-    expect(decision("What is not the same in them?")).toBe("The model");
-    expect(section("Side by side").getAllByRole("row").map(said).slice(0, 2)).toEqual([
-      "Claude Sonnet 5.6Claude Opus 5.6Difference",
-      "Score80888 points more",
-    ]);
-    // Targets are for new instructions, not for another model.
-    expect(screen.queryByRole("button", { name: "Targets" })).toBeNull();
-    expect(button("Save as PDF")).toBeTruthy();
-  });
-
-  it("is of any two, whoever is chosen", async () => {
-    const { user, asked } = show();
-    const choose = async (name: string, option: RegExp) => {
-      await user.click(await screen.findByRole("combobox", { name }));
-      const list = within(await screen.findByRole("listbox"));
-      const options = list.getAllByRole("option").map(said);
-      await user.click(list.getByRole("option", { name: option }));
-      return options;
-    };
-    const last = () => asked("/evaluations/comparison").at(-1)!.query;
-    // Nothing is compared with itself.
-    expect(await choose("with", /^Another judge/)).toEqual([
-      "Claude Sonnet 5.6 (low)28 Dec, 10 pull requests in common",
-      "Another judgeClaude Sonnet 5.6 (low), 28 Dec, nothing in common",
-    ]);
-    await waitFor(() => expect(last()).toEqual({ of: "e1", with: "e4" }));
-    expect(where()).toBe(`${at}?of=e1&with=e4`);
-    await choose("Compare", /^Claude Sonnet/);
-    await waitFor(() => expect(last()).toEqual({ of: "e0", with: "e4" }));
-    // What it was compared with cannot stay when that is chosen itself.
-    await choose("Compare", /^Another judge/);
-    await waitFor(() => expect(last()).toEqual({ of: "e4" }));
-  });
-
-  it("goes by targets that anybody can change", async () => {
-    let targets = released().targets;
-    const { user, asked } = show({
-      "/evaluations/comparison": () => answer(released({ targets })),
-      "POST /evaluations/targets": ({ body }) => {
-        const { targets: given } = body as { targets: typeof targets | null };
-        targets = given ? { ...given, usual: false } : released().targets;
-        return {};
-      },
-    });
-    const begin = async () => {
-      await user.click(await screen.findByRole("button", { name: "Targets" }));
-      return within(await screen.findByRole("dialog"));
-    };
-    const type = async (box: HTMLElement, text: string) => {
-      await user.clear(box);
-      if (text) await user.type(box, text);
-    };
-    let dialog = await begin();
-    const usual = () => dialog.getByRole("button", { name: "Back to the usual ones" });
-    const save = () => dialog.getByRole("button", { name: "Save" });
-    expect(usual()).toHaveProperty("disabled", true);
-    await type(dialog.getByRole("textbox", { name: "Bugs found" }), "x");
-    expect(save()).toHaveProperty("disabled", true);
-    await type(dialog.getByRole("textbox", { name: "Bugs found" }), "1,5");
-    await type(dialog.getByRole("textbox", { name: "Tokens for a review" }), "");
-    await user.click(save());
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    dialog = await begin();
-    expect(dialog.getAllByRole("textbox").map((box) => (box as HTMLInputElement).value)).toEqual([
-      "1.5",
-      "0",
-      "2",
-      "",
-    ]);
-    await user.click(usual());
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(asked("/evaluations/targets").map(({ body }) => body)).toEqual([
-      { targets: { bugs: 1.5, falseAlarms: 0, failed: 2, tokens: null } },
-      { targets: null },
-    ]);
-  });
-
-  it("says what it takes while there is nothing to compare", async () => {
-    show({ "/evaluations/comparison": answer(null) });
-    expect(
-      await screen.findByRole("heading", { name: "No other evaluation goes with this one" }),
-    ).toBeTruthy();
-    const link = screen.getByRole("link", { name: "Start one like it" });
-    expect(link.getAttribute("href")).toBe("/reviews/evaluations/new?like=e1");
-    // Somebody can choose one all the same.
-    expect(screen.getByRole("combobox", { name: "with" })).toBeTruthy();
-  });
-
-  it("takes two evaluations", async () => {
-    show({
-      "/evaluations/comparison": {
-        evaluations: evaluations.slice(0, 1),
-        chosen: "e1",
-        comparison: null,
-      },
-    });
-    expect(
-      await screen.findByRole("heading", { name: "There are no two evaluations yet" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Start an evaluation" })).toBeTruthy();
   });
 });
 

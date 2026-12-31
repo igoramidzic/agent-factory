@@ -9,11 +9,8 @@ import {
   answer,
   call,
   chatGrading,
-  chatRef,
-  chatReport,
   chatSetup,
   chatTrial,
-  comparisonAnswer,
   evaluationDetail,
   evaluationRow,
   evidence,
@@ -27,7 +24,6 @@ import {
   longRow,
   look,
   person,
-  reportAnswer,
   SLOW,
   SLOW_NAME,
   step,
@@ -57,19 +53,19 @@ const card = (group: string, name: string | RegExp) =>
   });
 
 describe("the pages of the evaluator of the chats", () => {
-  it("are in the sidebar, with those below it", async () => {
+  it("are in the sidebar, under one name that is no page itself", async () => {
     visit("/chats/evaluations", { "/chat-evaluations": going([]) });
     const pages = within(await screen.findByRole("navigation", { name: "Pages" }));
-    const mine = await pages.findByRole("link", { name: "Evaluator", current: "page" });
-    const below = mine.closest("li")!;
+    const mine = await pages.findByRole("link", { name: "Evaluations", current: "page" });
+    const below = mine.closest("ul")!;
+    expect(below.getAttribute("aria-label")).toBe("Evaluator");
     expect(
       within(below)
         .getAllByRole("link")
         .map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
-      ["Evaluator", "/chats/evaluations"],
-      ["Report", "/chats/evaluations/report"],
-      ["Compare", "/chats/evaluations/compare"],
+      ["Evaluations", "/chats/evaluations"],
+      ["Reports", "/chats/evaluations/reports"],
       ["Test chats", "/chats/evaluations/tests"],
       ["Grading", "/chats/evaluations/grading"],
     ]);
@@ -377,17 +373,16 @@ describe("one evaluation of the chats", () => {
     ).toBe("/chats/evaluations/trial/t9");
   });
 
-  it("says who took part, and leads to its report", async () => {
+  it("says who took part, and leads to a report on it", async () => {
     visit("/chats/evaluations/r1", { "/chat-evaluations/r1": evaluationDetail() });
     expect(
       await screen.findByText(new RegExp(`${SLOW_NAME} plays the person and grades\\.`)),
     ).toBeTruthy();
     await screen.findByRole("link", { name: "Long chats" });
     expect(said(cardOf("Long chats"))).toBe("Long chats1 of 2 done right, 1 not right");
-    // The other one is in the sidebar.
     expect(
       screen.getAllByRole("link", { name: "Report" }).map((link) => link.getAttribute("href")),
-    ).toContain("/chats/evaluations/report?of=r1");
+    ).toContain("/chats/evaluations/reports/new?of=r1");
     // All is over and nothing is missing.
     expect(screen.queryByRole("button", { name: /Go on|again/ })).toBeNull();
   });
@@ -499,9 +494,7 @@ describe("one evaluation of the chats", () => {
       "Says that it is sent, where it does not, try 3: Waits",
     ]);
     // It says nothing about the chats, so there is no report.
-    expect(
-      screen.queryByRole("link", { name: "Report", current: false })?.closest("nav"),
-    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Report" })).toBeNull();
   });
 
   it("is deleted only after a question", async () => {
@@ -697,6 +690,7 @@ describe("one try of a test chat", () => {
     expect(screen.getAllByRole("menuitem").map(said)).toEqual([
       "Chats",
       "Evaluator",
+      "Evaluations",
       "Before the change",
     ]);
     expect(screen.getByRole("menuitem", { name: "Before the change" }).getAttribute("href")).toBe(
@@ -936,96 +930,6 @@ describe("a test chat that goes on", () => {
     expect(first!.getAttribute("href")).toBe("/chats/evaluations/trial/t7");
     expect(said(first!)).toContain("The agent: Uses read_file");
     expect(said(second!)).toContain("Its app starts");
-  });
-});
-
-describe("the report on the chats", () => {
-  it("answers the three questions, and leads on to a comparison", async () => {
-    visit("/chats/evaluations/report", { "/chat-evaluations/report": reportAnswer() });
-    expect(await screen.findByRole("heading", { name: `Chats with ${FAST_NAME}` })).toBeTruthy();
-    expect(section("Does everything work?").getByText("No")).toBeTruthy();
-    expect(
-      section("How well does it handle long chats?").getByText("It gets 50% of them right"),
-    ).toBeTruthy();
-    expect(section("Can the grades be trusted?").getByText(/^It is right about 85%/)).toBeTruthy();
-    expect(button("Markdown")).toBeTruthy();
-    expect(button("Save as PDF")).toBeTruthy();
-    const compare = screen.getAllByRole("link", { name: "Compare" });
-    expect(compare.map((link) => link.getAttribute("href"))).toContain(
-      "/chats/evaluations/compare?of=r1",
-    );
-    expect(
-      screen
-        .getByRole("link", { name: "Check some of its grades", hidden: true })
-        .getAttribute("href"),
-    ).toBe("/chats/evaluations/grading?filter=sample&evaluation=r1");
-  });
-
-  it("can be about another evaluation", async () => {
-    const { user, asked } = visit("/chats/evaluations/report", {
-      "/chat-evaluations/report": {
-        evaluations: [chatRef(), chatRef({ id: "r2", name: "Later", finished: false })],
-        report: chatReport(),
-      },
-    });
-    await user.click(await screen.findByRole("combobox", { name: "Report on" }));
-    await user.click(await screen.findByRole("option", { name: /Later.*not finished/ }));
-    expect(where()).toBe("/chats/evaluations/report?of=r2");
-    expect(asked("/chat-evaluations/report").at(-1)!.query).toEqual({ of: "r2" });
-  });
-
-  it("says when there is nothing to report on", async () => {
-    visit("/chats/evaluations/report", {
-      "/chat-evaluations/report": { evaluations: [], report: null },
-    });
-    expect(await screen.findByText("There is nothing to report on yet")).toBeTruthy();
-  });
-
-  it("waits for the first result", async () => {
-    visit("/chats/evaluations/report?of=r1", {
-      "/chat-evaluations/report": { evaluations: [chatRef()], report: null },
-    });
-    expect(await screen.findByText("No test chat of this evaluation is over yet.")).toBeTruthy();
-  });
-});
-
-describe("the comparison of two evaluations of the chats", () => {
-  it("says which one does better, and lets somebody choose others", async () => {
-    const { user } = visit("/chats/evaluations/compare", {
-      "/chat-evaluations/comparison": {
-        ...comparisonAnswer(),
-        evaluations: [
-          ...comparisonAnswer().evaluations,
-          { ...chatRef({ id: "r3", name: "Much earlier" }), shared: 0 },
-        ],
-      },
-    });
-    expect(
-      await screen.findByRole("heading", { name: `${SLOW_NAME} beside ${FAST_NAME}` }),
-    ).toBeTruthy();
-    expect(section("Which one handles long chats better?").getByText(SLOW_NAME)).toBeTruthy();
-    await user.click(screen.getByRole("combobox", { name: "with" }));
-    await user.click(
-      await screen.findByRole("option", { name: /Much earlier.*nothing in common/ }),
-    );
-    expect(where()).toBe("/chats/evaluations/compare?of=r2&with=r3");
-  });
-
-  it("says what is missing when none goes with it", async () => {
-    visit("/chats/evaluations/compare", {
-      "/chat-evaluations/comparison": comparisonAnswer(null),
-    });
-    expect(await screen.findByText("Nothing to compare this one with yet")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Start one like it" }).getAttribute("href")).toBe(
-      "/chats/evaluations/new?like=r2",
-    );
-  });
-
-  it("needs two of them", async () => {
-    visit("/chats/evaluations/compare", {
-      "/chat-evaluations/comparison": { evaluations: [], chosen: null, comparison: null },
-    });
-    expect(await screen.findByText("You need two evaluations to compare")).toBeTruthy();
   });
 });
 

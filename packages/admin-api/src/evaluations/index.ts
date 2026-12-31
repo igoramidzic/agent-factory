@@ -30,15 +30,19 @@ export type {
   KnownVersion,
 } from "./instructions";
 export type { JudgeResult, Misjudged } from "./judges";
+export type { LatestReviews, LatestState } from "./latest";
+export type { DividingBug, Ranked, Ranking } from "./ranking";
 export type {
   Compared,
-  ComparisonAnswer,
   DescribedBug,
   JudgeTrust,
   Report,
-  ReportAnswer,
+  RankedReviews,
   Reported,
   ReportedBug,
+  ReviewContent,
+  ReviewPreview,
+  ReviewReport,
 } from "./report";
 export type { GroupResult, Handled, ModelResult, Share, SizeResult } from "./results";
 export type { EvaluationWorker, Runner, TrialWorker } from "./runner";

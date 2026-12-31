@@ -1,7 +1,7 @@
 import { hasTestDatabase } from "@af/db/testing";
 import { reviewCases } from "@af/review-cases";
 import { describe, expect, it } from "vitest";
-import type { ComparisonAnswer, GradedFinding, Listed, ReportAnswer } from "../src";
+import type { GradedFinding, Listed, ReviewPreview } from "../src";
 import { adminWith, insert } from "../src/testing";
 import { BIG, evaluationWith, settingsRow, SMALL, type TrialRow } from "./trials";
 
@@ -19,8 +19,17 @@ async function setup(tables = true) {
     pool,
     ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
-    report: (query = "") => admin.get<ReportAnswer>(`/evaluations/report${query}`),
-    comparison: (query = "") => admin.get<ComparisonAnswer>(`/evaluations/comparison${query}`),
+    /** What a report on one says, or on the newest one. */
+    report: async (id = "") => {
+      const preview = await admin.get<ReviewPreview>(`/evaluations/preview?of=${id}`);
+      const { content } = preview;
+      return { ...preview, report: content?.kind === "report" ? content.report : null };
+    },
+    comparison: async (...ids: [string, string]) => {
+      const preview = await admin.get<ReviewPreview>(`/evaluations/preview?of=${ids.join(",")}`);
+      const { content } = preview;
+      return { ...preview, comparison: content?.kind === "comparison" ? content.comparison : null };
+    },
   };
 }
 
@@ -63,10 +72,17 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
     });
     // Who ran it is nobody's business in a document that others get.
     expect(JSON.stringify(answer)).not.toContain("Ada");
-    expect((await report(`?of=${older.id}`)).report!.evaluation.id).toBe(older.id);
+    expect((await report(older.id)).report!.evaluation.id).toBe(older.id);
     // There is nothing to say of one without a review.
-    expect((await report(`?of=${running.id}`)).report).toBeNull();
-    expect((await ask("/evaluations/report?of=some")).status).toBe(400);
+    expect((await report(running.id)).report).toBeNull();
+    for (const [of, status] of [
+      ["some", 400],
+      [`${older.id},${older.id}`, 400],
+      [Array.from({ length: 5 }, () => crypto.randomUUID()).join(), 400],
+      // One that was deleted, or never there.
+      [`${older.id},${crypto.randomUUID()}`, 404],
+    ] as const)
+      expect((await ask(`/evaluations/preview?of=${of}`)).status).toBe(status);
   });
 
   it("names the bugs that were missed, the gravest first, and whether others found them", async () => {
@@ -241,9 +257,9 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
 
   it("is not there before the first evaluation", async () => {
     const { report } = await setup();
-    expect(await report()).toEqual({ evaluations: [], report: null });
-    const without = await setup(false);
-    expect(await without.report()).toEqual({ evaluations: [], report: null });
+    const nothing = { evaluations: [], chosen: [], content: null, running: false, saved: [] };
+    expect(await report()).toMatchObject(nothing);
+    expect(await (await setup(false)).report()).toMatchObject(nothing);
   });
 });
 
@@ -254,31 +270,23 @@ describe.skipIf(!hasTestDatabase)("two evaluations side by side", () => {
       { version: "r2", kind: "reviewer", parts: [{ kind: "prompt", name: "Task", text: "Seek." }] },
     ]);
 
-  it("are the newest one and the one that it can be compared with best", async () => {
+  it("say whether new instructions can take the place of the old ones", async () => {
     const { pool, comparison } = await setup();
     await told(pool);
     const base = await evaluationWith(pool, reviews({ reviewer_version: "r1" }), {
       created: -6 * MANY,
     });
-    // Ever larger changes alone, few of the same, another judge, or not over: they say nothing.
+    // Ever larger changes alone have nothing in common with them, and others have less.
     await evaluationWith(
       pool,
       [SMALL, BIG].map((test) => ({ test })),
       { created: -5 * MANY },
     );
     await evaluationWith(pool, reviews().slice(0, 4), { created: -4 * MANY });
-    await evaluationWith(pool, reviews(), { created: -3 * MANY, judge: "another" });
-    await evaluationWith(pool, [...reviews(), { status: "queued" }], {
-      created: -2 * MANY,
-      stopped_at: new Date().toISOString(),
-      stopped_because: "person",
-    });
-    // It could be compared, but the other one has more in common with it.
-    await evaluationWith(pool, reviews().slice(0, 6), { created: -1.5 * MANY });
     const next = await evaluationWith(pool, reviews({ reviewer_version: "r2" }));
-    const answer = await comparison();
-    expect(answer.chosen).toBe(next.id);
-    expect(answer.evaluations.map(({ shared }) => shared)).toEqual([8, 6, 8, 8, 4, 0, 8]);
+    const answer = await comparison(next.id, base.id);
+    expect(answer.chosen).toEqual([next.id, base.id]);
+    expect(answer.evaluations.map(({ shared }) => shared)).toEqual([8, 4, 0, 8]);
     expect(answer.comparison).toMatchObject({
       base: { id: base.id, instructions: { reviewer: ["r1"] } },
       next: { id: next.id, instructions: { reviewer: ["r2"] } },
@@ -306,7 +314,7 @@ describe.skipIf(!hasTestDatabase)("two evaluations side by side", () => {
       { created: -90 },
     );
     const large = await evaluationWith(pool, reviews({ model: "test:large" }));
-    const { comparison: one } = await comparison(`?of=${large.id}&with=${small.id}`);
+    const { comparison: one } = await comparison(large.id, small.id);
     expect(one).toMatchObject({
       about: "model",
       unknown: null,
@@ -321,30 +329,29 @@ describe.skipIf(!hasTestDatabase)("two evaluations side by side", () => {
     expect(order).toEqual(order.toSorted());
     expect(one!.only.next[0]!.title).toBeTruthy();
     // Whichever of the two somebody begins with, the older one is what the newer one is held against.
-    const { chosen, comparison: other } = await comparison(`?of=${small.id}&with=${large.id}`);
-    expect(chosen).toBe(small.id);
+    const { chosen, comparison: other } = await comparison(small.id, large.id);
+    expect(chosen).toEqual([large.id, small.id]);
     expect(other).toEqual(one);
   });
 
   it("can be any two, even where nothing can be said", async () => {
-    const { pool, comparison, ask } = await setup();
+    const { pool, comparison } = await setup();
     const one = await evaluationWith(pool, reviews(), { created: -90 });
     const other = await evaluationWith(pool, [{ test: SMALL }, { test: BIG }]);
-    expect(await comparison()).toMatchObject({ chosen: other.id, comparison: null });
-    const { comparison: both } = await comparison(`?of=${other.id}&with=${one.id}`);
+    const { comparison: both } = await comparison(other.id, one.id);
     expect(both).toMatchObject({ results: null, checks: [], cases: { shared: 0 } });
     expect(both!.unknown).not.toBeNull();
-    // Nor with itself.
-    expect((await comparison(`?of=${one.id}&with=${one.id}`)).comparison).toBeNull();
-    expect((await ask("/evaluations/comparison?with=some")).status).toBe(400);
   });
 
   it("go by targets that people set, and by the usual ones before", async () => {
     const { pool, comparison, ask } = await setup();
-    await evaluationWith(pool, reviews({ reviewer_version: "r1" }), { created: -90 });
-    await evaluationWith(pool, reviews({ reviewer_version: "r2", tokens: [2000, 0, 100] }));
+    const old = await evaluationWith(pool, reviews({ reviewer_version: "r1" }), { created: -90 });
+    const next = await evaluationWith(
+      pool,
+      reviews({ reviewer_version: "r2", tokens: [2000, 0, 100] }),
+    );
     const now = async () => {
-      const { targets, release, changes } = (await comparison()).comparison!;
+      const { targets, release, changes } = (await comparison(next.id, old.id)).comparison!;
       // Nobody kept what these were told.
       expect(changes).toEqual({ reviewer: null, judge: [] });
       return { targets, verdict: release!.verdict };
@@ -363,11 +370,5 @@ describe.skipIf(!hasTestDatabase)("two evaluations side by side", () => {
     // Another version of this app may have had other targets.
     await pool.query(`INSERT INTO targets(value) VALUES('{"speed":1}')`);
     expect((await now()).targets).toEqual({ ...usual, usual: true });
-  });
-
-  it("are not there before the first evaluation", async () => {
-    const nothing = { evaluations: [], chosen: null, comparison: null };
-    expect(await (await setup()).comparison()).toEqual(nothing);
-    expect(await (await setup(false)).comparison()).toEqual(nothing);
   });
 });

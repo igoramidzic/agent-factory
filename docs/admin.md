@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), evaluations [of auto review](auto-review-evaluator.md) and [of the chats](chat-evaluator.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), evaluations [of auto review](auto-review-evaluator.md) and [of the chats](chat-evaluator.md), and the [reports](auto-review-evaluator.md#reports) that people save on these. For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -47,7 +47,7 @@ With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer 
 | `AF_CODEBASE_INDEX_JOB`                                   | None                            | The [job of the index](#on-cloud-run), as `projects/<project>/locations/<region>/jobs/<name>`. Lets people start it here |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema                                  |
 
-The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [evaluations](auto-review-evaluator.md#start-one), if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
+The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [evaluations](auto-review-evaluator.md#start-one) and save reports on them, if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
 It is made to leave the chats alone:
 
@@ -59,7 +59,9 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-The navigation has three parts, and only those that you go to open by themselves. The name of each one opens its overview with its pages below, and hides them when you choose it again. The caret beside it does so from any page. The way back is at the top of every page. Where it is long, it names only the page right above, and a menu before that has those further up. The start page has what needs a look in all three.
+The navigation has three parts with their pages, and an evaluator in two of them. The name of a part or an evaluator only opens and closes it. Everything below it is a page. The ones that you go to open by themselves and stay open, and the browser remembers what you opened or closed yourself. The way back is at the top of every page. Where it is long, it names only the page right above, and a menu before that has those further up.
+
+The start page has what needs a look in all three parts. It also says [whether the latest changes were evaluated](#whether-the-latest-changes-were-evaluated).
 
 ### Codebase index
 
@@ -74,35 +76,43 @@ The navigation has three parts, and only those that you go to open by themselves
 
 ### Auto review
 
-| Page              | What it is for                                                                                                                                                                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview          | What needs a look, what goes on now, the reviews of the last four weeks, the latest ones, and the model and instructions in use                                                                                                                                        |
-| Queue             | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                                                           |
-| Reviews, Findings | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                                                     |
-| Feedback          | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                                                           |
-| Usage             | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                                                   |
-| Failures          | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                                                  |
-| Repositories      | The groups and repositories that it watches, whether it can get at them, and what it did in each                                                                                                                                                                       |
-| Evaluator         | [Tests of a model](auto-review-evaluator.md) on pull requests whose bugs are known. What runs now is on top, then the queue, then what has ended. Below it are the report, the comparison of two, the models, the instructions, the test pull requests and the grading |
-| Settings          | [Which groups and repositories](#choose-the-repositories) it watches                                                                                                                                                                                                   |
+| Page              | What it is for                                                                                                                                                                                                                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview          | What needs a look, what goes on now, the reviews of the last four weeks, the latest ones, and the model and instructions in use                                                                                                                                                                             |
+| Queue             | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                                                                                                |
+| Reviews, Findings | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                                                                                          |
+| Feedback          | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                                                                                                |
+| Usage             | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                                                                                        |
+| Failures          | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                                                                                       |
+| Repositories      | The groups and repositories that it watches, whether it can get at them, and what it did in each                                                                                                                                                                                                            |
+| Evaluator         | [Tests of a model](auto-review-evaluator.md) on pull requests whose bugs are known. What runs now is on top, then the queue, then what has ended. Beside these **Evaluations** it has [the reports](auto-review-evaluator.md#reports), the models, the instructions, the test pull requests and the grading |
+| Settings          | [Which groups and repositories](#choose-the-repositories) it watches                                                                                                                                                                                                                                        |
 
 ### Chats
 
 Chats are private. These pages show who, when and how it went, the ID of a chat that failed, and nothing else of them.
 
-| Page      | What it is for                                                                                                                                                                                                                                 |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview  | The last day in short, the answers of the last four weeks, and the newest evaluation                                                                                                                                                           |
-| Activity  | Chats that work or wait right now, and the latest answers                                                                                                                                                                                      |
-| Usage     | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown     |
-| Failures  | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                                   |
-| Evaluator | [Tests of a model](chat-evaluator.md) in chats whose outcome is known: whether everything works, and how well long chats go. Starts them. Below it are the report, the comparison of two, the test chats and the grading. Only on your machine |
+| Page      | What it is for                                                                                                                                                                                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview  | The last day in short, the answers of the last four weeks, and the newest evaluation                                                                                                                                                                                         |
+| Activity  | Chats that work or wait right now, and the latest answers                                                                                                                                                                                                                    |
+| Usage     | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown                                   |
+| Failures  | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                                                                 |
+| Evaluator | [Tests of a model](chat-evaluator.md) in chats whose outcome is known: whether everything works, and how well long chats go. Starts them. Beside these **Evaluations** it has [the reports](chat-evaluator.md#reports), the test chats and the grading. Only on your machine |
+
+### Whether the latest changes were evaluated
+
+The start page and **Reports** in each evaluator say whether anybody has tried what is new, and lead to what comes next: to evaluate it, to the evaluation that is running, to a report on it, or to the one that was saved.
+
+- **Auto review** has changed when its reviewer is told something else than in all evaluations that are over. **What changed** lists the parts. The instructions count, and not the model: if the one in use was not tried with them, the text says so.
+- **The chats** have changed when the code that they run on is not the same as in any evaluation that is over. **What changed** lists the commits, and the files without a commit. That code is `apps/api` and all packages that it needs, without tests and Markdown. It takes Git to tell, so this is only known on your machine.
+- **Evaluated in part** means that fewer than 80% of the tests were tried, for instance only the short chats.
 
 ### Numbers over time
 
 Usage and Failures go back up to half a year, by day for up to four weeks and by week beyond that, in your time zone. Each number is compared with the same length of time before it. A share is only called better or worse when the change is more than chance.
 
-⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
+**Go to…** at the top of the navigation, or ⌘K or Ctrl-K, goes to a page, a repository or a name from anywhere.
 
 ## Choose the repositories
 

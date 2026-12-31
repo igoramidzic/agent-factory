@@ -21,6 +21,13 @@ export const letWrite = (pool: pg.Pool, users: string[], tables: string[]): Prom
     return [`GRANT INSERT, UPDATE, DELETE ON ${named} TO ${to}`];
   });
 
+/** Lets them add to some of these tables, but never change what is there. */
+export const letAdd = (pool: pg.Pool, users: string[], tables: string[]): Promise<void> =>
+  grant(pool, users, (schema, to) => {
+    const named = tables.map((table) => `${schema}.${pg.escapeIdentifier(table)}`).join(", ");
+    return [`GRANT INSERT ON ${named} TO ${to}`];
+  });
+
 /** Runs statements that give rights in the schema of this connection, for these users in one go. */
 export async function grant(
   pool: pg.Pool,

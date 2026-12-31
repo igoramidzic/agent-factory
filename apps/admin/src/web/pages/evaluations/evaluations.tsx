@@ -1,9 +1,11 @@
 import { PlusIcon } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import type { EvaluationKind, EvaluationList, EvaluationRow } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { ROW_LINK } from "@/components/code";
 import { ShareBar } from "@/components/bars";
+import { Choose, CompareBar, type Selection } from "@/components/compare-bar";
 import { KindLabel, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -39,6 +41,8 @@ const MEASURE: Record<EvaluationKind, string> = { reviews: "Score", judges: "Gra
 
 export function EvaluationsPage() {
   const filters = useFilters();
+  const [picked, setPicked] = useState<string[]>([]);
+  const selection = { chosen: picked, set: setPicked };
   const { data: runner } = useRunner();
   const possible = runner?.state !== "off" && runner?.state !== "new";
   const chosen = SHOWN.find((kind) => kind === filters.get("kind")) ?? "all";
@@ -48,7 +52,7 @@ export function EvaluationsPage() {
     { every: (last) => (last?.active.length ? LIVE_MS : 6 * LIVE_MS) },
   );
   return (
-    <Page title="Evaluator">
+    <Page title="Evaluations" tab="Evaluations of auto review">
       <Actions>
         {possible && (
           <Button asChild>
@@ -82,6 +86,10 @@ export function EvaluationsPage() {
               )}
               <Section
                 title="Past evaluations"
+                description={
+                  totals.reviews > 0 &&
+                  "Choose up to four that tried a reviewer to compare them in a report."
+                }
                 actions={
                   <Choice
                     filters={filters}
@@ -103,9 +111,10 @@ export function EvaluationsPage() {
                   none={<Nothing>{NONE[kind]}</Nothing>}
                 >
                   {/* While the other kind loads, these are still those of the one before. */}
-                  <Past kind={kind} evaluations={rows} />
+                  <Past kind={kind} evaluations={rows} selection={selection} />
                 </Paged>
               </Section>
+              <CompareBar selection={selection} to={to.newReport} />
             </>
           );
         }}
@@ -185,10 +194,23 @@ const Queue = ({ evaluations }: { evaluations: Evaluation[] }) => (
   </Panel>
 );
 
-const Past = ({ kind, evaluations }: { kind: Shown; evaluations: Evaluation[] }) => (
+const Past = ({
+  kind,
+  evaluations,
+  selection,
+}: {
+  kind: Shown;
+  evaluations: Evaluation[];
+  selection: Selection;
+}) => (
   <Table>
     <Head>
       <Row>
+        {kind !== "judges" && (
+          <Column className="w-8">
+            <span className="sr-only">Chosen</span>
+          </Column>
+        )}
         <Column>Evaluation</Column>
         <Column className="max-md:hidden">{kind === "all" ? "Result" : MEASURE[kind]}</Column>
         <Column>State</Column>
@@ -200,6 +222,13 @@ const Past = ({ kind, evaluations }: { kind: Shown; evaluations: Evaluation[] })
     <Body>
       {evaluations.map((row) => (
         <Row key={row.id}>
+          {kind !== "judges" && (
+            <Cell>
+              {row.kind === "reviews" && row.trials.done > 0 && (
+                <Choose id={row.id} name={titleOf(row)} selection={selection} />
+              )}
+            </Cell>
+          )}
           <Cell className="min-w-44">
             <div className="flex flex-wrap items-center gap-x-2">
               <Link
@@ -289,7 +318,8 @@ const First = () => (
       <h2 className="text-sm font-medium">There is no evaluation yet</h2>
       <p className="max-w-3xl leading-relaxed text-muted-foreground">
         A model reviews pull requests in which bugs were planted, and gets a score for what it
-        finds. Any two evaluations can be compared afterwards. Nothing is written to a code host.
+        finds. Afterwards, up to four evaluations can be compared in a report. Nothing is written to
+        a code host.
       </p>
     </div>
     <Button asChild>

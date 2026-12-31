@@ -218,7 +218,7 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
       `DROP TABLE instructions,targets;
        ALTER TABLE settings DROP COLUMN reviewer_version,DROP COLUMN judge_version`,
     );
-    for (const path of ["instructions", "versions", "report", "setup"])
+    for (const path of ["instructions", "versions", "preview", "latest", "setup"])
       expect([path, await ask(`/evaluations/${path}`)]).toMatchObject([
         path,
         { status: 503, body: { area: "reviews", problem: "outdated" } },
@@ -233,7 +233,7 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
   ])("are of another version when they still %s, and not empty", async (_, before) => {
     const { pool, ask } = await setup();
     await pool.query(before);
-    for (const path of ["", "/models", "/report", "/setup"])
+    for (const path of ["", "/models", "/preview", "/latest", "/setup"])
       expect([path, await ask(`/evaluations${path}`)]).toMatchObject([
         path,
         { status: 503, body: { area: "reviews", problem: "outdated" } },

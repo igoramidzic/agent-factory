@@ -1,4 +1,4 @@
-import { ColumnsIcon, FileTextIcon } from "lucide-react";
+import { FileTextIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import type { EvaluationDetail, ModelResult } from "@af/admin-api";
@@ -70,20 +70,12 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
       </Intro>
       <Actions>
         {kind === "reviews" && trials.done > 0 && (
-          <>
-            <Button asChild>
-              <Link to={to.report({ of: evaluation.id })}>
-                <FileTextIcon />
-                Report
-              </Link>
-            </Button>
-            <Button variant="outline" asChild>
-              <Link to={to.compare({ of: evaluation.id })}>
-                <ColumnsIcon />
-                Compare
-              </Link>
-            </Button>
-          </>
+          <Button asChild>
+            <Link to={to.newReport(evaluation.id)}>
+              <FileTextIcon />
+              Report
+            </Link>
+          </Button>
         )}
         <EvaluationActions evaluation={evaluation} />
       </Actions>

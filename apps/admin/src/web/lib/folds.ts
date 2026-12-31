@@ -1,4 +1,4 @@
-/** Which parts of the navigation somebody has opened or closed. All others go by themselves. */
+/** Which groups of the navigation somebody has opened or closed. All others go by themselves. */
 
 import { useSyncExternalStore } from "react";
 
@@ -13,8 +13,8 @@ function current(): Folds {
   folds = {};
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    for (const [to, open] of Object.entries(stored ?? {}))
-      if (typeof open === "boolean") folds[to] = open;
+    for (const [id, open] of Object.entries(stored ?? {}))
+      if (typeof open === "boolean") folds[id] = open;
   } catch {
     // Without storage, it lasts as long as the page. What cannot be read is no choice.
   }
@@ -31,12 +31,12 @@ function save(next: Folds) {
   for (const listener of listeners) listener();
 }
 
-export const setFold = (to: string, open: boolean) => save({ ...current(), [to]: open });
+export const setFold = (id: string, open: boolean) => save({ ...current(), [id]: open });
 
 /** Somebody goes there, so what they closed before opens again. */
-export function unfold(to: string) {
-  if (current()[to] !== false) return;
-  const { [to]: _, ...others } = current();
+export function unfold(id: string) {
+  if (current()[id] !== false) return;
+  const { [id]: _, ...others } = current();
   save(others);
 }
 

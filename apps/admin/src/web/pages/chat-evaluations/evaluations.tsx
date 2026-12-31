@@ -1,9 +1,11 @@
 import { PlusIcon } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import type { ChatEvaluationList, ChatEvaluationRow } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { ShareBar } from "@/components/bars";
 import { ROW_LINK } from "@/components/code";
+import { Choose, CompareBar, type Selection } from "@/components/compare-bar";
 import { CostOf } from "@/components/cost";
 import { Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -36,13 +38,15 @@ const LIST = 20;
 
 export function ChatEvaluationsPage() {
   const filters = useFilters();
+  const [picked, setPicked] = useState<string[]>([]);
+  const selection = { chosen: picked, set: setPicked };
   const query = useApi<ChatEvaluationList>(
     "/chat-evaluations",
     { skip: (filters.page - 1) * LIST },
     { every: (last) => (last?.active.length ? LIVE_MS : 6 * LIVE_MS) },
   );
   return (
-    <Page title="Evaluator" tab="Evaluator of the chats">
+    <Page title="Evaluations" tab="Evaluations of the chats">
       <Actions>
         <Button asChild>
           <Link to={to.newChatEvaluation()}>
@@ -64,7 +68,10 @@ export function ChatEvaluationsPage() {
                   ))}
                 </Section>
               )}
-              <Section title="Past evaluations">
+              <Section
+                title="Past evaluations"
+                description="Choose up to four that held test chats to compare them in a report."
+              >
                 <Paged
                   filters={filters}
                   total={total}
@@ -72,9 +79,10 @@ export function ChatEvaluationsPage() {
                   shown={rows.length}
                   none={<Nothing>None has ended yet.</Nothing>}
                 >
-                  <Past evaluations={rows} />
+                  <Past evaluations={rows} selection={selection} />
                 </Paged>
               </Section>
+              <CompareBar selection={selection} to={to.newChatReport} />
             </>
           );
         }}
@@ -125,10 +133,13 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
   );
 }
 
-const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
+const Past = ({ evaluations, selection }: { evaluations: Evaluation[]; selection: Selection }) => (
   <Table>
     <Head>
       <Row>
+        <Column className="w-8">
+          <span className="sr-only">Chosen</span>
+        </Column>
         <Column>Evaluation</Column>
         <Column>Result</Column>
         <Column className="max-md:hidden">Long chats</Column>
@@ -144,6 +155,11 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
         const { id, kind, state, trials, judge, use, lost, createdAt } = row;
         return (
           <Row key={id}>
+            <Cell>
+              {kind === "chats" && trials.done > 0 && (
+                <Choose id={id} name={chatTitleOf(row)} selection={selection} />
+              )}
+            </Cell>
             <Cell className="min-w-44">
               <div className="flex flex-wrap items-center gap-x-2">
                 <Link

@@ -5,14 +5,23 @@ import {
   GitPullRequestIcon,
   HomeIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import type { Area } from "@af/admin-api";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApp } from "@/lib/app-info";
 import { setFold, unfold, useFolds } from "@/lib/folds";
 import { useOverview } from "@/lib/overview";
-import { isThere, placeOf, SECTIONS, type Entry } from "@/lib/places";
+import {
+  isGroup,
+  isThere,
+  OVERVIEW,
+  PARTS,
+  placeOf,
+  type Entry,
+  type Group,
+  type Leaf,
+  type Part,
+} from "@/lib/places";
 import { cn } from "@/lib/utils";
 
 export const ICONS = {
@@ -22,28 +31,27 @@ export const ICONS = {
   chats: BotIcon,
 };
 
-const ITEM =
+export const ITEM =
   "flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 px-2 text-left text-xs outline-none hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset aria-[current]:bg-foreground/[0.08] aria-[current]:font-medium aria-[current]:text-foreground";
-/** The line that sub links hang from. The current one marks its place on it. */
+/** The line that the pages of a group hang from. The current one marks its place on it. */
 const BRANCH = "ml-[0.9375rem] grid border-l pl-2";
 const MARK =
   "before:absolute before:inset-y-0 before:-left-[calc(0.5rem+1px)] before:w-0.5 before:bg-foreground";
+const idsOf = (place: Entry[]) => place.flatMap((entry) => (isGroup(entry) ? [entry.id] : []));
 
 /**
- * The three parts, each with its pages below it. A row leads to its page and shows what is below.
- * On that page already, it hides that or shows it again. The caret does so from anywhere. A part
- * that needs a look has a mark.
+ * The three parts with their pages. A group only opens and closes, wherever on its row somebody
+ * clicks, and a page is only a link. A part that needs a look has a mark.
  */
 export function Navigation({ onGo }: { onGo?: () => void }) {
   const { items } = useOverview();
   const app = useApp();
   const folds = useFolds();
-  const { pathname } = useLocation();
-  const place = placeOf(pathname);
+  const place = placeOf(useLocation().pathname);
   const current = place.at(-1);
 
-  // Whoever comes to a part sees its pages. Whoever closes it while there keeps it closed.
-  const within = place.flatMap(({ to, entries }) => (entries ? [to] : [])).join(" ");
+  // Whoever comes to a page sees it here. Whoever closes its group while there keeps it closed.
+  const within = idsOf(place).join(" ");
   const before = useRef(within);
   useLayoutEffect(() => {
     if (before.current === within) return;
@@ -51,120 +59,105 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
     within.split(" ").forEach(unfold);
   }, [within]);
 
-  // A part stays open after somebody leaves it. Closing it would move the rows below it just as
+  // A group stays open after somebody leaves it. Closing it would move the rows below it just as
   // they are clicked.
-  const part = place[0]?.to;
   const [visited, setVisited] = useState<string[]>([]);
-  if (part && !visited.includes(part)) setVisited([...visited, part]);
+  const arrived = idsOf(place).filter((id) => !visited.includes(id));
+  if (arrived.length) setVisited([...visited, ...arrived]);
 
-  /**
-   * Only what somebody has come to is open, unless they choose otherwise. A third level closes
-   * again when they leave it.
-   */
-  const isOpen = (entry: Entry) =>
-    !!entry.entries && (folds[entry.to] ?? (place.includes(entry) || visited.includes(entry.to)));
+  /** Only what somebody has come to is open, unless they choose otherwise. */
+  const isOpen = (group: Group) =>
+    folds[group.id] ?? (place.includes(group) || visited.includes(group.id));
 
-  const row = (entry: Entry, { top, children }: { top: boolean; children: ReactNode }) => {
-    const open = isOpen(entry);
-    // The current page may be hidden in it. Then this is the closest that can be seen.
-    const hides = !open && place.includes(entry);
+  // With several groups open, the current page can be further down than the window goes.
+  const list = useRef<HTMLUListElement>(null);
+  const at = current && !isGroup(current) ? current.to : undefined;
+  useEffect(() => {
+    list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  }, [at]);
+
+  const page = (leaf: Leaf, children: ReactNode, top = false) => (
+    <li key={leaf.to} className={cn("relative", !top && leaf === current && MARK)}>
+      <Link
+        to={leaf.to}
+        onClick={(event) => {
+          // With one of these, the browser opens it elsewhere.
+          if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) onGo?.();
+        }}
+        aria-current={leaf === current ? "page" : undefined}
+        className={cn(ITEM, top ? "h-8 font-medium" : "text-foreground/80")}
+      >
+        {children}
+      </Link>
+    </li>
+  );
+  const fold = (group: Group, children: ReactNode, top = false) => {
+    const open = isOpen(group);
+    // The current page is hidden in it. Then this is the closest that can be seen.
+    const hides = !open && place.includes(group);
     return (
-      <div className={cn("relative", !top && (entry === current || hides) && MARK)}>
-        <Link
-          to={entry.to}
-          onClick={(event) => {
-            // With one of these, the browser opens it elsewhere.
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            if (entry.entries && pathname === entry.to) {
-              event.preventDefault();
-              setFold(entry.to, !open);
-              return;
-            }
-            unfold(entry.to);
-            onGo?.();
-          }}
-          aria-current={entry === current ? "page" : hides ? "true" : undefined}
-          className={cn(
-            ITEM,
-            top ? "h-8 font-medium" : "text-foreground/80",
-            entry.entries && "pr-8",
-          )}
-        >
-          {children}
-        </Link>
-        {entry.entries && (
+      <Collapsible
+        key={group.id}
+        asChild
+        open={open}
+        onOpenChange={(open) => setFold(group.id, open)}
+      >
+        <li className={cn("relative", !top && hides && MARK)}>
           <CollapsibleTrigger
-            aria-label={`Pages of ${entry.label}`}
-            className="absolute inset-y-0 right-0 w-8 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:ring-inset"
+            aria-current={hides ? "true" : undefined}
+            className={cn(ITEM, top ? "h-8 font-medium" : "text-foreground/80")}
           >
+            {children}
             <ChevronRightIcon
               aria-hidden="true"
-              className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+              className="ml-auto size-3.5 shrink-0 text-muted-foreground group-hover/trigger:text-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
             />
           </CollapsibleTrigger>
-        )}
-      </div>
+          <CollapsibleContent>
+            <ul aria-label={group.label} className={cn(BRANCH, top && "mb-2")}>
+              {group.entries
+                .filter((entry) => isThere(entry, app))
+                .map((entry) => {
+                  const name = <span className="truncate">{entry.label}</span>;
+                  return isGroup(entry) ? fold(entry, name) : page(entry, name);
+                })}
+            </ul>
+          </CollapsibleContent>
+        </li>
+      </Collapsible>
     );
   };
-  /** A row, and what is below it. */
-  const fold = (entry: Entry, look: { top: boolean; children: ReactNode }) => (
-    <Collapsible
-      key={entry.to}
-      asChild
-      open={isOpen(entry)}
-      onOpenChange={(open) => setFold(entry.to, open)}
-    >
-      <li>
-        {row(entry, look)}
-        {entry.entries && <CollapsibleContent>{branch(entry.entries)}</CollapsibleContent>}
-      </li>
-    </Collapsible>
-  );
-  const branch = (entries: Entry[]) => (
-    <ul className={BRANCH}>
-      {entries
-        .filter((entry) => isThere(entry, app))
-        .map((entry) =>
-          fold(entry, {
-            top: false,
-            children: <span className="truncate">{entry.label}</span>,
-          }),
+  const named = (part: Pick<Part, "label"> & { id: keyof typeof ICONS }) => {
+    const Icon = ICONS[part.id];
+    const mine = items.filter(({ area }) => area === part.id);
+    return (
+      <>
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        <span className="truncate">{part.label}</span>{" "}
+        {mine.length > 0 && (
+          <span
+            title="Something here needs a look"
+            className={cn(
+              "size-1.5 shrink-0",
+              mine.some(({ tone }) => tone === "bad") ? "bg-negative" : "bg-warning",
+            )}
+          >
+            <span className="sr-only">needs a look</span>
+          </span>
         )}
-    </ul>
-  );
-  const toneOf = (area: Area) => {
-    const mine = items.filter((item) => item.area === area);
-    return mine.length ? (mine.some(({ tone }) => tone === "bad") ? "bad" : "warn") : undefined;
+      </>
+    );
   };
   return (
     // The edges fade where there is more above or below. Positioned, so that text for screen
     // readers scrolls with its row.
     <nav
       aria-label="Pages"
-      className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain p-2"
+      className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-2"
     >
-      <ul>
-        {SECTIONS.map((section) => {
-          const Icon = ICONS[section.area];
-          const tone = toneOf(section.area);
-          return fold(section, {
-            top: true,
-            children: (
-              <>
-                <Icon aria-hidden="true" className="size-4 shrink-0" />
-                <span className="truncate">{section.label}</span>{" "}
-                {tone && (
-                  <span
-                    title="Something here needs a look"
-                    className={cn("size-1.5", tone === "bad" ? "bg-negative" : "bg-warning")}
-                  >
-                    <span className="sr-only">needs a look</span>
-                  </span>
-                )}
-              </>
-            ),
-          });
-        })}
+      <ul ref={list}>
+        {page(OVERVIEW, named({ ...OVERVIEW, id: "home" }), true)}
+        {PARTS.map((part) => fold(part, named(part), true))}
       </ul>
     </nav>
   );

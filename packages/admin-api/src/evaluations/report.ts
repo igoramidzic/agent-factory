@@ -6,6 +6,8 @@
 import { CASE_GROUPS, reviewCases, type CaseGroup } from "@af/review-cases";
 import type { Database, Query } from "../database";
 import { feedback, type Feedback, type Tally } from "../findings";
+import { NotFound } from "../http";
+import { reportsOn, type ReportRef } from "../reports";
 import {
   compare,
   overlooked,
@@ -22,12 +24,15 @@ import { evaluationIn, type Evaluation } from "./evaluations";
 import {
   changesOfInstructions,
   evaluationRefs,
+  knownVersions,
   type EvaluationRef,
   type InstructionChange,
+  type KnownVersion,
 } from "./instructions";
 import { judgedIn, knownIn, type JudgeResult } from "./judges";
+import { rank, type DividingBug, type Ranked, type Ranking } from "./ranking";
 import { resultIn, type ModelResult, type Share } from "./results";
-import { ENOUGH, grouped, sum } from "./score";
+import { grouped, sum } from "./score";
 import { AGREES, SAMPLED } from "./standing";
 import {
   trialRows,
@@ -99,13 +104,6 @@ export interface Report {
   languages: string[];
 }
 
-export interface ReportAnswer {
-  /** All evaluations of reviewers, the newest first, to choose from. */
-  evaluations: EvaluationRef[];
-  /** Null: there is no evaluation yet, or none of its reviews is there. */
-  report: Report | null;
-}
-
 /** `next` beside `base`, on what both have reviewed. */
 export interface Compared extends Omit<Comparison, "only"> {
   base: Reported;
@@ -122,16 +120,33 @@ export interface Compared extends Omit<Comparison, "only"> {
   changes: Record<InstructionsFor, InstructionChange[] | null>;
 }
 
-export interface ComparisonAnswer {
-  /** All evaluations of reviewers, the newest first, with what each shares with `chosen`. */
+/** Three or four of them, the best first, on what all have reviewed. */
+export interface RankedReviews extends Omit<Ranking, "some"> {
+  ranked: (Ranked & { evaluation: Reported })[];
+  /** The gravest first. */
+  some: (DescribedBug & Pick<DividingBug, "found">)[];
+}
+
+/** What a report says of its evaluations: of one, of two, or of more. */
+export type ReviewContent =
+  | { kind: "report"; report: Report }
+  | { kind: "comparison"; comparison: Compared }
+  | { kind: "ranking"; ranking: RankedReviews };
+/** With the days by which people call the instructions, which are kept with a saved report. */
+export type ReviewReport = ReviewContent & { versions: KnownVersion[] };
+
+/** What a report on some evaluations would say now. */
+export interface ReviewPreview {
+  /** All evaluations of reviewers, the newest first, with what each shares with all of `chosen`. */
   evaluations: (EvaluationRef & { shared: number })[];
-  /** The one that is compared. Null: there is no evaluation yet. */
-  chosen: string | null;
-  /**
-   * With another one, whichever of the two is older as `base`. Null: there is no other one that shares
-   * enough with it, and nobody chose one.
-   */
-  comparison: Compared | null;
+  /** Those that it is about. Empty: there is no evaluation yet. */
+  chosen: string[];
+  /** Null: nothing of them is there yet. */
+  content: ReviewReport | null;
+  /** Any of them still goes on. */
+  running: boolean;
+  /** Reports on the same evaluations that were saved before, the newest first. */
+  saved: ReportRef[];
 }
 
 async function targetsIn(db: Query): Promise<Compared["targets"]> {
@@ -198,7 +213,7 @@ async function sampleOf(db: Query, id: string): Promise<JudgeTrust["sample"]> {
 }
 
 /** With the titles of their pull requests, the gravest first. */
-function describedBugs(bugs: MissedBug[]): DescribedBug[] {
+function describedBugs<T extends MissedBug>(bugs: T[]): (T & DescribedBug)[] {
   const cases = new Map(reviewCases().map((test) => [test.id, test]));
   return bugs
     .map((one) => ({
@@ -274,124 +289,146 @@ async function peopleSay(database: Database): Promise<Report["people"]> {
   return tally.findings ? { weeks: WEEKS, tally, objections } : null;
 }
 
-const reviewers = async (db: Query) =>
+export const reviewers = async (db: Query) =>
   (await evaluationRefs(db)).filter(({ kind }) => kind === "reviews");
-/** The one with this ID, or the newest one that is over. */
-const chosenIn = (evaluations: EvaluationRef[], id: string | undefined) =>
-  id
-    ? evaluations.find((one) => one.id === id)
-    : (evaluations.find(({ finished }) => finished) ?? evaluations[0]);
-
-/** The report on one evaluation, or on the newest one. */
-export async function reportOn(
-  database: Database,
-  { id, works }: { id?: string | undefined; works: boolean },
-): Promise<ReportAnswer> {
-  const { evaluations, report } = await database.read("reviews", async (db) => {
-    const evaluations = await reviewers(db);
-    const chosen = chosenIn(evaluations, id);
-    if (!chosen) return { evaluations, report: null };
-    const { evaluation, trials } = await evaluationIn(db, { id: chosen.id, works });
-    const result = resultIn(trials);
-    if (!result?.trials.done) return { evaluations, report: null };
-    const [inUse] = await trialRows<NonNullable<Report["inUse"]>>(
-      db,
-      "SELECT model,effort,reviewer_version AS instructions FROM settings",
-    );
-    const failed = wanted(trials).filter(({ status }) => status === "failed");
-    const reasons = <T extends string>(some: Trial[]) =>
-      [...grouped(some, ({ reason }) => reason ?? "unknown")].map(([reason, group]) => ({
-        reason: reason as T,
-        reviews: group.length,
-      }));
-    return {
-      evaluations,
-      report: {
-        evaluation: reported(evaluation, trials),
-        result,
-        inUse: inUse ?? null,
-        missed: await foundElsewhere(db, trials, describedBugs(overlooked(trials))),
-        shortfalls: reasons<Shortfall>(usual(trials).filter(({ reason }) => reason)),
-        obstacles: reasons<Obstacle>(failed),
-        judge: {
-          model: evaluation.judge,
-          itself: evaluation.judge === evaluation.model,
-          tested: await testedJudge(db, evaluation.judge, told("judge", evaluation)),
-          sample: await sampleOf(db, evaluation.id),
-        },
-        ...coveredBy(trials),
-      },
-    };
-  });
-  return { evaluations, report: report && { ...report, people: await peopleSay(database) } };
+/** What a report on one evaluation is made of. Null: none of its reviews is there yet. */
+async function reportIn(
+  db: Query,
+  { evaluation, trials }: Found,
+): Promise<Omit<Report, "people"> | null> {
+  const result = resultIn(trials);
+  if (!result?.trials.done) return null;
+  const [inUse] = await trialRows<NonNullable<Report["inUse"]>>(
+    db,
+    "SELECT model,effort,reviewer_version AS instructions FROM settings",
+  );
+  const failed = wanted(trials).filter(({ status }) => status === "failed");
+  const reasons = <T extends string>(some: Trial[]) =>
+    [...grouped(some, ({ reason }) => reason ?? "unknown")].map(([reason, group]) => ({
+      reason: reason as T,
+      reviews: group.length,
+    }));
+  return {
+    evaluation: reported(evaluation, trials),
+    result,
+    inUse: inUse ?? null,
+    missed: await foundElsewhere(db, trials, describedBugs(overlooked(trials))),
+    shortfalls: reasons<Shortfall>(usual(trials).filter(({ reason }) => reason)),
+    obstacles: reasons<Obstacle>(failed),
+    judge: {
+      model: evaluation.judge,
+      itself: evaluation.judge === evaluation.model,
+      tested: await testedJudge(db, evaluation.judge, told("judge", evaluation)),
+      sample: await sampleOf(db, evaluation.id),
+    },
+    ...coveredBy(trials),
+  };
 }
 
-/** How many pull requests each evaluation has reviewed that this one has reviewed as well. */
-async function sharedWith(db: Query, id: string): Promise<Map<string, number>> {
+/** One beside the one before it. */
+async function comparisonIn(db: Query, next: Found, base: Found): Promise<Compared> {
+  const targets = await targetsIn(db);
+  const { only, ...comparison } = compare({
+    next: next.trials,
+    base: base.trials,
+    finished: isOver(next) && isOver(base),
+    targets,
+  });
+  const [now, was] = shared([next.trials, base.trials]).map(resultIn);
+  const changed = async (whom: InstructionsFor) => {
+    const [had, has] = [told(whom, base.evaluation), told(whom, next.evaluation)];
+    return had && has ? changesOfInstructions(db, had, has) : null;
+  };
+  return {
+    ...comparison,
+    base: reported(base.evaluation, base.trials),
+    next: reported(next.evaluation, next.trials),
+    results: now && was ? { base: was, next: now } : null,
+    only: { base: describedBugs(only.base), next: describedBugs(only.next) },
+    targets,
+    changes: { reviewer: await changed("reviewer"), judge: await changed("judge") },
+  };
+}
+
+function rankingIn(all: Found[]): RankedReviews {
+  const { ranked, some, ...ranking } = rank(all.map((one) => ({ ...one, finished: isOver(one) })));
+  return {
+    ...ranking,
+    ranked: ranked.map(({ side, ...one }) => ({
+      ...one,
+      evaluation: reported(side.evaluation, side.trials),
+    })),
+    some: describedBugs(some),
+  };
+}
+
+type Found = Awaited<ReturnType<typeof evaluationIn>>;
+const isOver = ({ evaluation }: Found) => evaluation.state === "finished";
+
+/** How many pull requests each evaluation has reviewed that all of these have reviewed as well. */
+async function sharedWith(db: Query, ids: string[]): Promise<Map<string, number>> {
   const rows = await trialRows<{ id: string; cases: number }>(
     db,
     `SELECT t.evaluation_id AS id,count(DISTINCT t.case_id)::int AS cases FROM trials t
-       JOIN (SELECT DISTINCT case_id,tested->'version' AS version FROM trials
-         WHERE evaluation_id=$1 AND status='done') mine
+       JOIN (SELECT case_id,tested->'version' AS version FROM trials
+         WHERE evaluation_id=ANY($1::uuid[]) AND status='done' GROUP BY 1,2
+         HAVING count(DISTINCT evaluation_id)=cardinality($1::uuid[])) mine
        ON mine.case_id=t.case_id AND mine.version=t.tested->'version'
      WHERE t.status='done' AND t.tested->'size'='null' GROUP BY 1`,
-    [id],
+    [ids],
   );
   return new Map(rows.map(({ id, cases }) => [id, cases]));
 }
 
 /**
- * One evaluation, or the newest one, beside another one. `against`: that other one. Without it, the
- * one that shares the most with it, of those that the same judge has graded, and the newest of these.
+ * What a report on these evaluations says now. The newest one of two is what somebody thinks of
+ * changing to. Without any, it is about the newest one that is over.
  */
-export function comparisonOn(
+export async function previewReviews(
   database: Database,
-  { id, against, works }: { id?: string | undefined; against?: string | undefined; works: boolean },
-): Promise<ComparisonAnswer> {
-  return database.read("reviews", async (db) => {
+  { of, works }: { of: string[]; works: boolean },
+): Promise<ReviewPreview> {
+  const { content, ...preview } = await database.read("reviews", async (db) => {
     const refs = await reviewers(db);
-    const chosen = chosenIn(refs, id);
-    if (!chosen) return { evaluations: [], chosen: null, comparison: null };
-    const common = await sharedWith(db, chosen.id);
-    const evaluations = refs.map((one) => ({ ...one, shared: common.get(one.id) ?? 0 }));
-    const others = evaluations.filter((one) => one.id !== chosen.id);
-    const other = against
-      ? others.find((one) => one.id === against)
-      : others
-          .filter(
-            ({ finished, shared, judge }) => finished && shared >= ENOUGH && judge === chosen.judge,
-          )
-          // Equal ones keep their order, the newest first.
-          .toSorted((a, b) => b.shared - a.shared)[0];
-    if (!other) return { evaluations, chosen: chosen.id, comparison: null };
-    // The newer one stands first in the list. Nobody asks whether old instructions can replace new ones.
-    const [newer, older] = refs.filter(({ id }) => id === chosen.id || id === other.id);
-    const next = await evaluationIn(db, { id: newer!.id, works });
-    const base = await evaluationIn(db, { id: older!.id, works });
-    const targets = await targetsIn(db);
-    const { only, ...comparison } = compare({
-      next: next.trials,
-      base: base.trials,
-      finished: [next, base].every(({ evaluation }) => evaluation.state === "finished"),
-      targets,
-    });
-    const [now, was] = shared(next.trials, base.trials).map(resultIn);
-    const changed = async (whom: InstructionsFor) => {
-      const [had, has] = [told(whom, base.evaluation), told(whom, next.evaluation)];
-      return had && has ? changesOfInstructions(db, had, has) : null;
+    const newest = refs.find(({ finished }) => finished) ?? refs[0];
+    const ids = of.length ? of : newest ? [newest.id] : [];
+    const chosen = refs.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
+    if (chosen.length < ids.length)
+      throw new NotFound("One of these evaluations is not there. Somebody may have deleted it.");
+    const all: Found[] = [];
+    for (const id of chosen) all.push(await evaluationIn(db, { id, works }));
+    const common = await sharedWith(db, chosen);
+    const [one, other] = all;
+    const contentOf = async () => {
+      if (!one || all.some(({ trials }) => !trials.some(({ status }) => status === "done")))
+        return null;
+      if (!other) {
+        const report = await reportIn(db, one);
+        return report && { kind: "report" as const, report };
+      }
+      return all.length > 2
+        ? { kind: "ranking" as const, ranking: rankingIn(all) }
+        : { kind: "comparison" as const, comparison: await comparisonIn(db, one, other) };
     };
     return {
-      evaluations,
-      chosen: chosen.id,
-      comparison: {
-        ...comparison,
-        base: reported(base.evaluation, base.trials),
-        next: reported(next.evaluation, next.trials),
-        results: now && was ? { base: was, next: now } : null,
-        only: { base: describedBugs(only.base), next: describedBugs(only.next) },
-        targets,
-        changes: { reviewer: await changed("reviewer"), judge: await changed("judge") },
-      },
+      evaluations: refs.map((ref) => ({ ...ref, shared: common.get(ref.id) ?? 0 })),
+      chosen,
+      running: all.some(({ evaluation }) => evaluation.state === "running"),
+      saved: await reportsOn(db, chosen),
+      content: await contentOf(),
     };
   });
+  if (!content) return { ...preview, content };
+  const versions = await knownVersions(database);
+  return {
+    ...preview,
+    content:
+      content.kind === "report"
+        ? {
+            kind: "report",
+            report: { ...content.report, people: await peopleSay(database) },
+            versions,
+          }
+        : { ...content, versions },
+  };
 }

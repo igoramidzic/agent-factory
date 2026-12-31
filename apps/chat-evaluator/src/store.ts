@@ -75,7 +75,7 @@ export class TrialStore {
   }
 
   /** The next one in line, held for the caller while it keeps renewing it. */
-  async claim(revision: string | null): Promise<Trial | null> {
+  async claim(revision: string | null, code: string | null = null): Promise<Trial | null> {
     const { rows } = await this.pool.query<Trial>(
       `WITH next AS (
          SELECT t.id FROM trials t JOIN evaluations e ON e.id=t.evaluation_id
@@ -86,12 +86,12 @@ export class TrialStore {
            lease_until=now()+make_interval(secs => $3)
          FROM next WHERE t.id=next.id RETURNING t.*
        ), noted AS (
-         UPDATE evaluations e SET revision=$4 FROM held
+         UPDATE evaluations e SET revision=$4,code=$5 FROM held
          WHERE e.id=held.evaluation_id AND e.kind='chats' AND e.revision IS NULL
        )
        SELECT h.id,h.claim,e.id AS evaluation,e.kind,e.model,e.person,e.judge,h.test,h.attempts,h.evidence
        FROM held h JOIN evaluations e ON e.id=h.evaluation_id`,
-      [this.own, randomUUID(), LEASE_SECONDS, revision],
+      [this.own, randomUUID(), LEASE_SECONDS, revision, code],
     );
     return rows[0] ?? null;
   }

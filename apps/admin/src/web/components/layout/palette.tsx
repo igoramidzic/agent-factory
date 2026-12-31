@@ -10,29 +10,23 @@ import { useApi } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
-import { isThere, SECTIONS, type Entry as Place } from "@/lib/places";
+import { isGroup, OVERVIEW, PARTS, type Group, type Leaf, type Part } from "@/lib/places";
 
-type Listed = Place & { group: string };
-/** Each with the names of what it is in. */
-const PAGES = [
-  { label: "Overview", to: to.overview, group: "", icon: ICONS.home },
-  ...SECTIONS.flatMap(({ area, ...section }) => {
-    const below = (entries: Place[], group: string, within?: Place): Listed[] =>
-      entries.flatMap((entry) => {
-        // Where a page is not there, those below it are not either.
-        const evaluator = entry.evaluator ?? within?.evaluator;
-        return [
-          { ...entry, group, evaluator },
-          ...below(entry.entries ?? [], `${group} › ${entry.label}`, { ...entry, evaluator }),
-        ];
-      });
-    return [{ ...section, group: "" } as Listed, ...below(section.entries, section.label)].map(
-      (page) => ({
-        ...page,
-        icon: ICONS[area],
-      }),
-    );
-  }),
+/** Each page with the names of what it is in. */
+const pagesIn = (group: Group, area: Part["id"], within: string, evaluator?: true): Listed[] =>
+  group.entries.flatMap((entry) =>
+    isGroup(entry)
+      ? pagesIn(entry, area, `${within} › ${entry.label}`, entry.evaluator ?? evaluator)
+      : [{ ...entry, group: within, evaluator, icon: ICONS[area] }],
+  );
+interface Listed extends Leaf {
+  group: string;
+  icon: (typeof ICONS)[keyof typeof ICONS];
+  evaluator?: true | undefined;
+}
+const PAGES: Listed[] = [
+  { ...OVERVIEW, group: "", icon: ICONS.home },
+  ...PARTS.flatMap((part) => pagesIn(part, part.id, part.label)),
 ];
 const TYPING_MS = 150;
 
@@ -81,7 +75,7 @@ function Finder({ onGo }: { onGo: () => void }) {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
   const pages: Entry[] = PAGES.filter(
     (page) =>
-      isThere(page, app) &&
+      (!page.evaluator || app.evaluator) &&
       words.every((word) => `${page.group} ${page.label}`.toLowerCase().includes(word)),
   ).map(({ to, label, group, icon: Icon }) => ({
     to,

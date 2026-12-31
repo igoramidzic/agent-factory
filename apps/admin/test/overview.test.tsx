@@ -14,7 +14,9 @@ import {
   run,
   shop,
 } from "./answers";
-import { Failure, open, section, silence, where } from "./open";
+import { chatRef, latestChats } from "./chat-answers";
+import { latestReviews } from "./evaluation-answers";
+import { Failure, open, said, section, silence, where } from "./open";
 
 const things = () => section(/^(One thing|\d+ things) needs? a look$/).getAllByRole("link");
 
@@ -50,10 +52,12 @@ describe("the overview", () => {
     // The navigation marks the two parts, and not the third.
     expect(screen.getAllByText("needs a look").length).toBe(2);
     const [pages] = screen.getAllByRole("navigation", { name: "Pages" });
-    const parts = ["/index", "/reviews", "/chats"].map(
-      (to) => pages!.querySelector(`a[href="${to}"]`)!.textContent,
-    );
-    expect(parts).toEqual(["Codebase index needs a look", "Auto review needs a look", "Chats "]);
+    const parts = within(pages!).getAllByRole("button");
+    expect(parts.map(({ textContent }) => textContent)).toEqual([
+      "Codebase index needs a look",
+      "Auto review needs a look",
+      "Chats ",
+    ]);
   });
 
   it("says how each part begins when nothing has run", async () => {
@@ -90,6 +94,80 @@ describe("the overview", () => {
   });
 });
 
+describe("whether the latest changes were evaluated", () => {
+  const title = "Were the latest changes evaluated?";
+
+  it("stands on the overview for both evaluators, each with what to do next", async () => {
+    const { user } = open("/", {
+      "/evaluations/latest": latestReviews({
+        state: "changed",
+        evaluation: null,
+        report: null,
+        before: "r1",
+        changes: [
+          { change: "changed", kind: "prompt", name: "Names", lines: { added: 3, removed: 1 } },
+        ],
+      }),
+    });
+    await screen.findByRole("heading", { name: /^The latest instructions/ });
+    await screen.findByRole("heading", { name: /^The latest changes to the chats/ });
+    const [reviews, chats] = section(title)
+      .getAllByRole("listitem")
+      .map((one) => within(one));
+    expect(reviews!.getByRole("heading").textContent).toBe(
+      "The latest instructions of auto review have not been evaluated yet",
+    );
+    expect(reviews!.getByRole("link", { name: "Evaluate them" }).getAttribute("href")).toBe(
+      "/reviews/evaluations/new",
+    );
+    expect(reviews!.queryByRole("listitem")).toBeNull();
+    await user.click(reviews!.getByRole("button", { name: "What changed" }));
+    expect(said(reviews!.getByRole("listitem"))).toContain("Names");
+    expect(chats!.getByRole("heading").textContent).toBe(
+      "The latest changes to the chats have been evaluated",
+    );
+    expect(chats!.getByRole("link", { name: "Open the report" }).getAttribute("href")).toBe(
+      "/chats/evaluations/reports/p1",
+    );
+  });
+
+  it("names a dozen changes and counts the others", async () => {
+    const commits = Array.from({ length: 15 }, (_, at) => ({
+      id: `${at}`.padStart(40, "a"),
+      subject: `Change ${at}`,
+      at: ago(HOUR),
+    }));
+    const { user } = open("/", {
+      "/chat-evaluations/latest": latestChats({
+        state: "changed",
+        evaluation: null,
+        report: null,
+        before: chatRef(),
+        commits,
+      }),
+    });
+    await user.click(await screen.findByRole("button", { name: "What changed" }));
+    expect(screen.getByText(/^Change 11/)).toBeTruthy();
+    expect(screen.queryByText(/^Change 12/)).toBeNull();
+    expect(screen.getByText("and 3 more changes")).toBeTruthy();
+  });
+
+  it("only tells of the evaluators that are there", async () => {
+    const { asked } = open("/", {
+      "/app": { ...app, evaluator: false },
+      "/evaluations/latest": new Failure(503, {
+        message: "no tables",
+        area: "reviews",
+        problem: "missing",
+      }),
+    });
+    await screen.findByRole("heading", { name: "Everything is all right" });
+    await waitFor(() => expect(asked("/evaluations/latest")).toHaveLength(1));
+    expect(screen.queryByRole("heading", { name: title })).toBeNull();
+    expect(asked("/chat-evaluations/latest")).toEqual([]);
+  });
+});
+
 describe("the way through the app", () => {
   const pages = () => within(screen.getAllByRole("navigation", { name: "Pages" })[0]!);
   const crumbs = () =>
@@ -98,28 +176,38 @@ describe("the way through the app", () => {
       .map(({ textContent }) => textContent)
       .filter(Boolean);
 
+  const INDEX = {
+    "/index/runs": listed(run()),
+    "/index": index(),
+    "/index/plan": null,
+  };
+  const group = (name: string) => pages().getByRole("button", { name });
+  const link = (name: string) => pages().queryByRole("link", { name });
+  const names = () =>
+    pages()
+      .getAllByRole("link")
+      .map(({ textContent }) => textContent.trim());
+
   it("has three parts with their pages, and where one is above each of them", async () => {
-    const { user } = open("/index", {
-      "/index/runs": listed(run()),
-      "/index": index(),
-      "/index/plan": null,
-    });
-    expect(await screen.findByRole("heading", { level: 1, name: "Codebase index" })).toBeTruthy();
-    const [first, ...others] = pages().getAllByRole("link");
-    expect([first!.textContent, first!.getAttribute("aria-current")]).toEqual([
-      "Codebase index ",
-      "page",
-    ]);
-    expect(others.slice(0, 5).map(({ textContent }) => textContent)).toEqual([
+    const { user } = open("/index", INDEX);
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeTruthy();
+    expect(document.title).toBe("Codebase index · Agent Factory admin");
+    // The name of a part is no page, so its first page is an overview of it.
+    const mine = within(pages().getByRole("list", { name: "Codebase index" }));
+    expect(mine.getAllByRole("link").map(({ textContent }) => textContent)).toEqual([
+      "Overview",
       "Repositories",
       "Names",
       "What a chat gets",
       "Runs",
       "Settings",
     ]);
-    // It is the page of the part itself, so there is nothing above it.
-    expect(crumbs()).toEqual(["Codebase index"]);
-    await user.click(pages().getByRole("link", { name: "Runs" }));
+    expect(mine.getByRole("link", { current: "page" }).textContent).toBe("Overview");
+    expect(crumbs()).toEqual(["Codebase index", "Overview"]);
+    const way = () => within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+    // The part leads to where somebody already is, so it leads nowhere.
+    expect(way().queryByRole("link")).toBeNull();
+    await user.click(link("Runs")!);
     await waitFor(() => expect(crumbs()).toEqual(["Codebase index", "Runs"]));
     // The last of them is the title, which the page does not say again.
     const title = screen.getByRole("heading", { level: 1 });
@@ -129,80 +217,78 @@ describe("the way through the app", () => {
     ]);
     const page = within(screen.getByRole("main"));
     expect(page.getAllByText("Runs").map((element) => title.contains(element))).toEqual([true]);
-    const way = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
-    await user.click(way.getByRole("link", { name: "Codebase index" }));
+    await user.click(way().getByRole("link", { name: "Codebase index" }));
     expect(where()).toBe("/index");
   });
 
-  it("only opens the part that somebody goes to, and leaves it open after that", async () => {
-    const { user } = open("/", {
-      "/index/runs": listed(run()),
-      "/index": index(),
-      "/index/plan": null,
-    });
+  it("opens and closes a group by its whole row, which leads nowhere", async () => {
+    const { user } = open("/");
     await screen.findAllByRole("navigation", { name: "Pages" });
-    const names = () => pages().getAllByRole("link").length;
-    const caret = (name: string) => pages().getByRole("button", { name: `Pages of ${name}` });
-    expect(names()).toBe(3);
-    await user.click(pages().getByRole("link", { name: /^Codebase index/ }));
-    expect(caret("Codebase index").ariaExpanded).toBe("true");
-    expect(caret("Auto review").ariaExpanded).toBe("false");
-    expect(names()).toBe(8);
+    expect(names()).toEqual(["Overview"]);
+    expect(pages().getAllByRole("button", { expanded: false })).toHaveLength(3);
+    await user.click(group("Auto review"));
+    expect(where()).toBe("/");
+    expect(names()).toHaveLength(10);
+    // The evaluator is a group in it, and stays closed until somebody needs it.
+    expect(link("Evaluations")).toBeNull();
+    await user.click(group("Evaluator"));
+    const evaluator = within(pages().getByRole("list", { name: "Evaluator" }));
+    expect(evaluator.getAllByRole("link").map(({ textContent }) => textContent)).toEqual([
+      "Evaluations",
+      "Reports",
+      "Models",
+      "Instructions",
+      "Test pull requests",
+      "Grading",
+    ]);
+    expect(localStorage.getItem("admin-navigation")).toBe(
+      '{"reviews":true,"reviews/evaluator":true}',
+    );
+    await user.click(group("Auto review"));
+    expect(names()).toEqual(["Overview"]);
+  });
+
+  it("only opens the part that somebody goes to, and leaves it open after that", async () => {
+    const { user } = open("/", INDEX);
+    const cards = within(screen.getByRole("main"));
+    await user.click(await cards.findByRole("link", { name: "Codebase index" }));
+    expect(group("Codebase index").ariaExpanded).toBe("true");
+    expect(group("Auto review").ariaExpanded).toBe("false");
     await user.click(screen.getAllByRole("link", { name: /^Agent Factory/ })[0]!);
     expect(where()).toBe("/");
-    expect(caret("Codebase index").ariaExpanded).toBe("true");
+    expect(group("Codebase index").ariaExpanded).toBe("true");
     // Nobody chose that, so it is not kept for the next time.
     expect(localStorage.getItem("admin-navigation")).toBeNull();
   });
 
-  it("can hide the pages of each part, and shows them again to whoever goes there", async () => {
-    localStorage.setItem("admin-navigation", '{"/chats":false,"/index":"odd"}');
-    const { user } = open("/index", {
-      "/index/runs": listed(run()),
-      "/index": index(),
-      "/index/plan": null,
-    });
-    await screen.findByRole("heading", { level: 1, name: "Codebase index" });
-    const caret = (name: string) => pages().getByRole("button", { name: `Pages of ${name}` });
-    const link = (name: string | RegExp) => pages().queryByRole("link", { name });
+  it("keeps what somebody opened or closed, and shows a page again to whoever goes there", async () => {
+    localStorage.setItem("admin-navigation", '{"chats":true,"index":"odd"}');
+    const { user } = open("/index/runs", INDEX);
+    await screen.findByRole("heading", { level: 1, name: "Runs" });
     // As somebody left it the last time.
-    expect(caret("Chats").ariaExpanded).toBe("false");
-    expect(link("Activity")).toBeNull();
-    // The caret only opens and closes. It leads nowhere.
-    await user.click(caret("Chats"));
+    expect(group("Chats").ariaExpanded).toBe("true");
     expect(link("Activity")).toBeTruthy();
-    expect(where()).toBe("/index");
-
-    await user.click(link("Runs")!);
-    expect(where()).toBe("/index/runs");
-    await user.click(caret("Codebase index"));
+    await user.click(group("Codebase index"));
     expect(link("Runs")).toBeNull();
     // Its part stands for the page that is hidden now.
-    expect(link(/^Codebase index/)!.getAttribute("aria-current")).toBe("true");
-    expect(localStorage.getItem("admin-navigation")).toBe('{"/chats":true,"/index":false}');
-    await user.click(link(/^Codebase index/)!);
-    expect(link("Runs")).toBeTruthy();
+    expect(group("Codebase index").getAttribute("aria-current")).toBe("true");
+    expect(localStorage.getItem("admin-navigation")).toBe('{"chats":true,"index":false}');
 
-    // On its own page, the whole row does what the caret does.
-    expect(where()).toBe("/index");
-    await user.click(link(/^Codebase index/)!);
-    expect(link("Runs")).toBeNull();
-    await user.click(link(/^Codebase index/)!);
-    expect(link("Runs")).toBeTruthy();
-    // Not where it opens another tab.
-    await user.keyboard("{Meta>}");
-    await user.click(link(/^Codebase index/)!);
-    await user.keyboard("{/Meta}");
-    expect(link("Runs")).toBeTruthy();
-
-    // Also when something else than the navigation leads there.
-    await user.click(caret("Codebase index"));
-    await user.click(link("Activity")!);
-    expect(link("Runs")).toBeNull();
+    // Something else than the navigation leads there.
     await user.click(screen.getAllByRole("link", { name: /^Agent Factory/ })[0]!);
+    expect(group("Codebase index").getAttribute("aria-current")).toBeNull();
+    expect(group("Codebase index").ariaExpanded).toBe("false");
     const cards = within(screen.getByRole("main"));
     await user.click(await cards.findByRole("link", { name: "Codebase index" }));
-    expect(caret("Codebase index").ariaExpanded).toBe("true");
+    expect(group("Codebase index").ariaExpanded).toBe("true");
+  });
+
+  it("has no evaluator of the chats where they cannot be evaluated", async () => {
+    const { user } = open("/", { "/app": { ...app, evaluator: false } });
+    await screen.findByRole("heading", { name: "Everything is all right" });
+    await user.click(group("Chats"));
+    expect(names()).toEqual(["Overview", "Overview", "Activity", "Usage", "Failures"]);
+    expect(pages().queryByRole("button", { name: "Evaluator" })).toBeNull();
   });
 });
 
@@ -252,6 +338,12 @@ describe("the app around the pages", () => {
     await user.type(box, "queue");
     expect(screen.getByRole("option", { name: /^Queue\s*Auto review$/ })).toBeTruthy();
     await user.clear(box);
+    await user.type(box, "evaluator reports");
+    expect(screen.getAllByRole("option").map(said)).toEqual([
+      "ReportsAuto review › Evaluator",
+      "ReportsChats › Evaluator",
+    ]);
+    await user.clear(box);
     await user.type(box, "shop");
     const option = await screen.findByRole("option", { name: /com\.acme:shop-api/ });
     expect(asked("/index/find").at(-1)!.query).toEqual({ text: "shop" });
@@ -267,6 +359,11 @@ describe("the app around the pages", () => {
   it("opens the palette with a key as well", async () => {
     const { user } = open("/", { "/index/find": { repositories: [], names: [] } });
     await screen.findByRole("heading", { name: "Everything is all right" });
+    // There is a button as well, for whoever does not know the key.
+    await user.click(screen.getAllByRole("button", { name: /^Go to/ })[0]!);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await user.keyboard("{Meta>}k{/Meta}");
     expect(await screen.findByRole("dialog")).toBeTruthy();
     await user.keyboard("{Control>}k{/Control}");
@@ -293,11 +390,20 @@ describe("the app around the pages", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Open the menu" }));
     const menu = screen.getByRole("dialog", { name: "Menu" });
-    await user.click(within(menu).getByRole("button", { name: "Pages of Codebase index" }));
+    await user.click(within(menu).getByRole("button", { name: "Codebase index" }));
     await user.click(within(menu).getByRole("link", { name: "Repositories" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("link", { name: "acme/common" })).toBeTruthy();
     expect(where()).toBe("/index/repositories");
+
+    // The search takes the place of the menu.
+    await user.click(screen.getByRole("button", { name: "Open the menu" }));
+    const again = within(screen.getByRole("dialog", { name: "Menu" }));
+    await user.click(again.getByRole("button", { name: /^Go to/ }));
+    expect(
+      await screen.findByRole("combobox", { name: "Go to a page, repository or name" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
-import { DatabaseIcon, MenuIcon, UnplugIcon } from "lucide-react";
+import { DatabaseIcon, MenuIcon, SearchIcon, UnplugIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router";
-import { Navigation } from "@/components/layout/navigation";
+import { ITEM, Navigation } from "@/components/layout/navigation";
 import { Palette } from "@/components/layout/palette";
 import { ThemeMenu } from "@/components/layout/theme-menu";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { isSilence } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { formatClock } from "@/lib/format";
+import { SEARCH_KEYS } from "@/lib/keys";
 import { useOverview } from "@/lib/overview";
 import { cn } from "@/lib/utils";
 
@@ -51,6 +52,23 @@ function Foot() {
     </div>
   );
 }
+
+/** The quickest way to anything that has a name. */
+const Search = ({ onOpen }: { onOpen: () => void }) => (
+  <div className="p-2">
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(ITEM, "h-8 border bg-background text-muted-foreground hover:bg-background")}
+    >
+      <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
+      <span className="flex-1 truncate">Go to…</span>
+      <kbd aria-hidden="true" className="font-sans">
+        {SEARCH_KEYS}
+      </kbd>
+    </button>
+  </div>
+);
 
 /** Says that nothing on the page is new any more. It goes away once the app answers again. */
 function Silence() {
@@ -106,6 +124,7 @@ export function Shell() {
         <div className="flex h-11 items-center px-4">
           <Brand />
         </div>
+        <Search onOpen={() => setPalette(true)} />
         <Navigation />
         <Foot />
       </aside>
@@ -134,6 +153,12 @@ export function Shell() {
           )}
         >
           <DialogTitle className="flex h-12 items-center px-4">Menu</DialogTitle>
+          <Search
+            onOpen={() => {
+              setMenu(false);
+              setPalette(true);
+            }}
+          />
           <Navigation onGo={() => setMenu(false)} />
           <Foot />
         </DialogContent>

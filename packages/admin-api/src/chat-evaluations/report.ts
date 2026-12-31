@@ -5,9 +5,12 @@
 
 import { AREAS, isLong, TEST_CHATS, type Quality } from "@af/chat-cases";
 import type { Database, Query } from "../database";
-import { ENOUGH, grouped, sum } from "../evaluations/score";
-import { compareChats, sharedBy, type ChatComparison, type ChatRef } from "./comparison";
+import { grouped, sum } from "../evaluations/score";
+import { NotFound } from "../http";
+import { reportsOn, type ReportRef } from "../reports";
+import { compareChats, type ChatComparison, type ChatRef } from "./comparison";
 import {
+  CODE,
   evaluationIn,
   partsOf,
   type ChatEvaluation,
@@ -15,9 +18,10 @@ import {
   type ShortResult,
 } from "./evaluations";
 import { judgesIn, SAMPLED, type ChatJudge } from "./grading";
+import { rankChats, type ChatRanking, type DividingChat, type RankedChats } from "./ranking";
 import type { ChatArea, ChatRow, ChatTool } from "./results";
 import { itemsOf, paceOf, type ChatPace, type ChatScore, type ChatShare } from "./score";
-import { hasTables, trialsWhere, type ChatObstacle, type ChatTrial } from "./trials";
+import { hasTables, type ChatObstacle, type ChatTrial } from "./trials";
 
 /** An evaluation as a report names it. Who started it is nobody's business there. */
 export type ReportedChats = Omit<ChatEvaluation, "startedBy" | "stopped"> & {
@@ -82,15 +86,8 @@ export interface ChatReport {
 /** An evaluation to choose from. */
 export type ChatEvaluationRef = Pick<
   ChatEvaluation,
-  "id" | "name" | "createdAt" | "model" | "person" | "judge"
+  "id" | "name" | "createdAt" | "model" | "person" | "judge" | "revision" | "code"
 > & { finished: boolean; chats: { short: number; long: number } };
-
-export interface ChatReportAnswer {
-  /** All evaluations with test chats, the newest first. */
-  evaluations: ChatEvaluationRef[];
-  /** Null: there is no evaluation yet, or none of its test chats is over. */
-  report: ChatReport | null;
-}
 
 export interface NamedChatRef extends ChatRef {
   title: string;
@@ -102,20 +99,35 @@ export interface ComparedChats extends Omit<ChatComparison, "only"> {
   only: { base: NamedChatRef[]; next: NamedChatRef[] };
 }
 
-export interface ChatComparisonAnswer {
-  /** All evaluations with test chats, the newest first, with what each shares with `chosen`. */
+/** Three or four of them, the best in long chats first, on what all have held. */
+export interface ComparedMoreChats extends Omit<ChatRanking, "some"> {
+  ranked: (RankedChats & { evaluation: ReportedChats })[];
+  some: (DividingChat & { title: string })[];
+}
+
+/** What a report says of its evaluations: of one, of two, or of more. */
+export type ChatContent =
+  | { kind: "report"; report: ChatReport }
+  | { kind: "comparison"; comparison: ComparedChats }
+  | { kind: "ranking"; ranking: ComparedMoreChats };
+
+/** What a report on some evaluations would say now. */
+export interface ChatPreview {
+  /** All evaluations with test chats, the newest first, with what each shares with all of `chosen`. */
   evaluations: (ChatEvaluationRef & { shared: number })[];
-  /** The one that is compared. Null: there is no evaluation yet. */
-  chosen: string | null;
-  /**
-   * With another one, whichever of the two is older as `base`. Null: there is no other one that shares
-   * enough with it, and nobody chose one.
-   */
-  comparison: ComparedChats | null;
+  /** Those that it is about. Empty: there is no evaluation yet. */
+  chosen: string[];
+  /** Null: nothing of them is there yet. */
+  content: ChatContent | null;
+  /** Any of them still goes on. */
+  running: boolean;
+  /** Reports on the same evaluations that were saved before, the newest first. */
+  saved: ReportRef[];
 }
 
 const TITLES = new Map(TEST_CHATS.map(({ id, title }) => [id, title]));
 const LONG = TEST_CHATS.filter(isLong).map(({ id }) => id);
+export const isLongChat = (id: string) => LONG.includes(id);
 const titleOf = (id: string) => TITLES.get(id) ?? id;
 
 const reported = ({
@@ -137,9 +149,11 @@ const reported = ({
   },
 });
 
-async function refs(db: Query): Promise<ChatEvaluationRef[]> {
+/** All with test chats, the newest first. */
+export async function chatRefs(db: Query): Promise<ChatEvaluationRef[]> {
   const { rows } = await db.query<ChatEvaluationRef>(
-    `SELECT e.id,e.name,e.created_at AS "createdAt",e.model,e.person,e.judge,c.finished,
+    `SELECT e.id,e.name,e.created_at AS "createdAt",e.model,e.person,e.judge,e.revision,
+       ${CODE} AS code,c.finished,
        jsonb_build_object('short',c.short,'long',c.long) AS chats
      FROM evaluations e CROSS JOIN LATERAL (
        SELECT bool_and(t.status IN ('done','failed')) AS finished,
@@ -151,12 +165,6 @@ async function refs(db: Query): Promise<ChatEvaluationRef[]> {
   );
   return rows;
 }
-/** The one with this ID, or the newest one that is over. */
-const chosenIn = (evaluations: ChatEvaluationRef[], id: string | undefined) =>
-  id
-    ? evaluations.find((one) => one.id === id)
-    : (evaluations.find(({ finished }) => finished) ?? evaluations[0]);
-
 /** What did not hold, the same thing of one test chat together, the most frequent first. */
 function missesOf(trials: ChatTrial[]): ChatMiss[] {
   const said = trials.flatMap((trial) => itemsOf(trial).map((item) => ({ ...item, trial })));
@@ -272,71 +280,75 @@ function reportFrom(
   };
 }
 
-/** The report on one evaluation, or on the newest one. */
-export function chatReportOn(
-  database: Database,
-  { id, works }: { id?: string | undefined; works: boolean },
-): Promise<ChatReportAnswer> {
-  return database.read("evaluator", async (db) => {
-    if (!(await hasTables(db))) return { evaluations: [], report: null };
-    const evaluations = await refs(db);
-    const chosen = chosenIn(evaluations, id);
-    if (!chosen) return { evaluations, report: null };
-    const { evaluation, trials } = await evaluationIn(db, { id: chosen.id, works });
-    if (!trials.some(({ status }) => status === "done")) return { evaluations, report: null };
-    const judge = await trustIn(db, evaluation, trials);
-    return { evaluations, report: reportFrom(evaluation, trials, judge) };
-  });
+type Found = Awaited<ReturnType<typeof evaluationIn>>;
+
+function comparisonIn(next: Found, base: Found): ComparedChats {
+  const { only, ...comparison } = compareChats({ next, base });
+  const named = (some: ChatRef[]) => some.map((ref) => ({ ...ref, title: titleOf(ref.id) }));
+  return {
+    ...comparison,
+    base: reported(base.evaluation),
+    next: reported(next.evaluation),
+    only: { base: named(only.base), next: named(only.next) },
+  };
+}
+
+function rankingIn(all: Found[]): ComparedMoreChats {
+  const { ranked, some, ...ranking } = rankChats(all);
+  return {
+    ...ranking,
+    ranked: ranked.map(({ side, ...one }) => ({ ...one, evaluation: reported(side.evaluation) })),
+    some: some.map((one) => ({ ...one, title: titleOf(one.id) })),
+  };
+}
+
+/** How many test chats each evaluation has held that all of these have held as well. */
+async function sharedWith(db: Query, ids: string[]): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ id: string; tests: number }>(
+    `SELECT t.evaluation_id AS id,count(DISTINCT t.test)::int AS tests FROM trials t
+       JOIN (SELECT test,version FROM trials WHERE evaluation_id=ANY($1::uuid[]) AND status='done'
+         GROUP BY 1,2 HAVING count(DISTINCT evaluation_id)=cardinality($1::uuid[])) mine
+       ON mine.test=t.test AND mine.version IS NOT DISTINCT FROM t.version
+     WHERE t.status='done' GROUP BY 1`,
+    [ids],
+  );
+  return new Map(rows.map(({ id, tests }) => [id, tests]));
 }
 
 /**
- * One evaluation, or the newest one, beside another one. `against`: that other one. Without it, the
- * one that shares the most with it, of those that were graded alike, and the newest of these.
+ * What a report on these evaluations says now. The newest one of two is what somebody thinks of
+ * changing to. Without any, it is about the newest one that is over.
  */
-export function chatComparisonOn(
+export function previewChats(
   database: Database,
-  { id, against, works }: { id?: string | undefined; against?: string | undefined; works: boolean },
-): Promise<ChatComparisonAnswer> {
+  { of, works }: { of: string[]; works: boolean },
+): Promise<ChatPreview> {
   return database.read("evaluator", async (db) => {
-    const all = (await hasTables(db)) ? await refs(db) : [];
-    const chosen = chosenIn(all, id);
-    if (!chosen) return { evaluations: [], chosen: null, comparison: null };
-    const trials = grouped(
-      await trialsWhere(db, "e.kind='chats' AND t.status='done'"),
-      ({ evaluation }) => evaluation,
-    );
-    const mine = trials.get(chosen.id) ?? [];
-    const evaluations = all.map((one) => ({
-      ...one,
-      shared: new Set(sharedBy(trials.get(one.id) ?? [], mine)[0].map(({ test }) => test)).size,
-    }));
-    const others = evaluations.filter((one) => one.id !== chosen.id);
-    const alike = (one: ChatEvaluationRef) =>
-      !one.chats.long || !chosen.chats.long
-        ? true
-        : one.person === chosen.person && one.judge === chosen.judge;
-    const other = against
-      ? others.find((one) => one.id === against)
-      : others
-          .filter((one) => one.finished && one.shared >= ENOUGH && alike(one))
-          // Equal ones keep their order, the newest first.
-          .toSorted((a, b) => b.shared - a.shared)[0];
-    if (!other) return { evaluations, chosen: chosen.id, comparison: null };
-    // The newer one stands first in the list, and is what somebody thinks of changing to.
-    const [newer, older] = all.filter((one) => one.id === chosen.id || one.id === other.id);
-    const next = await evaluationIn(db, { id: newer!.id, works });
-    const base = await evaluationIn(db, { id: older!.id, works });
-    const { only, ...comparison } = compareChats({ next, base });
-    const named = (some: ChatRef[]) => some.map((ref) => ({ ...ref, title: titleOf(ref.id) }));
+    const refs = (await hasTables(db)) ? await chatRefs(db) : [];
+    const newest = refs.find(({ finished }) => finished) ?? refs[0];
+    const ids = of.length ? of : newest ? [newest.id] : [];
+    const chosen = refs.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
+    if (chosen.length < ids.length)
+      throw new NotFound("One of these evaluations is not there. Somebody may have deleted it.");
+    const all: Found[] = [];
+    for (const id of chosen) all.push(await evaluationIn(db, { id, works }));
+    const common = chosen.length ? await sharedWith(db, chosen) : new Map<string, number>();
+    const [one, other] = all;
+    const contentOf = async (): Promise<ChatContent | null> => {
+      if (!one || all.some(({ trials }) => !trials.some(({ status }) => status === "done")))
+        return null;
+      if (all.length > 2) return { kind: "ranking", ranking: rankingIn(all) };
+      if (other) return { kind: "comparison", comparison: comparisonIn(one, other) };
+      const { evaluation, trials } = one;
+      const judge = await trustIn(db, evaluation, trials);
+      return { kind: "report", report: reportFrom(evaluation, trials, judge) };
+    };
     return {
-      evaluations,
-      chosen: chosen.id,
-      comparison: {
-        ...comparison,
-        base: reported(base.evaluation),
-        next: reported(next.evaluation),
-        only: { base: named(only.base), next: named(only.next) },
-      },
+      evaluations: refs.map((ref) => ({ ...ref, shared: common.get(ref.id) ?? 0 })),
+      chosen,
+      content: await contentOf(),
+      running: all.some(({ evaluation }) => evaluation.state === "running"),
+      saved: await reportsOn(db, chosen),
     };
   });
 }

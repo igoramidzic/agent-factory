@@ -6,6 +6,7 @@
 import type {
   Contender,
   InstructionsFor,
+  Lead,
   Measure,
   ModelResult,
   Reported,
@@ -146,29 +147,24 @@ export function sizesTable(rows: { label: string; result: Result }[]): ReportTab
   };
 }
 
-/** Of each type of bug, how many were found. `before`: by the one that it is compared with. */
-export function bugsTable(
-  { label, result }: { label: string; result: Result },
-  before?: { label: string; result: Result },
-): ReportTable {
+/** Of each type of bug, how many each of these found. */
+export function bugsTable(all: { label: string; result: Result }[]): ReportTable {
   const sharesIn = (result: Result, group: "severity" | "reach" | "kind"): Record<string, Share> =>
     result[group];
   return {
     columns: [
       { label: "" },
       { label: "Type" },
-      ...(before ? [{ label: before.label, number: true }] : []),
-      { label, number: true },
+      ...all.map(({ label }) => ({ label, number: true })),
     ],
     rows: (["severity", "reach", "kind"] as const).flatMap((group) => {
       const { title, names } = BUG_GROUPS[group];
       return Object.entries<string>(names)
-        .filter(([name]) => sharesIn(result, group)[name]!.of)
+        .filter(([name]) => all.some(({ result }) => sharesIn(result, group)[name]!.of))
         .map(([name, label], index) => [
           index ? "" : title,
           label,
-          ...(before ? [barOf(sharesIn(before.result, group)[name]!)] : []),
-          barOf(sharesIn(result, group)[name]!),
+          ...all.map(({ result }) => barOf(sharesIn(result, group)[name]!)),
         ]);
     }),
   };
@@ -221,6 +217,79 @@ export const weakestKind = ({ kind }: Result) =>
       share: (kind as Record<string, Share>)[name]!,
     })),
   );
+
+export const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
+/** Tells apart those that would be called the same, by the first of `more` that differs in them. */
+export function distinct(names: string[], ...more: string[][]): string[] {
+  const twice = (all: string[], name: string) => all.filter((one) => one === name).length > 1;
+  const told = more.reduce(
+    (all, details) =>
+      all.map((name, at) => (twice(all, name) && details[at] ? `${name}, ${details[at]}` : name)),
+    names,
+  );
+  return told.map((name, at) =>
+    twice(told, name)
+      ? `${name} (${told.slice(0, at + 1).filter((one) => one === name).length})`
+      : name,
+  );
+}
+
+const or = new Intl.ListFormat("en-GB", { type: "disjunction" });
+const points = (by: number) => (by < 0.5 ? "less than a point" : count(Math.round(by), "point"));
+type Behind = Json<Lead> | null;
+/** Whether chance alone could have put it behind the best one. */
+const isClose = ({ by, tied }: NonNullable<Behind>) => tied || by <= 0;
+
+/** The best of several that stand in order, the best first. `behind`: how far it is ahead of each. */
+export function bestOf({
+  question,
+  labels,
+  behind,
+  unit,
+  numbers,
+  toFindOut,
+}: {
+  question: string;
+  labels: string[];
+  behind: Behind[];
+  /** What the points are of. */
+  unit: string;
+  /** What to say of one of them. */
+  numbers: (at: number) => string;
+  toFindOut: string;
+}): Decision {
+  const others = labels.map((_, at) => at).slice(1);
+  const close = others.filter((at) => behind[at] && isClose(behind[at]));
+  const beaten = others.filter((at) => behind[at] && !isClose(behind[at]));
+  const first = [0, ...close];
+  const ahead = beaten.length
+    ? [
+        `${labels[0]} is ahead of ${listOf(beaten.map((at) => `${labels[at]} by ${points(behind[at]!.by)}`))}, ${unit}.`,
+      ]
+    : [];
+  const said = first.map((at) => `${labels[at]} ${numbers(at)}.`);
+  if (!beaten.length)
+    return {
+      question,
+      answer: "Too close to tell",
+      text: ["Chance alone could make the differences between them.", ...said, toFindOut],
+    };
+  return {
+    question,
+    answer: or.format(first.map((at) => labels[at]!)),
+    text: [
+      ...(close.length ? ["These are too close to tell apart."] : []),
+      ...said,
+      ...ahead,
+      ...(close.length ? [toFindOut] : []),
+    ],
+  };
+}
+
+/** How far each is behind the best one, as a cell of a table. */
+export const behindCell = (behind: Behind, at: number): ReportCell =>
+  !at ? "Best" : !behind ? "–" : isClose(behind) ? "Can be chance" : `${points(behind.by)} behind`;
 
 /** A name that somebody typed must not turn into a tag, or end a cell. */
 const plainly = (text: string) => text.replaceAll("<", "&lt;").replaceAll("\n", " ");

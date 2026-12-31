@@ -65,6 +65,8 @@ export interface ChatEvaluation extends ChatRoles {
   tries: number;
   /** The commit that was tested. */
   revision: string | null;
+  /** Tells the files that the chats ran on from any others. Null: it is from before this was kept. */
+  code: string | null;
   /** When the last test chat ended. */
   lastAt: Date | null;
   use: ChatUse;
@@ -144,8 +146,10 @@ export interface ChatModels {
 
 const LIST = 20;
 
+/** Tables that the evaluator has not brought up to date yet are without it. */
+export const CODE = "to_jsonb(e)->>'code'";
 const EVALUATION = `e.id,e.kind,e.name,e.started_by AS "startedBy",e.created_at AS "createdAt",e.model,
-  e.person,e.judge,e.tries,e.revision,c."lastAt",c.lost,
+  e.person,e.judge,e.tries,e.revision,${CODE} AS code,c."lastAt",c.lost,
   CASE WHEN c.waiting=0 AND c.running=0 THEN 'finished'
     WHEN e.stopped_at IS NOT NULL AND c.running=0 THEN 'stopped' ELSE 'running' END AS state,
   e.stopped_because AS stopped,e.held_until>now() AS held`;

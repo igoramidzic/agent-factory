@@ -17,13 +17,19 @@ import type {
   InstructionsVersion,
   JudgeResult,
   KnownVersion,
+  LatestReviews,
   Misjudged,
   ModelResult,
   PastScore,
+  RankedReviews,
   Report,
   Reported,
+  ReportRef,
+  ReviewPreview,
+  ReviewReport,
   Runner,
   Setup,
+  SavedReport,
   SizeResult,
   Standing,
   TestCase,
@@ -666,3 +672,81 @@ export const released = (more: Partial<Json<Compared>> = {}): Json<Compared> =>
     },
     ...more,
   });
+
+/** Three models with the same instructions. The first is ahead of the last, and not of the second. */
+export const ranked = (more: Partial<Json<RankedReviews>> = {}): Json<RankedReviews> => ({
+  differs: ["model"],
+  unknown: null,
+  cases: 10,
+  found: { all: 11, none: 1 },
+  some: [
+    { ...ADDED, bug: TWICE, found: [true, true, false] },
+    { ...ADDED, bug: LATE, found: [false, true, false] },
+  ],
+  ranked: [
+    {
+      evaluation: reported({ ...OPUS, id: "e1", name: "" }),
+      result: result(OPUS, { score: { value: 88, low: 80, high: 95 } }),
+      behind: null,
+    },
+    {
+      evaluation: reported({ id: "e0", name: "" }),
+      result: result(SONNET, { score: { value: 85, low: 75, high: 92 } }),
+      behind: { by: 3.1, tied: true },
+    },
+    {
+      evaluation: reported({ ...HAIKU, id: "e2", name: "" }),
+      result: result(HAIKU, { score: { value: 60, low: 50, high: 70 } }),
+      behind: { by: 28.2, tied: false },
+    },
+  ],
+  ...more,
+});
+
+export const reviewContent = {
+  one: (one = report()): Json<ReviewReport> => ({ kind: "report", report: one, versions }),
+  two: (two = compared()): Json<ReviewReport> => ({
+    kind: "comparison",
+    comparison: two,
+    versions,
+  }),
+  more: (all = ranked()): Json<ReviewReport> => ({ kind: "ranking", ranking: all, versions }),
+};
+
+export const reportRef = (more: Partial<Json<ReportRef>> = {}): Json<ReportRef> => ({
+  id: "p1",
+  name: "",
+  createdBy: null,
+  createdAt: ago(2.2 * HOUR),
+  evaluations: ["e1"],
+  ...more,
+});
+export const savedReport = (
+  more: Partial<Json<SavedReport<ReviewReport>>> = {},
+): Json<SavedReport<ReviewReport>> => ({
+  ...reportRef(),
+  content: reviewContent.one(),
+  gone: [],
+  ...more,
+});
+export const preview = (more: Partial<Json<ReviewPreview>> = {}): Json<ReviewPreview> => ({
+  evaluations: [{ ...evaluationRef(), shared: 10 }],
+  chosen: ["e1"],
+  content: reviewContent.one(),
+  running: false,
+  saved: [],
+  ...more,
+});
+
+/** All is evaluated, with a report. */
+export const latestReviews = (more: Partial<Json<LatestReviews>> = {}): Json<LatestReviews> => ({
+  state: "reported",
+  inUse: { ...SONNET, instructions: "r2" },
+  evaluation: evaluationRef(),
+  sameModel: true,
+  covered: share(59, 59),
+  report: reportRef(),
+  before: null,
+  changes: null,
+  ...more,
+});

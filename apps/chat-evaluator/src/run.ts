@@ -54,6 +54,8 @@ export interface EvaluatorInput {
   atOnce: number;
   /** The commit of the app, as far as that is known. */
   revision: string | null;
+  /** Tells the state of its files from any other, whether it was committed or not. */
+  code?: string | null;
   /** Never told a provider's own words. */
   log: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
   tickMs?: number;
@@ -176,6 +178,7 @@ export async function startEvaluator({
   lacks,
   atOnce,
   revision,
+  code = null,
   log,
   tickMs,
 }: EvaluatorInput): Promise<WorkLoop> {
@@ -399,7 +402,7 @@ export async function startEvaluator({
   }
 
   const loop = startWorkLoop({
-    claim: () => store.claim(revision),
+    claim: () => store.claim(revision, code),
     dueIn: () => store.dueIn(),
     work: run,
     atOnce,

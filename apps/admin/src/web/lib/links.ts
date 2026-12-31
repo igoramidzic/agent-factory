@@ -37,6 +37,10 @@ export type ChatTrialTab = "chat" | "grades" | "details";
 /** A page whose filters can be in its address. */
 const list = (path: string) => (query?: Record<string, string | undefined>) => address(path, query);
 
+/** Commas are fine in an address, and easier to read as they are. */
+const reportOn = (path: string, evaluations: string[]) =>
+  `${path}/reports/new${evaluations.length ? `?of=${evaluations.join(",")}` : ""}`;
+
 export const to = {
   overview: "/",
   index: "/index",
@@ -63,9 +67,10 @@ export const to = {
   /** Where a judge was wrong, all of it or one kind of mistake. */
   mistakes: (id: string, kind?: string) => address(`/reviews/evaluations/${id}/mistakes`, { kind }),
   trial: (id: string) => `/reviews/evaluations/trial/${id}`,
-  report: list("/reviews/evaluations/report"),
-  /** Of two evaluations, `of` beside `with`. */
-  compare: list("/reviews/evaluations/compare"),
+  reports: list("/reviews/evaluations/reports"),
+  report: (id: string) => `/reviews/evaluations/reports/${id}`,
+  /** A report on one evaluation, or on several beside each other. */
+  newReport: (...evaluations: string[]) => reportOn("/reviews/evaluations", evaluations),
   models: "/reviews/evaluations/models",
   instructions: list("/reviews/evaluations/instructions"),
   instructionsVersion: (version: string, against?: string) =>
@@ -84,9 +89,9 @@ export const to = {
   /** One part of an evaluation: an area of the test chats, or `tools`. */
   chatArea: (id: string, area: string) => `/chats/evaluations/${id}/${area}`,
   chatTrial: (id: string, tab?: ChatTrialTab) => address(`/chats/evaluations/trial/${id}`, { tab }),
-  chatReport: list("/chats/evaluations/report"),
-  /** Of two evaluations, `of` beside `with`. */
-  chatComparison: list("/chats/evaluations/compare"),
+  chatReports: list("/chats/evaluations/reports"),
+  chatReport: (id: string) => `/chats/evaluations/reports/${id}`,
+  newChatReport: (...evaluations: string[]) => reportOn("/chats/evaluations", evaluations),
   testChats: list("/chats/evaluations/tests"),
   chatGrading: list("/chats/evaluations/grading"),
 };

@@ -1,14 +1,7 @@
 import { PAIRS, versionOfPair } from "@af/chat-cases";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it } from "vitest";
-import type {
-  ChatComparisonAnswer,
-  ChatGradeRow,
-  ChatGrading,
-  ChatReportAnswer,
-  ChatTrialDetail,
-  Listed,
-} from "../src";
+import type { ChatGradeRow, ChatGrading, ChatPreview, ChatTrialDetail, Listed } from "../src";
 import {
   evaluationWith,
   evaluatorWith,
@@ -28,8 +21,17 @@ async function setup(options?: Parameters<typeof evaluatorWith>[0]) {
   const path = "/chat-evaluations";
   return {
     ...evaluator,
-    report: (query = "") => admin.get<ChatReportAnswer>(`${path}/report${query}`),
-    compare: (query = "") => admin.get<ChatComparisonAnswer>(`${path}/comparison${query}`),
+    /** What a report on one says, or on the newest one. */
+    report: async (id = "") => {
+      const preview = await admin.get<ChatPreview>(`${path}/preview?of=${id}`);
+      const { content } = preview;
+      return { ...preview, report: content?.kind === "report" ? content.report : null };
+    },
+    compare: async (...ids: [string, string]) => {
+      const preview = await admin.get<ChatPreview>(`${path}/preview?of=${ids.join(",")}`);
+      const { content } = preview;
+      return { ...preview, comparison: content?.kind === "comparison" ? content.comparison : null };
+    },
     grading: () => admin.get<ChatGrading>(`${path}/grading`),
     grades: (query = "") => admin.get<Listed<ChatGradeRow>>(`${path}/grades${query}`),
     rule: (id: string, verdict: string | null, because = "") =>
@@ -66,7 +68,7 @@ const JUDGES = { kind: "judges", model: null, person: null, judge: SLOW };
 describe.skipIf(!hasTestDatabase)("the report on an evaluation of the chats", () => {
   it("is not there without one, or while nothing is over", async () => {
     const without = await setup({ tables: false });
-    expect(await without.report()).toEqual({ evaluations: [], report: null });
+    expect(await without.report()).toMatchObject({ evaluations: [], chosen: [], content: null });
     const { pool, report } = await setup();
     await evaluationWith(pool, [{ test: "thanks", status: "queued" }]);
     const { evaluations, report: none } = await report();
@@ -150,7 +152,7 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation of the chats", ()
       long(1, [], { grades: [{ verdict: "met", ruling: "met" }] }),
       long(2, [], { grades: [{ verdict: "missed", ruling: "met" }] }),
     ]);
-    const { report: made } = await report(`?of=${id}`);
+    const { report: made } = await report(id);
     expect(made?.judge).toMatchObject({
       model: SLOW,
       itself: false,
@@ -158,7 +160,7 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation of the chats", ()
       sample: { size: 4, of: 2, count: 1 },
     });
     const itself = await evaluationWith(pool, longs(1, 1), { judge: FAST });
-    expect((await report(`?of=${itself.id}`)).report?.judge).toMatchObject({ itself: true });
+    expect((await report(itself.id)).report?.judge).toMatchObject({ itself: true });
   });
 });
 
@@ -180,9 +182,12 @@ describe.skipIf(!hasTestDatabase)("two evaluations of the chats", () => {
       { ...hour(1), model: SLOW },
     );
     // Whichever is looked at, the older one is the one to compare with.
-    for (const { id } of [base, next]) {
-      const { chosen, comparison } = await compare(`?of=${id}`);
-      expect(chosen).toBe(id);
+    for (const ids of [
+      [base.id, next.id],
+      [next.id, base.id],
+    ] as [string, string][]) {
+      const { chosen, comparison } = await compare(...ids);
+      expect(chosen).toEqual([next.id, base.id]);
       expect(comparison).toMatchObject({
         base: { id: base.id },
         next: { id: next.id },
@@ -210,9 +215,9 @@ describe.skipIf(!hasTestDatabase)("two evaluations of the chats", () => {
 
   it("are too close to tell when chance could have made the difference", async () => {
     const { pool, compare } = await setup();
-    await evaluationWith(pool, longs(4, 6), hour(2));
-    await evaluationWith(pool, longs(5, 6), hour(1));
-    const { comparison } = await compare();
+    const base = await evaluationWith(pool, longs(4, 6), hour(2));
+    const next = await evaluationWith(pool, longs(5, 6), hour(1));
+    const { comparison } = await compare(next.id, base.id);
     expect(comparison).toMatchObject({ differs: [], unknown: null });
     expect(comparison!.measures[0]).toMatchObject({ measure: "right", tied: true });
   });
@@ -222,6 +227,9 @@ describe.skipIf(!hasTestDatabase)("two evaluations of the chats", () => {
     [{ person: FAST }, longs(4, 6), "graded", ["person"]],
     [{}, longs(4, 6, { roles: "older" }), "graded", ["roles"]],
     [{ revision: "abc1234+changes" }, longs(4, 4), "few", ["app"]],
+    // What it ran on counts for more than its commit, where both say so.
+    [{ code: "c2" }, longs(4, 4), "few", ["app"]],
+    [{ revision: "def5678", code: "c1" }, longs(4, 4), "few", []],
     [{}, [...longs(4, 6), long(0, [], { status: "queued", result: null })], "running", []],
     [
       {},
@@ -231,27 +239,22 @@ describe.skipIf(!hasTestDatabase)("two evaluations of the chats", () => {
     ],
   ])("say nothing with %o", async (more, trials, unknown, differs) => {
     const { pool, compare } = await setup();
-    const base = await evaluationWith(pool, longs(4, 6), hour(2));
+    const base = await evaluationWith(pool, longs(4, 6), {
+      ...hour(2),
+      ...("code" in more && { code: "c1" }),
+    });
     const next = await evaluationWith(pool, trials, { ...hour(1), ...more });
-    const { comparison } = await compare(`?of=${next.id}&with=${base.id}`);
+    const { comparison } = await compare(next.id, base.id);
     expect(comparison).toMatchObject({ unknown, differs });
   });
 
-  it("are chosen by what they share, of those that were graded alike", async () => {
+  it("say what any other one shares with them", async () => {
     const { pool, compare } = await setup();
-    const alike = await evaluationWith(pool, longs(4, 6), hour(4));
-    await evaluationWith(pool, longs(4, 8), { ...hour(3), judge: FAST });
+    const one = await evaluationWith(pool, longs(4, 6), hour(3));
     await evaluationWith(pool, longs(1, 2), hour(2));
-    const newest = await evaluationWith(pool, longs(4, 8), hour(1));
-    const { chosen, comparison, evaluations } = await compare();
-    expect(chosen).toBe(newest.id);
-    expect(comparison?.base.id).toBe(alike.id);
-    expect(evaluations.map(({ shared }) => shared)).toEqual([8, 2, 8, 6]);
-    // By itself there is nothing to compare it with.
-    const { pool: other, compare: alone } = await setup();
-    expect(await alone()).toEqual({ evaluations: [], chosen: null, comparison: null });
-    const { id } = await evaluationWith(other, longs(1, 6));
-    expect(await alone()).toMatchObject({ chosen: id, comparison: null });
+    const other = await evaluationWith(pool, longs(4, 8), hour(1));
+    const { evaluations } = await compare(one.id, other.id);
+    expect(evaluations.map(({ shared }) => shared)).toEqual([6, 2, 6]);
   });
 });
 

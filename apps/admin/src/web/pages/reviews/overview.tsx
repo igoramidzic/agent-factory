@@ -25,7 +25,7 @@ type Reviews = NonNullable<Json<Overview>["reviews"]["data"]>;
 export function ReviewsOverviewPage() {
   const { query } = useOverview();
   return (
-    <Page title="Auto review">
+    <Page title="Overview" tab="Auto review">
       <OfArea area="reviews">
         <Loaded query={query}>
           {({ reviews: { data } }) =>

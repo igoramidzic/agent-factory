@@ -176,7 +176,7 @@ function EvaluationActions({ evaluation }: { evaluation: Detail }) {
     <>
       {kind === "chats" && trials.done > 0 && (
         <Button variant="outline" asChild>
-          <Link to={to.chatReport({ of: id })}>
+          <Link to={to.newChatReport(id)}>
             <FileTextIcon />
             Report
           </Link>
@@ -224,7 +224,7 @@ function Delete({ id }: { id: string }) {
             <DialogTitle>Delete this evaluation?</DialogTitle>
             <DialogDescription>
               Its results, its conversations and what people said about its grades are gone for
-              good.
+              good. Saved reports stay as they are.
             </DialogDescription>
           </DialogHeader>
           <Refusal error={remove.error} />

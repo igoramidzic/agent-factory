@@ -24,7 +24,7 @@ export function ChatsOverviewPage() {
   const { query } = useOverview();
   const { evaluator } = useApp();
   return (
-    <Page title="Chats">
+    <Page title="Overview" tab="Chats">
       <OfArea area="chats">
         <AttentionIn area="chats" />
         <Loaded query={query}>{({ chats: { data } }) => data && <Numbers chats={data} />}</Loaded>

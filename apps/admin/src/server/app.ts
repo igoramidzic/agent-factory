@@ -13,6 +13,7 @@ import {
   type Database,
   type Problem,
 } from "@af/admin-api";
+import { ChatCode } from "@af/chat-cases/code";
 import { githubBrowser } from "@af/scm-git";
 import { gitlabBrowser } from "@af/scm-gitlab";
 import fastify, { LogController, type FastifyInstance } from "fastify";
@@ -76,7 +77,11 @@ export function createApp({
         choices: choicesOf(job),
         models: () => evaluations.models(),
         worker: evaluations,
-        evaluator: { models: () => evaluator.models(), worker: evaluator },
+        evaluator: {
+          models: () => evaluator.models(),
+          worker: evaluator,
+          code: new ChatCode(),
+        },
       });
       addRuns(api, { database, job, isOver });
     },

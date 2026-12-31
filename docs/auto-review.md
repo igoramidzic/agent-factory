@@ -23,7 +23,7 @@ AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
 | `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats                                                                    |
 | `AF_AUTO_REVIEW_EVALUATIONS`  | `0`, so none      | Reviews of [evaluations](auto-review-evaluator.md) that one process has running at once, besides the real ones. Everyone who may open the admin app can start them, and they use tokens like real ones |
 | `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                                                                       |
-| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, choose the repositories and start evaluations, such as the chats’ user for the [admin app](admin.md#in-a-deployment)                          |
+| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, choose the repositories, start evaluations and save reports, such as the chats’ user for the [admin app](admin.md#in-a-deployment)            |
 
 To start small, name a few projects first and the group later: `AF_AUTO_REVIEW_GITLAB=acme/shop,acme/api`.
 
@@ -84,6 +84,7 @@ ALTER TABLE auto_review.trials OWNER TO "<new user>";
 ALTER TABLE auto_review.trial_findings OWNER TO "<new user>";
 ALTER TABLE auto_review.instructions OWNER TO "<new user>";
 ALTER TABLE auto_review.targets OWNER TO "<new user>";
+ALTER TABLE auto_review.reports OWNER TO "<new user>";
 ALTER TABLE auto_review.settings OWNER TO "<new user>";
 ALTER TABLE auto_review.schema_migrations OWNER TO "<new user>";
 ```

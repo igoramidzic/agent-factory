@@ -179,7 +179,7 @@ function Delete({ evaluation: { id, kind } }: { evaluation: Detail }) {
             <DialogDescription>
               {kind === "judges"
                 ? "Its results are gone for good, and no longer count for how far this judge can be trusted."
-                : "Its reviews and grades are gone for good, with what people said of them. They no longer count in the comparison of the models."}
+                : "Its reviews and grades are gone for good, with what people said of them. They no longer count in the comparison of the models. Saved reports stay as they are."}
             </DialogDescription>
           </DialogHeader>
           <Refusal error={remove.error} />

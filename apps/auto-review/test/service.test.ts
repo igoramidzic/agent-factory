@@ -67,6 +67,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
       "evaluations",
       "findings",
       "instructions",
+      "reports",
       "reviews",
       "runs",
       "schema_migrations",
@@ -115,6 +116,14 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     await (await start({ AF_AUTO_REVIEW_READERS: reader, AF_AUTO_REVIEW_EVALUATIONS: "1" })).stop();
     expect(await as(adding)).toHaveLength(1);
     await expect(as("DELETE FROM auto_review.reviews")).rejects.toThrow("permission denied");
+    // A report can be added, and then it stays.
+    const report = "INSERT INTO auto_review.reports(evaluations,format,content)";
+    await as(`${report} VALUES(ARRAY[gen_random_uuid()],1,'{}')`);
+    for (const more of [
+      "UPDATE auto_review.reports SET name='Other'",
+      "DELETE FROM auto_review.reports",
+    ])
+      await expect(as(more)).rejects.toThrow("permission denied");
     // They pick what is reviewed, and do not touch what the settings name.
     await as("UPDATE auto_review.choice SET chosen=NULL,chosen_by='Ada',chosen_at=now()");
     for (const more of [

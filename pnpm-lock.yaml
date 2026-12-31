@@ -212,6 +212,9 @@ importers:
       '@af/admin-api':
         specifier: workspace:*
         version: link:../../packages/admin-api
+      '@af/chat-cases':
+        specifier: workspace:*
+        version: link:../../packages/chat-cases
       '@af/codebase-index':
         specifier: workspace:*
         version: link:../../packages/codebase-index

@@ -9,7 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { placeOf } from "@/lib/places";
+import { homeOf, isGroup, placeOf } from "@/lib/places";
 import { cn } from "@/lib/utils";
 
 export interface Crumb {
@@ -93,9 +93,14 @@ function Heading({
 }) {
   const { pathname } = useLocation();
   const place = placeOf(pathname);
-  const own = place.at(-1)?.to === pathname;
+  const last = place.at(-1);
+  const own = !!last && !isGroup(last) && last.to === pathname;
   const way = [
-    ...(own ? place.slice(0, -1) : place).map((entry) => ({ ...entry, className: "shrink-0" })),
+    ...(own ? place.slice(0, -1) : place).map((entry) => ({
+      label: entry.label,
+      to: homeOf(entry),
+      className: "shrink-0",
+    })),
     // What has a name of its own can be long.
     ...within.map((entry) => ({
       ...entry,
@@ -104,13 +109,18 @@ function Heading({
   ];
   const hidden = way.length > ABOVE ? way.slice(0, -1) : [];
   const crumb = ({ label, to, className }: (typeof way)[number]) => (
-    <li key={to} className={cn("flex items-center gap-1.5", className)}>
-      <Link
-        to={to}
-        className="truncate outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline"
-      >
-        {label}
-      </Link>
+    <li key={label} className={cn("flex items-center gap-1.5", className)}>
+      {/* The name of a group leads to its first page, unless this is it. */}
+      {to === pathname ? (
+        <span className="truncate">{label}</span>
+      ) : (
+        <Link
+          to={to}
+          className="truncate outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline"
+        >
+          {label}
+        </Link>
+      )}
       <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
     </li>
   );
@@ -129,7 +139,7 @@ function Heading({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent>
                     {hidden.map(({ label, to }) => (
-                      <DropdownMenuItem key={to} asChild>
+                      <DropdownMenuItem key={label} asChild>
                         <Link to={to}>{label}</Link>
                       </DropdownMenuItem>
                     ))}

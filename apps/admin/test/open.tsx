@@ -5,6 +5,8 @@ import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { App } from "../src/web/app";
 import { resetFolds } from "../src/web/lib/folds";
 import * as answers from "./answers";
+import { latestChats } from "./chat-answers";
+import { latestReviews } from "./evaluation-answers";
 
 // jsdom has no layout and no pointer capture. The controls of Radix ask for both.
 beforeEach(() => {
@@ -88,6 +90,8 @@ export function open(at: string, more: Answers = {}) {
     // The overview has a chart of each.
     "/chats/usage": answers.usage(),
     "/reviews/usage": answers.reviewUsage(),
+    "/evaluations/latest": latestReviews(),
+    "/chat-evaluations/latest": latestChats(),
     ...more,
   };
   const asked: Asked[] = [];

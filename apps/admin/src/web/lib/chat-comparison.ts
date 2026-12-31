@@ -141,7 +141,7 @@ function betterIn(data: Data, labels: Labels): Decision {
   };
 }
 
-const DIFFERENT: Record<ChatDifference, string> = {
+export const DIFFERENT: Record<ChatDifference, string> = {
   model: "the model",
   app: "the app",
   person: "who plays the person",

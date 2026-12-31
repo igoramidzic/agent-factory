@@ -4,6 +4,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Database } from "../database";
 import { oneOf, Refused, skip, type Who } from "../http";
+import {
+  CHOSEN,
+  describeReport,
+  hasReports,
+  listReports,
+  NEW_REPORT,
+  saveReport,
+} from "../reports";
 import { describeCase, listCases } from "./cases";
 import { TARGETS } from "./comparison";
 import {
@@ -18,7 +26,8 @@ import {
   stopEvaluation,
 } from "./evaluations";
 import { describeInstructions, knownVersions, listInstructions } from "./instructions";
-import { comparisonOn, reportOn, setTargets } from "./report";
+import { latestReviews } from "./latest";
+import { previewReviews, setTargets, type ReviewReport } from "./report";
 import { runnerOf, type EvaluationWorker } from "./runner";
 import {
   GRADED_FILTERS,
@@ -101,18 +110,19 @@ export function evaluationsApi(
       ...z.object({ against: hash.optional() }).parse(query),
     }),
   );
-  app.get("/evaluations/report", async ({ query }) =>
-    reportOn(database, {
-      id: z.object({ of: z.uuid().optional() }).parse(query).of,
-      works: await works(),
-    }),
-  );
-  app.get("/evaluations/comparison", async ({ query }) => {
-    const { of: id, with: against } = z
-      .object({ of: z.uuid().optional(), with: z.uuid().optional() })
-      .parse(query);
-    return comparisonOn(database, { id, against, works: await works() });
+  app.get("/evaluations/latest", async () => {
+    await worker?.tell();
+    return latestReviews(database, { works: await works() });
   });
+  app.get("/evaluations/preview", async ({ query }) =>
+    previewReviews(database, { ...CHOSEN.parse(query), works: await works() }),
+  );
+  app.get("/evaluations/reports", ({ query }) =>
+    listReports<ReviewReport>(database, "reviews", z.object({ skip }).parse(query)),
+  );
+  app.get("/evaluations/reports/:id", ({ params }) =>
+    describeReport<ReviewReport>(database, "reviews", one.parse(params).id),
+  );
   app.get("/evaluations/trials/:id", ({ params }) => describeTrial(database, one.parse(params).id));
   app.get("/evaluations/:id", async ({ params }) =>
     describeEvaluation(database, { ...one.parse(params), works: await works() }),
@@ -128,6 +138,18 @@ export function evaluationsApi(
     changed(request, "Started an evaluation", { evaluation: created.id });
     worker?.wake();
     return reply.code(201).send(created);
+  });
+  app.post("/evaluations/reports", async (request, reply) => {
+    const input = NEW_REPORT.parse(request.body);
+    if (worker && !(await database.read("reviews", hasReports))) await worker.prepare();
+    const preview = await previewReviews(database, {
+      of: input.evaluations,
+      works: await works(),
+    });
+    const by = who?.(request).name ?? null;
+    const saved = await saveReport(database, "reviews", input, { ...preview, by });
+    changed(request, "Saved a report", { report: saved.id });
+    return reply.code(201).send(saved);
   });
   app.post("/evaluations/:id/stop", async (request) => {
     const { id } = one.parse(request.params);

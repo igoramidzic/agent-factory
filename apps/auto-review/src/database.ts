@@ -1,7 +1,15 @@
 /** The service's own tables: how to reach them, and what has to be done before they are used. */
 
 import { fileURLToPath } from "node:url";
-import { createPool, letChoose, letRead, letWrite, migrate, poolOptions } from "@af/db/connection";
+import {
+  createPool,
+  letAdd,
+  letChoose,
+  letRead,
+  letWrite,
+  migrate,
+  poolOptions,
+} from "@af/db/connection";
 import type { Settings } from "./settings";
 
 export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
@@ -20,8 +28,10 @@ export function openDatabase(settings: Settings) {
     const readers = settings.AF_AUTO_REVIEW_READERS;
     await letRead(pool, readers);
     await letChoose(pool, readers);
-    if (settings.AF_AUTO_REVIEW_EVALUATIONS)
+    if (settings.AF_AUTO_REVIEW_EVALUATIONS) {
       await letWrite(pool, readers, ["evaluations", "trials", "trial_findings", "targets"]);
+      await letAdd(pool, readers, ["reports"]);
+    }
     return applied;
   }
   return { pool, prepare };

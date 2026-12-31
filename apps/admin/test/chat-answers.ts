@@ -1,7 +1,7 @@
 /** What the server says of the evaluations of the chats, for the tests of their pages. */
 
 import type {
-  ChatComparisonAnswer,
+  ChatContent,
   ChatEvaluationRef,
   ChatEvaluationRow,
   ChatGrade,
@@ -9,8 +9,8 @@ import type {
   ChatGrading,
   ChatJudge,
   ChatMeasured,
+  ChatPreview,
   ChatReport,
-  ChatReportAnswer,
   ChatRow,
   ChatScore,
   ChatSetup,
@@ -20,7 +20,10 @@ import type {
   ChatTry,
   ChatUse,
   ComparedChats,
+  ComparedMoreChats,
+  LatestChats,
   ReportedChats,
+  SavedReport,
   WatchedChatEvaluation,
 } from "@af/admin-api";
 import type { Json } from "../src/web/lib/api";
@@ -85,6 +88,7 @@ export const evaluationRow = (
   stopped: null,
   tries: 1,
   revision: "abc1234",
+  code: "code-1",
   lastAt: ago(HOUR),
   use: use(),
   lost: 0,
@@ -380,6 +384,8 @@ export const chatRef = (
   model: FAST,
   person: SLOW,
   judge: SLOW,
+  revision: "abc1234",
+  code: "code-1",
   finished: true,
   chats: { short: 2, long: 2 },
   shared: 4,
@@ -397,6 +403,7 @@ export const reported = (more: Partial<Json<ReportedChats>> = {}): Json<Reported
   state: "finished",
   tries: 1,
   revision: "abc1234",
+  code: "code-1",
   lastAt: "2026-12-30T11:00:00Z",
   use: use(),
   lost: 0,
@@ -460,10 +467,6 @@ export const chatReport = (more: Partial<Json<ChatReport>> = {}): Json<ChatRepor
 });
 export const misses = (many: number) => Array.from({ length: many }, (_, index) => miss(index + 1));
 
-export const reportAnswer = (
-  report: Json<ChatReport> | null = chatReport(),
-): Json<ChatReportAnswer> => ({ evaluations: [chatRef()], report });
-
 export const measured = (
   measure: ChatMeasured["measure"],
   base: number,
@@ -507,12 +510,88 @@ export const compared = (more: Partial<Json<ComparedChats>> = {}): Json<Compared
   same: { right: 8, wrong: 4 },
   ...more,
 });
-export const comparisonAnswer = (
-  comparison: Json<ComparedChats> | null = compared(),
-): Json<ChatComparisonAnswer> => ({
-  evaluations: [chatRef({ id: "r2", name: "", model: SLOW }), chatRef()],
-  chosen: "r2",
-  comparison,
+
+/** Three models on the same app. The first is ahead of the last, and not of the second. */
+export const ranked = (more: Partial<Json<ComparedMoreChats>> = {}): Json<ComparedMoreChats> => {
+  const one = (id: string, model: string, value: number) => ({
+    evaluation: reported({ id, name: "", model }),
+    score: score({ right: { value, low: value - 20, high: value + 10 } }),
+    pace: { messages: 7.6, seconds: 21, tokens: 412_000 },
+    short: { count: 56, of: 57 },
+  });
+  return {
+    differs: ["model"],
+    unknown: null,
+    shared: { short: 57, long: 14 },
+    same: { right: 60, wrong: 4 },
+    some: [
+      {
+        id: "read-file",
+        title: "Answers from a file",
+        long: false,
+        tries: [
+          { count: 1, of: 1 },
+          { count: 1, of: 1 },
+          { count: 0, of: 3 },
+        ],
+      },
+      {
+        id: "long-fix",
+        title: "Mends the shipping price",
+        long: true,
+        tries: [
+          { count: 1, of: 1 },
+          { count: 0, of: 1 },
+          { count: 0, of: 3 },
+        ],
+      },
+    ],
+    ranked: [
+      { ...one("r2", SLOW, 86), behind: null },
+      { ...one("r1", FAST, 79), behind: { by: 7.1, tied: true } },
+      { ...one("r3", "anthropic:claude-haiku-5-5", 43), behind: { by: 42.9, tied: false } },
+    ],
+    ...more,
+  };
+};
+
+export const chatContent = {
+  one: (report = chatReport()): Json<ChatContent> => ({ kind: "report", report }),
+  two: (comparison = compared()): Json<ChatContent> => ({ kind: "comparison", comparison }),
+  more: (ranking = ranked()): Json<ChatContent> => ({ kind: "ranking", ranking }),
+};
+export const savedChatReport = (
+  more: Partial<Json<SavedReport<ChatContent>>> = {},
+): Json<SavedReport<ChatContent>> => ({
+  id: "p1",
+  name: "",
+  createdBy: null,
+  createdAt: ago(2.2 * HOUR),
+  evaluations: ["r1"],
+  content: chatContent.one(),
+  gone: [],
+  ...more,
+});
+export const chatPreview = (more: Partial<Json<ChatPreview>> = {}): Json<ChatPreview> => ({
+  evaluations: [chatRef()],
+  chosen: ["r1"],
+  content: chatContent.one(),
+  running: false,
+  saved: [],
+  ...more,
+});
+
+/** All is evaluated, with a report. */
+export const latestChats = (more: Partial<Json<LatestChats>> = {}): Json<LatestChats> => ({
+  state: "reported",
+  revision: "abc1234",
+  uncommitted: [],
+  evaluation: chatRef(),
+  covered: { short: { count: 57, of: 57 }, long: { count: 14, of: 14 } },
+  report: savedChatReport(),
+  before: null,
+  commits: null,
+  ...more,
 });
 
 export const judgeRow = (more: Partial<Json<ChatJudge>> = {}): Json<ChatJudge> => ({

@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from "react-router";
 import { TEXT_LINK } from "@/components/code";
 import { Shell } from "@/components/layout/shell";
 import { Page, Intro } from "@/components/page";
@@ -14,15 +14,17 @@ import { ChatFailuresPage } from "@/pages/chats/failures";
 import { ChatsOverviewPage } from "@/pages/chats/overview";
 import { UsagePage } from "@/pages/chats/usage";
 import { ChatAreaPage } from "@/pages/chat-evaluations/area";
-import { ChatComparePage } from "@/pages/chat-evaluations/compare";
 import { ChatEvaluationPage } from "@/pages/chat-evaluations/evaluation";
 import { ChatEvaluationsPage } from "@/pages/chat-evaluations/evaluations";
 import { ChatGradingPage } from "@/pages/chat-evaluations/grading";
 import { NewChatEvaluationPage } from "@/pages/chat-evaluations/new";
-import { ChatReportPage } from "@/pages/chat-evaluations/report";
+import {
+  ChatReportPage,
+  ChatReportsPage,
+  NewChatReportPage,
+} from "@/pages/chat-evaluations/reports";
 import { TestChatsPage } from "@/pages/chat-evaluations/tests";
 import { ChatTrialPage } from "@/pages/chat-evaluations/trial";
-import { ComparePage } from "@/pages/evaluations/compare";
 import { EvaluationPage } from "@/pages/evaluations/evaluation";
 import { EvaluationsPage } from "@/pages/evaluations/evaluations";
 import { GradingPage } from "@/pages/evaluations/grading";
@@ -31,7 +33,11 @@ import { InstructionsVersionPage } from "@/pages/evaluations/instructions-versio
 import { MistakesPage } from "@/pages/evaluations/mistakes";
 import { ModelsPage } from "@/pages/evaluations/models";
 import { NewEvaluationPage } from "@/pages/evaluations/new";
-import { ReportPage } from "@/pages/evaluations/report";
+import {
+  NewReviewReportPage,
+  ReviewReportPage,
+  ReviewReportsPage,
+} from "@/pages/evaluations/reports";
 import { TestPage } from "@/pages/evaluations/test";
 import { TestsPage } from "@/pages/evaluations/tests";
 import { TrialPage } from "@/pages/evaluations/trial";
@@ -99,8 +105,16 @@ export function App() {
               <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
               <Route path="reviews/evaluations" element={<EvaluationsPage />} />
-              <Route path="reviews/evaluations/report" element={<ReportPage />} />
-              <Route path="reviews/evaluations/compare" element={<ComparePage />} />
+              <Route path="reviews/evaluations/reports" element={<ReviewReportsPage />} />
+              <Route path="reviews/evaluations/reports/new" element={<NewReviewReportPage />} />
+              <Route path="reviews/evaluations/reports/:id" element={<ReviewReportPage />} />
+              {["report", "compare"].map((old) => (
+                <Route
+                  key={old}
+                  path={`reviews/evaluations/${old}`}
+                  element={<Compared to={to.newReport} />}
+                />
+              ))}
               <Route path="reviews/evaluations/models" element={<ModelsPage />} />
               <Route path="reviews/evaluations/instructions" element={<InstructionsPage />} />
               <Route path="reviews/evaluations/tests" element={<TestsPage />} />
@@ -120,8 +134,16 @@ export function App() {
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="chats/failures" element={<ChatFailuresPage />} />
               <Route path="chats/evaluations" element={<ChatEvaluationsPage />} />
-              <Route path="chats/evaluations/report" element={<ChatReportPage />} />
-              <Route path="chats/evaluations/compare" element={<ChatComparePage />} />
+              <Route path="chats/evaluations/reports" element={<ChatReportsPage />} />
+              <Route path="chats/evaluations/reports/new" element={<NewChatReportPage />} />
+              <Route path="chats/evaluations/reports/:id" element={<ChatReportPage />} />
+              {["report", "compare"].map((old) => (
+                <Route
+                  key={old}
+                  path={`chats/evaluations/${old}`}
+                  element={<Compared to={to.newChatReport} />}
+                />
+              ))}
               <Route path="chats/evaluations/tests" element={<TestChatsPage />} />
               <Route path="chats/evaluations/grading" element={<ChatGradingPage />} />
               <Route path="chats/evaluations/new" element={<NewChatEvaluationPage />} />
@@ -146,6 +168,13 @@ export function App() {
 function Moved() {
   const { pathname, search } = useLocation();
   return <Navigate replace to={pathname.replace("/experiments", "/evaluations") + search} />;
+}
+
+/** The same for when a report and a comparison were two pages, and neither could be saved. */
+function Compared({ to }: { to: (...evaluations: string[]) => string }) {
+  const [query] = useSearchParams();
+  const evaluations = [query.get("of"), query.get("with")].filter((id) => id !== null);
+  return <Navigate replace to={to(...evaluations)} />;
 }
 
 function Missing() {

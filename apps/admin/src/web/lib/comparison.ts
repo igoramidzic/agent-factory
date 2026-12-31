@@ -14,6 +14,7 @@ import type { Json } from "./api";
 import {
   barOf,
   bugsTable,
+  capital,
   exactly,
   fileOf,
   MEASURES,
@@ -41,8 +42,6 @@ type Data = Json<Compared>;
 type Result = Json<ModelResult>;
 /** What the two are called: after what is not the same in them. */
 type Labels = Record<"base" | "next", string>;
-
-const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 function labelsOf({ about, base, next }: Data, nameOf: NameOf): Labels {
   if (about === "nothing") return { base: "The older one", next: "The newer one" };
@@ -388,7 +387,7 @@ const LISTED: Record<InstructionChange["change"], string> = {
   removed: "Gone",
   changed: "Changed",
 };
-const changeLine = ({ change, kind, name, lines: { added, removed } }: InstructionChange) =>
+export const changeLine = ({ change, kind, name, lines: { added, removed } }: InstructionChange) =>
   kind === "limit"
     ? `${LISTED[change]}: how much the model gets.`
     : `${LISTED[change]}: ${INSTRUCTION_KINDS[kind].toLowerCase()} “${name}”${
@@ -533,10 +532,10 @@ export function comparisonOf(data: Data, nameOf: NameOf): ReportDocument {
                         brief: weakestKind(results.next),
                         parts: [
                           {
-                            table: bugsTable(
-                              { label: labels.next, result: results.next },
+                            table: bugsTable([
                               { label: labels.base, result: results.base },
-                            ),
+                              { label: labels.next, result: results.next },
+                            ]),
                           },
                         ],
                       },

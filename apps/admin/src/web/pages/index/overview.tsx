@@ -20,7 +20,7 @@ import { RUN_WORDS } from "@/lib/words";
 export function IndexOverviewPage() {
   const { query } = useOverview();
   return (
-    <Page title="Codebase index">
+    <Page title="Overview" tab="Codebase index">
       <OfArea area="index">
         <AttentionIn area="index" />
         <Loaded query={query}>

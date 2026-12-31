@@ -66,8 +66,8 @@ export interface ChatComparison {
   same: { right: number; wrong: number };
 }
 
-type Side = {
-  evaluation: Pick<ChatEvaluation, "model" | "person" | "judge" | "revision" | "state">;
+export type ChatSide = {
+  evaluation: Pick<ChatEvaluation, "model" | "person" | "judge" | "revision" | "code" | "state">;
   trials: ChatTrial[];
 };
 
@@ -75,15 +75,11 @@ type Side = {
 const NEARLY_ALL = 0.9;
 
 const nameOf = ({ test, version }: ChatTrial) => `${test} ${version}`;
-/** What both have held, each with its own tries. */
-export function sharedBy(next: ChatTrial[], base: ChatTrial[]): [ChatTrial[], ChatTrial[]] {
-  const over = (trials: ChatTrial[]) => trials.filter(({ status }) => status === "done");
-  const [mine, theirs] = [over(next), over(base)];
-  const [had, has] = [new Set(theirs.map(nameOf)), new Set(mine.map(nameOf))];
-  return [
-    mine.filter((trial) => had.has(nameOf(trial))),
-    theirs.filter((trial) => has.has(nameOf(trial))),
-  ];
+/** What all of them have held, each with its own tries. */
+export function sharedBy(sides: ChatTrial[][]): ChatTrial[][] {
+  const over = sides.map((trials) => trials.filter(({ status }) => status === "done"));
+  const names = over.map((trials) => new Set(trials.map(nameOf)));
+  return over.map((trials) => trials.filter((one) => names.every((has) => has.has(nameOf(one)))));
 }
 
 const testsOf = (trials: ChatTrial[]) => new Set(trials.map(({ test }) => test));
@@ -125,17 +121,30 @@ function measured(measure: ChatMeasure, next: ChatTrial[], base: ChatTrial[]): C
   };
 }
 
+/** Older ones do not say which files they ran on, only the commit. */
+const sameApp = (one: ChatSide["evaluation"], other: ChatSide["evaluation"]) =>
+  one.code && other.code
+    ? one.code === other.code
+    : // Of two that had changes on top of their commit, nobody knows whether these were the same.
+      one.revision === other.revision && !one.revision?.includes("+");
+
 const rolesOf = (trials: ChatTrial[]) =>
   [...new Set(trials.flatMap(({ roles }) => roles ?? []))].sort().join();
 
-export function compareChats({ next, base }: { next: Side; base: Side }): ChatComparison {
-  const [mine, theirs] = sharedBy(next.trials, base.trials);
+/** Tries done right. */
+export const shareOf = (trials: ChatTrial[]): ChatShare => ({
+  count: trials.filter(isRight).length,
+  of: trials.length,
+});
+export const usually = ({ count, of }: ChatShare) => 2 * count > of;
+
+export function compareChats({ next, base }: { next: ChatSide; base: ChatSide }): ChatComparison {
+  const [mine, theirs] = sharedBy([next.trials, base.trials]) as [ChatTrial[], ChatTrial[]];
   const [long, longBefore] = [longOnes(mine), longOnes(theirs)];
   const [now, was] = [next.evaluation, base.evaluation];
   const differs: ChatDifference[] = [];
   if (now.model !== was.model) differs.push("model");
-  // Of two that had changes on top of their commit, nobody knows whether these were the same.
-  if (now.revision !== was.revision || now.revision?.includes("+")) differs.push("app");
+  if (!sameApp(now, was)) differs.push("app");
   if (long.length) {
     if (now.person !== was.person) differs.push("person");
     if (now.judge !== was.judge) differs.push("judge");
@@ -159,11 +168,6 @@ export function compareChats({ next, base }: { next: Side; base: Side }): ChatCo
           : null;
 
   const before = grouped(theirs, ({ test }) => test);
-  const shareOf = (trials: ChatTrial[]) => ({
-    count: trials.filter(isRight).length,
-    of: trials.length,
-  });
-  const usually = ({ count, of }: ChatShare) => 2 * count > of;
   const refs = [...grouped(mine, ({ test }) => test)].map(([id, tries]): ChatRef => ({
     id,
     long: isLongTrial(tries[0]!),

@@ -365,6 +365,7 @@ it.skipIf(!hasTestDatabase)(
       lacks: new Set(["shell"]),
       atOnce: 2,
       revision: "abc1234",
+      code: "c1",
     });
     const { rows } = await pool.query(
       "SELECT test,status,result,reason FROM trials ORDER BY position",
@@ -378,8 +379,8 @@ it.skipIf(!hasTestDatabase)(
       "info Finished a test chat thanks",
       "warn Left out a test chat fix-test",
     ]);
-    expect((await pool.query("SELECT revision FROM evaluations")).rows).toEqual([
-      { revision: "abc1234" },
+    expect((await pool.query("SELECT revision,code FROM evaluations")).rows).toEqual([
+      { revision: "abc1234", code: "c1" },
     ]);
   },
 );

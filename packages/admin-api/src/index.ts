@@ -24,6 +24,8 @@ export * from "./findings";
 export { Failed, NotFound, Refused, skip, type Listed } from "./http";
 export type { Look, Overview } from "./overview";
 export { PAGE_HEADERS } from "./page-headers";
+export type { NewReport, ReportRef, SavedReport } from "./reports";
+export { MOST_COMPARED } from "./reports";
 export * from "./review-runs";
 export * from "./reviews";
 export * from "./settings";

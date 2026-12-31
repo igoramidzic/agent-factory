@@ -444,7 +444,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
                       {
                         title: "By type of bug",
                         brief: weakestKind(result),
-                        parts: [{ table: bugsTable({ label: MEASURES.bugs.label, result }) }],
+                        parts: [{ table: bugsTable([{ label: MEASURES.bugs.label, result }]) }],
                       },
                     ]
                   : []),

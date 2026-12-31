@@ -1,6 +1,6 @@
 # Auto review evaluator
 
-The evaluator shows how well a model reviews, and how big a change it can handle. In an evaluation, one model reviews test pull requests, just as [auto review](auto-review.md) would, and another one judges what it finds. What is wrong in each of these pull requests is known, so the findings can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**. Afterwards you can [compare any two](#compare-two), such as two models, or the instructions before and after a change.
+The evaluator shows how well a model reviews, and how big a change it can handle. In an evaluation, one model reviews test pull requests, just as [auto review](auto-review.md) would, and another one judges what it finds. What is wrong in each of these pull requests is known, so the findings can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**. Afterwards you can [compare up to four](#compare-several), such as two models, or the instructions before and after a change.
 
 They never touch a real request. Nothing is written to a code host, and the model only gets code that was written for this, and this repository as it was in December 2026.
 
@@ -76,7 +76,7 @@ These show whether a change to the instructions helps. For the model that you de
 
 An evaluation on nothing but pull requests without a bug has no score. Go by its false alarms.
 
-**Report** has all this in words, for whoever decides. It begins with two answers: how well the model reviews, and whether its grades can be trusted. Below them are the numbers and the gravest bugs that it missed. All else is closed until you open it, with a word on what it comes down to. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them.
+**Report** has all this in words, for whoever decides. See [reports](#reports).
 
 **Models** takes all evaluations together. It ranks the models, and shows how the score of each one changed. When a pull request, the judge or what the reviewer is told changes, older reviews leave the ranking. They stay in the chart, where a line joins only scores that can be compared.
 
@@ -102,28 +102,42 @@ Some providers let another model answer when one declines. The results name that
 
 Where [Braintrust](braintrust.md) is set up, each evaluation is an experiment there, and each review a trace in which you can see what it did.
 
-## Compare two
+## Reports
 
-**Compare** puts any two evaluations side by side. Choose it on the page of an evaluation or on its report, and then the other one. Until you choose, it takes the one with the most in common, and the newest of these. Whichever you choose first, the newer one is held against the older one.
+A report says in words what evaluations came to, for whoever decides. It is on one evaluation, or it [compares up to four](#compare-several).
 
-Only the pull requests that both have reviewed count, in the same version. So the two need not have had the same choice: one with **Quick** goes with one with **Full**. The list says how many each has in common with the first one, and the page how many it left out. Each pull request is compared by itself, so it does not matter which of them are hard.
+1. Tick the evaluations in the list of **Evaluations**, or choose **Report** on the page of one. You can also begin with **Reports → New report** and choose them there.
+2. Read it. Until it is saved, it is only a preview with the numbers of now, and changes with them.
+3. Choose **Save the report**, and give it a name such as what it was made for. This waits until all of its evaluations are over.
 
-What the page answers depends on what is not the same in the two:
+**Reports** lists those that were saved, each with its answers. **Nobody can change or delete a saved report,** not even in the database without removing a guard there. It has all of its numbers and texts in it, so it stays the same when somebody corrects a grade or deletes the evaluation. If something new should count, save another one.
+
+A report on one evaluation begins with two answers: how well the model reviews, and whether its grades can be trusted. Below them are the numbers and the gravest bugs that it missed. All else is closed until you open it, with a word on what it comes down to. Send a saved report on as a PDF, or as Markdown for a ticket. Both have everything in them.
+
+Above the list, the page says [whether the latest instructions were evaluated](admin.md#whether-the-latest-changes-were-evaluated).
+
+## Compare several
+
+A report on two to four evaluations puts them side by side. With two of them, the newer one is held against the older one, whichever you choose first. Three or four stand in the order of their scores.
+
+Only the pull requests that all of them have reviewed count, in the same version. So they need not have had the same choice: one with **Quick** goes with one with **Full**. The list says how many each has in common with those that you chose. Each pull request is compared by itself, so it does not matter which of them are hard.
+
+What the report answers depends on what is not the same in them:
 
 | What differs            | What it says                                                                                                                                        |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The model or its effort | Which one reviews better. If that is **too close to tell**, chance could explain the difference, and the one with fewer tokens is the better choice |
-| The instructions        | [Whether the new ones can replace the old ones](#decide-on-new-instructions)                                                                        |
+| The instructions        | With two evaluations, [whether the new ones can replace the old ones](#decide-on-new-instructions). With more, which of them review best            |
 | Both                    | Which one reviews better, but not whether the model or the instructions made the difference. Change one at a time to know                           |
 | Neither                 | How much chance does                                                                                                                                |
 
-Below that are the numbers of both, and the bugs that only one of them found.
+Below that are the numbers of each, and the bugs that only some of them found. Of three or four, the best one is compared with each of the others, and all that are **too close to tell** from it are named with it.
 
 It gives no verdict, and says why, when:
 
-- the two were judged by other models, or the judge was told something else
+- they were judged by different models, or the judge was told something else
 - they have fewer than five pull requests in common
-- one of the two still runs, or the instructions changed while it ran
+- one of them still runs, or the instructions changed while it ran
 - something other than the model kept too many reviews from a result
 
 The numbers still show then.
@@ -149,7 +163,7 @@ So before a release, run all pull requests with three tries, once before the cha
 
 A version is all that a model is told and given: its prompts, its tools and its limits. Whenever one of these changes, there is a new version, and nobody has to name it. It is called by the day on which it was new, and by a short ID that is the same everywhere.
 
-**Instructions** lists the versions of the reviewer and those of the judge. It says which one is in use, and which evaluations tried it. The page of a version shows the whole text, and what is different from any other one. Each evaluation, report and comparison names the versions that it ran with.
+**Instructions** lists the versions of the reviewer and those of the judge. It says which one is in use, and which evaluations tried it. The page of a version shows the whole text, and what is different from any other one. Each evaluation and report names the versions that it ran with.
 
 Texts are kept since the end of December 2026. Of older versions there is only the ID.
 
@@ -244,4 +258,4 @@ A pull request that you change is a new one to the ranking, so its older reviews
 | Some pull requests by agents claim changes that are not there, and people accept those far less often ([Message-code inconsistency](https://arxiv.org/abs/2601.04886))                                                                     | Some planted bugs are promises that are not kept            |
 | Models find far fewer bugs in large changes ([CodeReviewBench](https://arxiv.org/pdf/2611.26942))                                                                                                                                          | Sizes are tried by themselves, with the same bugs in each   |
 
-After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. **Compare** then says whether it helped.
+After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. A report on both then says whether it helped.

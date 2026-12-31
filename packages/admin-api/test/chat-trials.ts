@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { TEST_CHATS, versionOf } from "@af/chat-cases";
 import type pg from "pg";
 import { vi } from "vitest";
-import type { TrialWorker } from "../src";
+import type { CodeOfChats, TrialWorker } from "../src";
 import { adminWith, insert } from "../src/testing";
 
 export const FAST = "test:fast";
@@ -12,7 +12,14 @@ export const SLOW = "test:slow";
 export const ROLES = "roles-1";
 export const LONG = TEST_CHATS.filter(({ talk }) => talk).map(({ id }) => id);
 
-export async function evaluatorWith({ tables = true } = {}) {
+/** No git, so that nobody can say whether the chats have changed. */
+const NO_GIT: CodeOfChats = {
+  now: () => Promise.resolve(null),
+  in: () => Promise.resolve(null),
+  since: () => Promise.resolve(null),
+};
+
+export async function evaluatorWith({ tables = true, code = NO_GIT } = {}) {
   const state: ReturnType<TrialWorker["look"]> = { running: false, atOnce: 4, said: null };
   const worker = {
     look: () => state,
@@ -21,7 +28,7 @@ export async function evaluatorWith({ tables = true } = {}) {
   };
   const { admin, pools } = await adminWith(tables ? ["evaluator"] : [], {
     who: () => ({ id: "u1", name: "Ada" }),
-    evaluator: { worker, models: () => ({ available: [SLOW], usual: FAST }) },
+    evaluator: { worker, code, models: () => ({ available: [SLOW], usual: FAST }) },
   });
   return { admin, worker, state, pool: pools.evaluator };
 }

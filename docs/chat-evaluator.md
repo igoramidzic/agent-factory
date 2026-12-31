@@ -1,6 +1,6 @@
 # Chat evaluator
 
-The evaluator shows whether everything in a chat works, and how well a model gets through long chats with the tools and plugins that it has here. A model answers in test chats, just as in any other chat, with the real chat service. What has to come of each one is known. You start evaluations and read them in the [admin app](admin.md), under **Chats → Evaluator**, or from a terminal. Afterwards you can [compare any two](#compare-two), such as two models, or the app before and after a change.
+The evaluator shows whether everything in a chat works, and how well a model gets through long chats with the tools and plugins that it has here. A model answers in test chats, just as in any other chat, with the real chat service. What has to come of each one is known. You start evaluations and read them in the [admin app](admin.md), under **Chats → Evaluator**, or from a terminal. Afterwards you can [compare up to four](#compare-several), such as two models, or the app before and after a change.
 
 There are two kinds of test chats:
 
@@ -157,17 +157,23 @@ Every try of a test chat has a page that shows the chat itself, also while it go
 
 What the judge gets to read is not changed by any of this. The page reads the table `moments`, which the evaluator fills while it holds a chat ([`moments.ts`](../packages/chat-cases/src/moments.ts) says what is in it). A chat from before that table was there is shown too, without the agent's notes, the times and who wrote what.
 
-### Report
+## Reports
 
-**Report** says all this in words, for whoever decides. It begins with three answers: whether everything works, how well the model handles long chats, and whether the grades can be trusted. Below them are the numbers and what mostly went wrong. All else is closed until you open it. Send it on as a PDF, or as Markdown for a ticket. Both have everything in them.
+A report says all this in words, for whoever decides. It is on one evaluation, or it [compares up to four](#compare-several). Tick them in the list of **Evaluations**, or choose **Report** on the page of one. It is made, saved and sent on just as [with auto review](auto-review-evaluator.md#reports), and nobody can change or delete a saved one.
 
-## Compare two
+A report on one evaluation begins with three answers: whether everything works, how well the model handles long chats, and whether the grades can be trusted. Below them are the numbers and what mostly went wrong. All else is closed until you open it.
 
-**Compare** puts any two evaluations side by side. Only the test chats count that both have held, as long as they asked for the same. Each one is compared by itself, so it does not matter which of them are hard.
+**Reports** also says [whether the chats as they are now were evaluated](admin.md#whether-the-latest-changes-were-evaluated), and which commits came since.
+
+## Compare several
+
+A report on two to four evaluations puts them side by side. Three or four stand in the order in which they handle long chats. Only the test chats count that all of them have held, as long as they asked for the same. Each one is compared by itself, so it does not matter which of them are hard.
 
 If the answer is **Too close to tell**, chance could explain the difference. There are only 14 long chats, so with one try each this is common. Three tries tell more.
 
-It gives no verdict, and says why, when another model played the person or graded, when the two have fewer than five long chats in common, when one of them still runs, or when something kept too many from a result. The numbers still show then.
+If they have only short chats in common, a report on three or four says in which of them everything works.
+
+Otherwise it gives no verdict, and says why, when another model played the person or graded, when they have fewer than five long chats in common, when one of them still runs, or when something kept too many from a result. The numbers still show then.
 
 ## How the person is played
 
@@ -282,7 +288,7 @@ When people correct the judge more than once for the same reason, add [a pair](.
 
 A new tool also belongs in [the list of tools](../packages/chat-cases/src/tools.ts). A test fails until it is there. If a test chat asks the simulated GitLab something that it does not know, the evaluation says which address is missing in [`gitlab.ts`](../apps/chat-evaluator/src/world/gitlab.ts).
 
-After a change to what the [person](../apps/chat-evaluator/src/person.ts) or the [judge](../apps/chat-evaluator/src/judge.ts) is told, long chats from before cannot be compared with later ones. **Compare** says so.
+After a change to what the [person](../apps/chat-evaluator/src/person.ts) or the [judge](../apps/chat-evaluator/src/judge.ts) is told, long chats from before cannot be compared with later ones. A report on both says so.
 
 ## What a result does not say
 

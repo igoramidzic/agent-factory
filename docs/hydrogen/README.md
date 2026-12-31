@@ -162,7 +162,7 @@ Say what happened and what shows it. If you could not read the state or the logs
 
 ## 71. Try the evaluator in dev
 
-After [task 66](#66-import-the-newest-version). Comparing models for auto review is now called the evaluator. It has more and harder test pull requests, a report on each, a comparison of any two, and a record of what the models were told.
+After [task 66](#66-import-the-newest-version). Comparing models for auto review is now called the evaluator. It has more and harder test pull requests, reports that stay and can compare up to four evaluations, and a record of what the models were told.
 
 1. In the configuration of dev, rename `AF_AUTO_REVIEW_EXPERIMENTS` to `AF_AUTO_REVIEW_EVALUATIONS`, with the same value. The old name still works, so this can wait for another change.
 2. Check that the service has all models that are to be compared in `AF_AVAILABLE_MODELS`, and that the limits of their provider leave room for real reviews beside the tokens named below. Report the limits, and no address.
@@ -175,7 +175,7 @@ After [task 66](#66-import-the-newest-version). Comparing models for auto review
 2. Open **New evaluation**, choose **Check a reviewer** and **Quick**, and look at the results. This shows for few tokens whether everything works.
 3. Then start one evaluation for each model that could be deployed, with the usual judge and **Full**, and under **More options** three tries. They run one after the other. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit for each. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
 4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
-5. Open **Compare** for two of them, and **Report** for the one that you would deploy. Send the PDFs to whoever decides.
+5. Tick them under **Evaluations** and choose **Compare in a report**. Save that report, and one on the evaluation of the model that you would deploy. They stay under **Reports**. Send the PDFs to whoever decides.
 6. Before people get a new version of the chats, follow [these steps](../chat-evaluator.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
 
 ## Optional features
