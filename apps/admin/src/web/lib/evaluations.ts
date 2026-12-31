@@ -9,6 +9,7 @@ import type {
   PastScore,
   Setup,
   Standing,
+  Tokens,
   TrialStatus,
   Usual,
 } from "@af/admin-api";
@@ -78,8 +79,10 @@ export type Mistake = "missed" | "believed" | "mixed" | "unsure";
 export const mistakeOf = ({ bug, verdict }: Pick<Misjudged, "bug" | "verdict">): Mistake =>
   verdict === "unclear" ? "unsure" : !bug ? "believed" : verdict === "false" ? "missed" : "mixed";
 
+/** What was read and what was written. */
+export const allOf = ({ input, output }: Tokens) => input + output;
 /** What a model read and wrote for one review. */
-export const tokensOf = ({ tokens }: Pick<Result, "tokens">) => tokens.input + tokens.output;
+export const tokensOf = ({ tokens }: Pick<Result, "tokens">) => allOf(tokens);
 
 /** How many trials are over, and how many there are. */
 export function countsOf({ done, failed, running, waiting }: Record<TrialStatus, number>) {
@@ -208,13 +211,21 @@ export function quickOf(cases: Test[]): Test[] {
 }
 
 export interface Estimate {
-  tokens: number;
+  /** Of the model, and of the judge that grades it. */
+  tokens: Tokens;
+  judgeTokens: Tokens;
   milliseconds: number;
   /** Trials about which nothing is known, because nobody has tried their pull request. */
   unknown: number;
 }
 
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+/** So many times their mean. */
+function scaled(all: Tokens[], times: number): Tokens {
+  const part = (name: keyof Tokens) =>
+    all.length ? mean(all.map((tokens) => tokens[name])) * times : 0;
+  return { input: part("input"), cached: part("cached"), output: part("output") };
+}
 
 /**
  * What an evaluation will take, from what earlier trials took. Where a model was not tried on a pull
@@ -237,32 +248,47 @@ export function estimate(
   const mine = (rows: Json<Usual>[] = []) =>
     rows.find((row) => contenderKey(row) === contenderKey(contender));
   /** How much more it takes than all of them do, where it was tried. */
-  const more = (part: "tokens" | "seconds") => {
+  const more = (part: (row: Json<Usual>) => number) => {
     const factors = [...known.values()].flatMap((rows) => {
       const own = mine(rows);
-      const all = mean(rows.map((row) => row[part]));
-      return own && all ? [own[part] / all] : [];
+      const all = mean(rows.map(part));
+      return own && all ? [part(own) / all] : [];
     });
     return factors.length ? mean(factors) : 1;
   };
-  const [tokens, seconds] = [more("tokens"), more("seconds")];
+  const read = more(({ tokens }) => allOf(tokens));
+  const graded = more(({ judgeTokens }) => allOf(judgeTokens));
+  const took = more(({ seconds }) => seconds);
   const trials = cases.map((id) => {
     const rows = known.get(id);
     return (
       mine(rows) ??
       (rows && {
-        tokens: mean(rows.map((row) => row.tokens)) * tokens,
-        seconds: mean(rows.map((row) => row.seconds)) * seconds,
+        tokens: scaled(
+          rows.map(({ tokens }) => tokens),
+          read,
+        ),
+        judgeTokens: scaled(
+          rows.map(({ judgeTokens }) => judgeTokens),
+          graded,
+        ),
+        seconds: mean(rows.map(({ seconds }) => seconds)) * took,
       })
     );
   });
   const sure = trials.filter((trial) => trial !== undefined);
-  const total = (part: "tokens" | "seconds") =>
-    repeats * sure.reduce((sum, trial) => sum + trial[part], 0);
+  const seconds = repeats * sure.reduce((sum, trial) => sum + trial.seconds, 0);
   const longest = Math.max(0, ...sure.map(({ seconds }) => seconds));
   return {
-    tokens: total("tokens"),
-    milliseconds: 1000 * Math.max(longest, total("seconds") / Math.max(1, atOnce)),
+    tokens: scaled(
+      sure.map(({ tokens }) => tokens),
+      repeats * sure.length,
+    ),
+    judgeTokens: scaled(
+      sure.map(({ judgeTokens }) => judgeTokens),
+      repeats * sure.length,
+    ),
+    milliseconds: 1000 * Math.max(longest, seconds / Math.max(1, atOnce)),
     unknown: repeats * (trials.length - sure.length),
   };
 }

@@ -188,6 +188,7 @@ export const evaluationDetail = (
   ],
   judged: null,
   misjudged: [],
+  modelTokens: { input: 500_000, cached: 400_000, output: 100_000 },
   judgeTokens: { input: 90_000, cached: 0, output: 10_000 },
   ...more,
 });
@@ -412,6 +413,12 @@ export const grading = (more: Partial<Json<Grading>> = {}): Json<Grading> => ({
   ...more,
 });
 
+/** So many tokens, a tenth of them for the judge. */
+export const took = (all: number) => ({
+  tokens: { input: 0.8 * all, cached: 0, output: 0.1 * all },
+  judgeTokens: { input: 0.1 * all, cached: 0, output: 0 },
+});
+
 export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
   models: [HAIKU.model, SONNET.model, OPUS.model],
   efforts: ["low", "medium", "high"],
@@ -437,8 +444,8 @@ export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
     })),
   ],
   usual: [
-    { ...SONNET, caseId: "shop/a", tokens: 40_000, seconds: 30 },
-    { ...SONNET, caseId: "shop/b", tokens: 20_000, seconds: 20 },
+    { ...SONNET, caseId: "shop/a", ...took(40_000), seconds: 30 },
+    { ...SONNET, caseId: "shop/b", ...took(20_000), seconds: 20 },
   ],
   ...more,
 });

@@ -319,12 +319,13 @@ describe("an evaluation", () => {
     );
     // It is over, and nothing failed, so there is nothing to say about how it is doing.
     expect(screen.queryByRole("progressbar")).toBeNull();
-    const numbers = screen.getAllByRole("term").slice(0, 5);
+    const numbers = screen.getAllByRole("term").slice(0, 6);
     expect(numbers.map((term) => said(term.parentElement!))).toEqual([
       "Score8070 to 90 on others like these",
       "Bugs found80%12 of 15",
       "False alarms0.2in a review",
       "Tokens32Kand 24 s for a review",
+      "Cost$1.80estimated, for all of it",
       "No result1of 10 reviews",
     ]);
     // It stands alone, so nothing compares it, and no table names it.
@@ -337,6 +338,22 @@ describe("an evaluation", () => {
     expect(said(bugs.getAllByRole("row")[1]!)).toMatch(/100%9 of 9.*50%3 of 6/);
     await user.click(bugs.getByRole("button", { name: "How grave it is" }));
     expect(bugs.getByRole("columnheader", { name: "Medium" })).toBeTruthy();
+  });
+
+  it("says on hover what the reviewer and the judge cost", async () => {
+    const { user } = show(evaluationDetail({ used: 750_000 }));
+    await user.hover(await screen.findByRole("button", { name: "$1.80" }));
+    expect(said(await screen.findByRole("tooltip"))).toBe(
+      "Reviewer, Claude Sonnet 5.6 $1.24Judge, Claude Opus 5.6 $0.56At the list prices of the providers. 50K tokens of tries that came to nothing are not in it.",
+    );
+  });
+
+  it("does not say what half of it costs as if that were all", async () => {
+    const { user } = show(evaluationDetail({ judge: "vertex:gemini-9-pro", used: 700_000 }));
+    await user.hover(await screen.findByRole("button", { name: "Not known" }));
+    expect(said(await screen.findByRole("tooltip"))).toBe(
+      "Reviewer, Claude Sonnet 5.6 $1.24Judge, Gemini 9 Pro price not knownAt the list prices of the providers.",
+    );
   });
 
   it("has no score where there was no bug to find", async () => {
@@ -612,6 +629,7 @@ describe("an evaluation", () => {
         cell("shop/a", { agreed: { count: 11, of: 12 } }),
         cell("shop/b", { agreed: { count: 3, of: 3 } }),
       ],
+      modelTokens: { input: 3_000_000, cached: 0, output: 300_000 },
       judgeTokens: { input: 0, cached: 0, output: 0 },
       judged: judgeResult(HAIKU.model, { unfinished: 3 }),
       misjudged: [
@@ -632,13 +650,14 @@ describe("an evaluation", () => {
     show(judging());
     const title = await screen.findByRole("heading", { name: "Claude Haiku 5.5" });
     expect(said(title.parentElement!)).toBe("Claude Haiku 5.5Judge");
-    const numbers = screen.getAllByRole("term").slice(0, 6);
+    const numbers = screen.getAllByRole("term").slice(0, 7);
     expect(numbers.map((term) => said(term.parentElement!))).toEqual([
       "Grades right98%54 of 55",
       "Real bugs recognised100%23 of 23",
       "False alarms seen through97%31 of 32",
       "Not sure1of 55 findings",
       "Tokens330Kand 1 min 30 s in all",
+      "Cost$0.45estimated, for all of it",
       "No result3of 10 gradings",
     ]);
     const wrong = section("Where it was wrong");
@@ -1364,7 +1383,7 @@ describe("a new evaluation", () => {
     // 40K and 20K for two of them, and the third was never tried.
     await waitFor(() =>
       expect(status()).toBe(
-        "3 reviewsClaude Sonnet 5.6 (low) on 3 pull requestsAbout 60K tokens and 30 s for 2 of them. The others are new.",
+        "3 reviewsClaude Sonnet 5.6 (low) on 3 pull requestsAbout 60K tokens, or $0.18, and 30 s for 2 of them. The others are new.",
       ),
     );
     // Nothing else is needed.

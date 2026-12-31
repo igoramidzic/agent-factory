@@ -23,7 +23,7 @@ Then choose the model, who grades its findings and how thoroughly to test, and s
 | Tries          | A model does not say the same twice. With one try on all pull requests, two evaluations have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                              |
 | Token limit    | Nothing more starts once the evaluation has used this many. What runs already still ends, so with many at once it can use clearly more. It can go on later                                                                                                                                                                                                                                  |
 
-The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue, each marked as **Reviewer** or **Judge**. Both can be stopped there.
+The page says how many reviews that makes, and what they will take and [cost](#what-an-evaluation-costs) as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue, each marked as **Reviewer** or **Judge**. Both can be stopped there.
 
 Below those are the past ones. They show **All**, or only **Reviewers** or **Judges**. The two kinds are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
 
@@ -49,6 +49,7 @@ While a provider says that it is too busy, half as many run, and then more again
 | No result           | How many reviews [came to none](#reviews-without-a-result) because of the model                                                                                                                                                                |
 | False alarms        | Wrong findings in a review, on average. People stop reading a reviewer that is often wrong, so look at this number by itself, too                                                                                                              |
 | Tokens and time     | What the model took for a review. What the judge used is not in it                                                                                                                                                                             |
+| Cost                | An estimate of what all of the evaluation cost [at list prices](#what-an-evaluation-costs). Hover over it to see the reviewer and the judge apart                                                                                              |
 | Which bugs it finds | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
 | Every review        | What the model said, next to what is known. Correct a grade there if it is wrong                                                                                                                                                               |
 
@@ -59,6 +60,16 @@ An evaluation on nothing but pull requests without a bug has no score. Go by its
 **Report** has all this in words, for whoever decides. It begins with two answers: how well the model reviews, and whether its grades can be trusted. Below them are the numbers and the gravest bugs that it missed. All else is closed until you open it, with a word on what it comes down to. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them.
 
 **Models** takes all evaluations together. It ranks the models, and shows how the score of each one changed. When a pull request, the judge or what the reviewer is told changes, older reviews leave the ranking. They stay in the chart, where a line joins only scores that can be compared.
+
+### What an evaluation costs
+
+The dollars are an estimate at the standard prices of the providers, which `apps/admin/src/web/lib/prices.ts` lists. An account with prices of its own pays something else. Change that file when a price changes or a model is new. Until a model is in it, its cost is **Not known**.
+
+It can be too low, because this is not in it:
+
+- Writing to the cache of a provider, which Claude models charge a quarter more for than for other input.
+- The higher price of some models for long prompts, such as Claude Haiku 5.5 above 100,000 tokens.
+- Tries that came to nothing. Nobody keeps which model used their tokens, so the hover text says how many there were.
 
 ### Reviews without a result
 

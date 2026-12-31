@@ -1,4 +1,5 @@
 import { ColumnsIcon, FileTextIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import type { EvaluationDetail, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
@@ -9,6 +10,7 @@ import {
   Progress,
   RunnerNotice,
 } from "@/components/evaluation-bits";
+import { Cost } from "@/components/cost";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
@@ -91,7 +93,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         <>
           {judged && trials.done > 0 && (
             <>
-              <JudgeNumbers judged={judged} />
+              <JudgeNumbers judged={judged} cost={<RunCost evaluation={evaluation} />} />
               <MistakeKinds id={evaluation.id} misjudged={misjudged} />
             </>
           )}
@@ -107,7 +109,9 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         </>
       ) : result && trials.done ? (
         <>
-          {result.reviews > 0 && <Numbers result={result} />}
+          {result.reviews > 0 && (
+            <Numbers result={result} cost={<RunCost evaluation={evaluation} />} />
+          )}
           <ByGroup result={result} />
           {result.bugs.of > 0 && <FoundBy results={[result]} />}
           <ChangeSize results={[result]} />
@@ -170,8 +174,24 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
   );
 }
 
+/** What all of it cost so far, the reviews that do not count in the score included. */
+function RunCost({ evaluation }: { evaluation: Detail }) {
+  const { kind, model, judge, used, modelTokens, judgeTokens } = evaluation;
+  const kept = [modelTokens, judgeTokens].reduce((sum, one) => sum + one.input + one.output, 0);
+  return (
+    <Cost
+      kind={kind}
+      model={model}
+      judge={judge}
+      tokens={modelTokens}
+      judgeTokens={judgeTokens}
+      lost={used - kept}
+    />
+  );
+}
+
 /** How well it did, at a glance. */
-function Numbers({ result }: { result: Json<ModelResult> }) {
+function Numbers({ result, cost }: { result: Json<ModelResult>; cost: ReactNode }) {
   const { score, bugs, falseAlarms, reviews, unfinished, seconds } = result;
   return (
     <Stats>
@@ -195,6 +215,7 @@ function Numbers({ result }: { result: Json<ModelResult> }) {
         value={formatShort(tokensOf(result))}
         hint={`and ${formatDuration(seconds * 1000)} for a review`}
       />
+      <Stat label="Cost" value={cost} hint="estimated, for all of it" />
       <Stat
         label="No result"
         value={formatNumber(unfinished)}

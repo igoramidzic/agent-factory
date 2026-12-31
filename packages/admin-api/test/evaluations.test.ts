@@ -915,7 +915,16 @@ describe.skipIf(!hasTestDatabase)("over all evaluations", () => {
       models: ["test:tiny", "test:small", "test:used", "test:large"],
       judge: "test:tiny",
       inUse: { model: "test:used", effort: "high" },
-      usual: [{ model: "small", effort: "low", caseId: FIRST.id, tokens: 1755, seconds: 30 }],
+      usual: [
+        {
+          model: "small",
+          effort: "low",
+          caseId: FIRST.id,
+          tokens: { input: 1500, cached: 200, output: 200 },
+          judgeTokens: { input: 50, cached: 20, output: 5 },
+          seconds: 30,
+        },
+      ],
     });
   });
 });

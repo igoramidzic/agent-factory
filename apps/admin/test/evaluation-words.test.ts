@@ -2,9 +2,11 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { limitOf, limitText } from "../src/web/components/limit-input";
 import * as evaluations from "../src/web/lib/evaluations";
+import { formatDollars } from "../src/web/lib/format";
+import { costOf } from "../src/web/lib/prices";
 import { beside, fromZero, manifold, overTime, scores } from "../src/web/lib/scale";
 import { evaluationWord, trialWord } from "../src/web/lib/words";
-import { HAIKU, OPUS, past, result, setup, size, SONNET } from "./evaluation-answers";
+import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./evaluation-answers";
 
 const { standingOf, handledBy, estimate } = evaluations;
 const high = { ...OPUS, effort: "high" as const };
@@ -173,18 +175,23 @@ describe("a mistake of a judge", () => {
 
 describe("what an evaluation will take", () => {
   const usual = [
-    { ...SONNET, caseId: "a", tokens: 40_000, seconds: 30 },
-    { ...SONNET, caseId: "b", tokens: 20_000, seconds: 20 },
-    { ...OPUS, caseId: "a", tokens: 80_000, seconds: 60 },
+    { ...SONNET, caseId: "a", ...took(40_000), seconds: 30 },
+    { ...SONNET, caseId: "b", ...took(20_000), seconds: 20 },
+    { ...OPUS, caseId: "a", ...took(80_000), seconds: 60 },
     // A judge has no effort, and says nothing about a reviewer.
-    { model: OPUS.model, effort: null, caseId: "c", tokens: 7000, seconds: 5 },
+    { model: OPUS.model, effort: null, caseId: "c", ...took(7000), seconds: 5 },
   ];
   const chosen = { contender: SONNET, cases: ["a", "b"], repeats: 1, atOnce: 1 };
+  const NONE = { input: 0, cached: 0, output: 0 };
 
   it("goes by what earlier reviews took", () => {
-    expect(estimate(usual, chosen)).toEqual({ tokens: 60_000, milliseconds: 50_000, unknown: 0 });
+    expect(estimate(usual, chosen)).toEqual({
+      ...took(60_000),
+      milliseconds: 50_000,
+      unknown: 0,
+    });
     expect(estimate(usual, { ...chosen, repeats: 3, atOnce: 2 })).toEqual({
-      tokens: 180_000,
+      ...took(180_000),
       milliseconds: 75_000,
       unknown: 0,
     });
@@ -194,19 +201,62 @@ describe("what an evaluation will take", () => {
 
   it("guesses from other models where this one was never tried", () => {
     // On the first it took 80 where the average is 60, so it takes a third more on the second.
-    const { tokens, unknown } = estimate(usual, { ...chosen, contender: OPUS });
-    expect(Math.round(tokens)).toBe(80_000 + Math.round((20_000 * 4) / 3));
+    const { tokens, judgeTokens, unknown } = estimate(usual, { ...chosen, contender: OPUS });
+    const all = 80_000 + (20_000 * 4) / 3;
+    expect(tokens.input).toBeCloseTo(0.8 * all);
+    expect(tokens.output).toBeCloseTo(0.1 * all);
+    expect(judgeTokens.input).toBeCloseTo(0.1 * all);
     expect(unknown).toBe(0);
     expect(estimate(usual, { ...chosen, contender: HAIKU, cases: ["b", "c"] })).toMatchObject({
-      tokens: 20_000,
+      ...took(20_000),
       unknown: 1,
     });
   });
 
   it("goes by judges for judges", () => {
     const judge = { ...chosen, contender: { model: OPUS.model, effort: null }, cases: ["a", "c"] };
-    expect(estimate(usual, judge)).toEqual({ tokens: 7000, milliseconds: 5000, unknown: 1 });
-    expect(estimate([], judge)).toEqual({ tokens: 0, milliseconds: 0, unknown: 2 });
+    expect(estimate(usual, judge)).toEqual({ ...took(7000), milliseconds: 5000, unknown: 1 });
+    expect(estimate([], judge)).toEqual({
+      tokens: NONE,
+      judgeTokens: NONE,
+      milliseconds: 0,
+      unknown: 2,
+    });
+  });
+});
+
+describe("what tokens cost", () => {
+  const tokens = { input: 1_000_000, cached: 600_000, output: 100_000 };
+
+  it("takes what came from the cache at its own price", () => {
+    // 0.4 million at $4, 0.6 at $0.20 and 0.1 at $20.
+    expect(costOf("anthropic:claude-opus-5-6", tokens)).toBeCloseTo(3.72);
+    expect(costOf("google:gemini-4-hydrogen", tokens)).toBeCloseTo(1.395);
+  });
+
+  it("is the same whoever serves a model, and for each date of it", () => {
+    const cost = costOf("claude-sonnet-4-5", tokens);
+    expect(cost).toBeCloseTo(2.88);
+    for (const name of [
+      "vertex:claude-sonnet-4-5@20250929",
+      "anthropic:claude-sonnet-4-5-20250929",
+    ])
+      expect(costOf(name, tokens)).toBe(cost);
+  });
+
+  it("is not known for a model without a price here", () => {
+    expect(costOf("vertex:gemini-9-pro", tokens)).toBeNull();
+    // Not that of the model whose name it begins with.
+    expect(costOf("anthropic:claude-opus-5-6-large", tokens)).toBeNull();
+  });
+
+  it("reads as dollars", () => {
+    expect([0, 0.004, 0.4, 1234.5].map(formatDollars)).toEqual([
+      "$0.00",
+      "<$0.01",
+      "$0.40",
+      "$1,234.50",
+    ]);
   });
 });
 

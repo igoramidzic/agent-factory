@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { JudgeResult, Misjudged, Share } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
@@ -87,7 +88,7 @@ export function JudgeTable({
 }
 
 /** How well it graded, at a glance. */
-export function JudgeNumbers({ judged }: { judged: Json<JudgeResult> }) {
+export function JudgeNumbers({ judged, cost }: { judged: Json<JudgeResult>; cost: ReactNode }) {
   const { right, wrong, unclear, done, unfinished, tokens, seconds } = judged;
   const all = { count: right.count + wrong.count, of: right.of + wrong.of };
   const share = (label: string, { count, of }: Json<Share>) => (
@@ -112,6 +113,7 @@ export function JudgeNumbers({ judged }: { judged: Json<JudgeResult> }) {
         value={formatShort(tokens.input + tokens.output)}
         hint={`and ${formatDuration(seconds * 1000)} in all`}
       />
+      <Stat label="Cost" value={cost} hint="estimated, for all of it" />
       <Stat
         label="No result"
         value={formatNumber(unfinished)}

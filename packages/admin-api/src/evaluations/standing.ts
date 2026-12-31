@@ -298,10 +298,15 @@ export function gradedFindings(
 /** What a review of a case took so far, to tell what an evaluation will take. */
 export interface Usual extends Contender {
   caseId: string;
-  /** Of the model and of the judge together. */
-  tokens: number;
+  tokens: Tokens;
+  /** What it took to grade it. */
+  judgeTokens: Tokens;
   seconds: number;
 }
+
+const average = (prefix: string) =>
+  `jsonb_build_object('input',avg(t.${prefix}input_tokens)::int,
+    'cached',avg(t.${prefix}cached_tokens)::int,'output',avg(t.${prefix}output_tokens)::int)`;
 
 /** The models that the settings offer, and the one for authors. */
 export interface Models {
@@ -353,8 +358,8 @@ export function setup(database: Database, given: Models): Promise<Setup> {
     );
     const usual = await trialRows<Usual>(
       db,
-      `SELECT t.model,t.effort,t.case_id AS "caseId",avg(t.input_tokens+t.output_tokens
-           +t.judge_input_tokens+t.judge_output_tokens)::int AS tokens,avg(t.seconds)::float8 AS seconds
+      `SELECT t.model,t.effort,t.case_id AS "caseId",${average("")} AS tokens,
+         ${average("judge_")} AS "judgeTokens",avg(t.seconds)::float8 AS seconds
        FROM trials t WHERE ${FINISHED} GROUP BY 1,2,3 ORDER BY 1,2,3`,
     );
     const [instructions] = await trialRows<NonNullable<Setup["instructions"]>>(

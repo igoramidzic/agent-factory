@@ -112,6 +112,8 @@ export interface EvaluationDetail extends Evaluation {
   cases: EvaluationCase[];
   cells: TrialCell[];
   misjudged: Misjudged[];
+  /** What the model used in all of its trials. */
+  modelTokens: Tokens;
   /** What the judge used, which is not what the model did. */
   judgeTokens: Tokens;
 }
@@ -283,6 +285,7 @@ export async function describeEvaluation(
         agreed: agreed.get(id) ?? null,
       })),
       misjudged: misjudgedOf(known, trials),
+      modelTokens: allTokens(trials.map(({ tokens }) => tokens)),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),
     };
   });

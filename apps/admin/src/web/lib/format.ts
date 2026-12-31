@@ -8,6 +8,11 @@ export const formatNumber = (value: number) => whole.format(value);
 export const formatShort = (value: number) =>
   Math.abs(value) < 10_000 ? whole.format(value) : short.format(value);
 
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+/** "$1.25". What is less than a cent is not nothing. */
+export const formatDollars = (value: number) =>
+  value > 0 && value < 0.01 ? "<$0.01" : dollars.format(value);
+
 export const count = (value: number, one: string, many = one + "s") =>
   `${whole.format(value)} ${value === 1 ? one : many}`;
 

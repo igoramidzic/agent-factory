@@ -2,11 +2,12 @@ import { PlayIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Contender, Setup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
+import { Cost } from "@/components/cost";
 import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
-import { calledAlone, estimate } from "@/lib/evaluations";
+import { allOf, calledAlone, estimate } from "@/lib/evaluations";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
 
 /** What is chosen in the form. */
@@ -100,14 +101,15 @@ function Takes({
   chosen: Chosen;
 }) {
   const { data: runner } = useRunner();
-  const { cases, repeats, tokenLimit } = chosen;
+  const { cases, repeats, judge, tokenLimit } = chosen;
   const all = cases.length * repeats;
-  const { tokens, milliseconds, unknown } = estimate(setup.usual, {
+  const { tokens, judgeTokens, milliseconds, unknown } = estimate(setup.usual, {
     contender,
     cases,
     repeats,
     atOnce: runner?.atOnce ?? 1,
   });
+  const used = allOf(tokens) + allOf(judgeTokens);
   return (
     <p className="text-muted-foreground">
       {unknown === all ? (
@@ -116,12 +118,21 @@ function Takes({
           <span className="max-sm:hidden">, because none of these was tried before</span>.
         </>
       ) : (
-        `About ${formatShort(tokens)} tokens and ${formatMinutes(milliseconds)}${
-          unknown ? ` for ${formatNumber(all - unknown)} of them. The others are new` : ""
-        }.`
+        <>
+          About {formatShort(used)} tokens, or{" "}
+          <Cost
+            kind={judge ? "reviews" : "judges"}
+            model={contender.model}
+            judge={judge}
+            tokens={tokens}
+            judgeTokens={judgeTokens}
+          />
+          , and {formatMinutes(milliseconds)}
+          {unknown > 0 && ` for ${formatNumber(all - unknown)} of them. The others are new`}.
+        </>
       )}
       {tokenLimit !== null &&
-        tokens > tokenLimit &&
+        used > tokenLimit &&
         " That is more than its limit, so it will stop early."}
     </p>
   );
