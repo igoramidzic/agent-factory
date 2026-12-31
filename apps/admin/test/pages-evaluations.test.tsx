@@ -1380,10 +1380,10 @@ describe("a new evaluation", () => {
     expect(choose("Full")).toHaveProperty("checked", true);
     expect(reviewer(modelName(SONNET.model))).toHaveProperty("checked", true);
     expect(button("Low").ariaPressed).toBe("true");
-    // 40K and 20K for two of them, and the third was never tried.
+    // What the other two take is known, but it is not what all of it costs.
     await waitFor(() =>
       expect(status()).toBe(
-        "3 reviewsClaude Sonnet 5.6 (low) on 3 pull requestsAbout 60K tokens, or $0.18, and 30 s for 2 of them. The others are new.",
+        "3 reviewsClaude Sonnet 5.6 (low) on 3 pull requestsIts cost and time are not known yet, because 1 of its 3 pull requests was never tried before.",
       ),
     );
     // Nothing else is needed.
@@ -1400,6 +1400,20 @@ describe("a new evaluation", () => {
       effort: "high",
       tokenLimit: null,
     });
+  });
+
+  it("says what it takes once all of its pull requests were tried", async () => {
+    const { usual, cases } = setup();
+    show(at, {
+      "/evaluations/setup": setup({
+        usual: cases.map(({ id }) => ({ ...usual[0]!, caseId: id })),
+      }),
+    });
+    await ready();
+    await waitFor(() =>
+      expect(status()).toMatch(/on 3 pull requestsAbout 120K tokens, or \$0\.36, and .+\.$/),
+    );
+    expect(status()).not.toContain("not known");
   });
 
   it("has every choice that somebody can make", async () => {
@@ -1453,7 +1467,7 @@ describe("a new evaluation", () => {
     expect(button("Start")).toHaveProperty("disabled", true);
     await user.clear(limit);
     await user.type(limit, "0.05");
-    expect(status()).toContain("That is more than its limit, so it will stop early.");
+    expect(status()).toContain("It needs more tokens than its limit, so it will stop early.");
     expect(said(summary())).toContain("JudgeClaude Sonnet 5.6Token limit50K tokensStart");
     const name = screen.getByRole("textbox", { name: "Name" });
     // Without a name it is called after its model.
@@ -1516,7 +1530,7 @@ describe("a new evaluation", () => {
     await user.click(button("The pull requests of Standard"));
     expect(screen.queryByRole("checkbox", { name: /^Drop the tax/ })).toBeNull();
     expect(status()).toBe(
-      "2 gradingsClaude Opus 5.6 on 2 pull requestsHow many tokens it takes is not known yet, because none of these was tried before.",
+      "2 gradingsClaude Opus 5.6 on 2 pull requestsIts cost and time are not known yet, because none of its pull requests was tried before.",
     );
     await user.click(button("Start"));
     expect(await screen.findByText("Name a model that is there.")).toBeTruthy();

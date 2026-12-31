@@ -90,7 +90,10 @@ export function Start({
   );
 }
 
-/** What it will take, as far as earlier trials tell. */
+/**
+ * What it will take, if earlier trials tell that for all of it. What only a part takes is not shown,
+ * because it reads like the price of the whole evaluation.
+ */
 function Takes({
   setup,
   contender,
@@ -102,7 +105,6 @@ function Takes({
 }) {
   const { data: runner } = useRunner();
   const { cases, repeats, judge, tokenLimit } = chosen;
-  const all = cases.length * repeats;
   const { tokens, judgeTokens, milliseconds, unknown } = estimate(setup.usual, {
     contender,
     cases,
@@ -110,12 +112,19 @@ function Takes({
     atOnce: runner?.atOnce ?? 1,
   });
   const used = allOf(tokens) + allOf(judgeTokens);
+  const untried = unknown / repeats;
   return (
     <p className="text-muted-foreground">
-      {unknown === all ? (
+      {untried > 0 ? (
         <>
-          How many tokens it takes is not known yet
-          <span className="max-sm:hidden">, because none of these was tried before</span>.
+          Its cost and time are not known yet
+          <span className="max-sm:hidden">
+            , because{" "}
+            {untried === cases.length
+              ? "none of its pull requests was tried before"
+              : `${formatNumber(untried)} of its ${count(cases.length, "pull request")} ${untried === 1 ? "was" : "were"} never tried before`}
+          </span>
+          .
         </>
       ) : (
         <>
@@ -127,13 +136,12 @@ function Takes({
             tokens={tokens}
             judgeTokens={judgeTokens}
           />
-          , and {formatMinutes(milliseconds)}
-          {unknown > 0 && ` for ${formatNumber(all - unknown)} of them. The others are new`}.
+          , and {formatMinutes(milliseconds)}.
         </>
       )}
       {tokenLimit !== null &&
         used > tokenLimit &&
-        " That is more than its limit, so it will stop early."}
+        " It needs more tokens than its limit, so it will stop early."}
     </p>
   );
 }
