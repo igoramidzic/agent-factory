@@ -17,7 +17,7 @@ Then choose the model, who grades its findings and how thoroughly to test, and s
 
 | Choice         | What to know                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model          | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, and `AF_AUTHOR_MODEL`                                                                                                                                                                                                                                                                                                             |
+| Model          | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, `AF_AUTHOR_MODEL`, and on your machine [those of Claude Code](#use-your-claude-plan)                                                                                                                                                                                                                                              |
 | Judge          | The model that [grades what the other one finds](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                                                                                                                                                                                                        |
 | How thoroughly | **Quick** takes some of [each group](#the-test-pull-requests), for a first impression. **Full** takes all that make up the score, for a decision. With **My own choice** you pick them. The large ones take three to five times the tokens of the standard ones. **The same bugs in ever larger changes** shows [how big a change a model can handle](#how-big-a-change-a-model-can-handle) |
 | Tries          | A model does not say the same twice. With one try on all pull requests, two evaluations have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                              |
@@ -28,6 +28,8 @@ The page says how many reviews that makes, and what they will take and [cost](#w
 Below those are the past ones. They show **All**, or only **Reviewers** or **Judges**. The two kinds are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well. A bar beside each goes up to 100.
 
 **On your machine** the admin app runs them in a process of its own, 32 at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says, up to 100. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
+
+Claude models can also run there [on your own plan](#use-your-claude-plan).
 
 **In a deployment** auto review runs them besides the real reviews. It runs none until a setting says how many at once:
 
@@ -40,6 +42,23 @@ AF_AUTO_REVIEW_EVALUATIONS=2
 - If auto review signs in to the database as another user than the chats, name the chats’ user in `AF_AUTO_REVIEW_READERS`. With the setting above, that user may start evaluations, too.
 
 While a provider says that it is too busy, half as many run, and then more again as reviews get through. A review that was turned away waits a minute, and that does not count as one of its tries. What it had used by then is lost. If this happens often, set a lower number.
+
+### Use your Claude plan
+
+On your machine, Claude models can review and judge through the [Claude Code](https://code.claude.com/docs) that is installed there. This takes from the limits of your Claude plan, and needs no key for the API. Sign in once with `claude`, name the models in `.env`, and start the admin app again:
+
+```bash
+AF_CLAUDE_CODE_MODELS=claude-opus-5-6,claude-sonnet-5-6
+```
+
+- **Only evaluations on your machine can use them.** Chats, real reviews and deployments cannot. A plan is for the person who has it.
+- **They share its limits with all else that you do with Claude.** When a limit is reached, the evaluation stops and loses nothing that is finished. Choose **Go on** once the limit is reset. Start with **Quick**, because all pull requests can take more than a plan gives you in five hours.
+- **It never pays with a key, and stops at the first sign that usage credits pay.** What ran until then can have used some. Turn usage credits off for your account to be sure.
+- **32 reviews use it at once,** or as many as `AF_CLAUDE_CODE_MAX` says, within what `AF_AUTO_REVIEW_EVALUATIONS` allows for all of them. Each one is a process of its own, so set a lower number if your machine gets slow or you reach the limits of the plan too soon.
+- **The dollars are what the same tokens cost at list prices.** Your plan does not charge them.
+- **The model is told the same as through the API,** and gets the same tools. Claude Code adds a few hundred tokens of its own. Compare a model only with itself through the same way when a small difference matters.
+
+These show whether a change to the instructions helps. For the model that you deploy, run the evaluation with that one.
 
 ## Read the results
 

@@ -6,17 +6,17 @@
 import { fileURLToPath } from "node:url";
 import type { ChatModels } from "@af/admin-api";
 import { envSchema } from "@af/core";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import { databaseEnv, Process, sourceOf, type ProcessOptions } from "./process";
 import type { Settings } from "./settings";
 import { Worker } from "./worker";
 
 const folder = fileURLToPath(new URL("../../../chat-evaluator", import.meta.url));
 
-const modelSettings = envSchema.pick({
-  AF_AVAILABLE_MODELS: true,
-  AF_DEFAULT_MODEL: true,
-  AF_AUTHOR_MODEL: true,
-});
+const modelSettings = envSchema
+  .pick({ AF_AVAILABLE_MODELS: true, AF_DEFAULT_MODEL: true, AF_AUTHOR_MODEL: true })
+  // Models of the Claude Code on this machine. Nothing but evaluations can use them.
+  .extend({ AF_CLAUDE_CODE_MODELS: envSchema.shape.AF_AVAILABLE_MODELS });
 
 export class ChatEvaluator extends Worker {
   constructor(
@@ -34,8 +34,13 @@ export class ChatEvaluator extends Worker {
 
   /** The models that `.env` names now. */
   models(): ChatModels {
-    const settings = modelSettings.parse(this.process.settings());
-    const { AF_AVAILABLE_MODELS: available, AF_AUTHOR_MODEL, AF_DEFAULT_MODEL } = settings;
-    return { available, usual: AF_DEFAULT_MODEL ?? AF_AUTHOR_MODEL };
+    const {
+      AF_AVAILABLE_MODELS: available,
+      AF_CLAUDE_CODE_MODELS: claude,
+      AF_DEFAULT_MODEL: first,
+      AF_AUTHOR_MODEL: author,
+    } = modelSettings.parse(this.process.settings());
+    const all = [...available, ...claude.map((name) => CLAUDE_CODE + name)];
+    return { available: all, usual: first ?? author };
   }
 }

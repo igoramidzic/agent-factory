@@ -118,6 +118,15 @@ describe("the process that runs evaluations on one machine", () => {
     expect(evaluations.models()).toEqual({ available: [], author: "gemini-3-pro" });
     writeFileSync(join(cwd, ".env"), "AF_AVAILABLE_MODELS=a:one, b:two\nAF_AUTHOR_MODEL=c:three\n");
     expect(evaluations.models()).toEqual({ available: ["a:one", "b:two"], author: "c:three" });
+    writeFileSync(
+      join(cwd, ".env"),
+      "AF_AVAILABLE_MODELS=a:one\nAF_CLAUDE_CODE_MODELS=two, three\n",
+    );
+    expect(evaluations.models().available).toEqual([
+      "a:one",
+      "claude-code:two",
+      "claude-code:three",
+    ]);
   });
 });
 

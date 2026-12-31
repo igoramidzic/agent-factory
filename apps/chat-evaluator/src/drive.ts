@@ -42,17 +42,15 @@ export async function hold(
   chat: TestChat,
   service: Service,
   {
-    model,
     person,
     signal,
   }: {
-    model: string;
     /** Plays the person of a long chat. */
     person?: LanguageModel | undefined;
     signal: AbortSignal;
   },
 ): Promise<Outcome> {
-  const { client, gitlab, traces } = service;
+  const { client, model, gitlab, traces } = service;
   const before = await snapshot(client, gitlab, chat);
   const turns: Turn[] = [];
   let task: TaskDetailDto | undefined;
@@ -77,7 +75,7 @@ export async function hold(
       ...(attachment && { attachment }),
     };
     const started = Date.now();
-    if ("take" in step) task = await takeSuggestion(service, step.for, { model, signal });
+    if ("take" in step) task = await takeSuggestion(service, step.for, signal);
     else if (!task)
       task = await client.createConversation({
         requestId: randomUUID(),
@@ -164,11 +162,7 @@ async function upload(client: AgentFactoryClient, step: Step) {
 
 const SUGGESTS_MS = 3 * 60_000;
 /** Waits for what the app finds in the open merge requests by itself, and begins a chat from it. */
-async function takeSuggestion(
-  { client }: Service,
-  number: number,
-  { model, signal }: { model: string; signal: AbortSignal },
-) {
+async function takeSuggestion({ client, model }: Service, number: number, signal: AbortSignal) {
   const [project] = await client.projects();
   for (const until = Date.now() + SUGGESTS_MS; ; await sleep(1000, undefined, { signal })) {
     const { suggestions } = await client.projectSuggestions(project!.id);

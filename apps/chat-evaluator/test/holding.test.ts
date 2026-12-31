@@ -13,6 +13,7 @@ import {
 import type { ModelRegistry } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedRequest } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
+import { claudeStandIn } from "@af/models/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { holdOnce, workOff, type EvaluatorInput, type Held } from "../src/run";
 import { type Certificate, createCertificate } from "../src/world/certificate";
@@ -127,6 +128,43 @@ describe.skipIf(!hasTestDatabase)("a test chat", options, () => {
     });
     expect(result.outcome?.tokens).toMatchObject({ output: expect.any(Number) as number });
     expect(model.left).toEqual([]);
+  });
+
+  it("can be answered by the Claude Code of this machine", async (context) => {
+    const { databaseUrl, pool } = await evaluatorDatabase(context);
+    const line = "  return lines.reduce((sum, line) => sum + line.price";
+    const edit = {
+      action: "replace",
+      path: "src/total.js",
+      old_text: `${line}, 0);`,
+      new_text: `${line} * (line.quantity ?? 1), 0);`,
+    };
+    const offer = { title: "Count the quantity", body: "Counts it.", message: "Count it" };
+    const { command, noted, remove } = claudeStandIn(`
+      const asked = /Return exactly ([A-Z_]+)/.exec(flag("system-prompt"));
+      await hear();
+      if (asked) say(asked[1]);
+      else {
+        answer([call("c1", ${JSON.stringify({ edits: [edit] })}, "edit_files")], "tool_use");
+        await run("c1");
+        answer([call("c2", ${JSON.stringify(offer)}, "offer_publication")], "tool_use");
+        await run("c2");
+        say("I opened merge request !15.");
+      }
+    `);
+    context.onTestFinished(remove);
+    const result = await holdOnce(known("open-request"), "claude-code:claude-opus-5-6", {
+      signal: AbortSignal.timeout(100_000),
+      certificate,
+      db: pool,
+      // Nothing answers there, and its key is never used.
+      env: machine(databaseUrl, "http://127.0.0.1:9"),
+      claudeCode: command,
+    });
+    expect(verdictOf(result)).toMatchObject({ result: "passed", errors: [] });
+    expect(result.outcome?.tokens.cached).toBeGreaterThan(0);
+    // There is a draft to look at once something was edited.
+    expect(noted().find((entry) => "tools" in entry)?.["tools"]).toContain("read_diff");
   });
 
   it("goes on over several messages, and sees what changed in Jira", async (context) => {

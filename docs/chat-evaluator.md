@@ -62,6 +62,29 @@ It needs Git, OpenSSL, the database and access to the models. Test chats that ru
 
 It runs on one machine only. A deployment does not offer it.
 
+### Use your Claude plan
+
+Claude models can answer, play the person and grade through the [Claude Code](https://code.claude.com/docs) on your machine. This takes from the limits of your Claude plan, and needs no key for the API. Sign in once with `claude`, name the models in `.env`, and start the admin app again:
+
+```bash
+AF_CLAUDE_CODE_MODELS=claude-opus-5-6,claude-sonnet-5-6
+```
+
+They are then among the models of **New evaluation**. In a terminal, their names begin with `claude-code:`:
+
+```bash
+pnpm chat-evaluator open-request --model claude-code:claude-sonnet-5-6
+```
+
+[What holds for auto review](auto-review-evaluator.md#use-your-claude-plan) about the limits, the costs and who may use it holds here, too. Begin with a few test chats: a long one takes many requests, and each requirement is graded by one of its own.
+
+The chat service runs as it always does. It asks a small server in the place of the API, which has Claude Code answer. So the model gets the messages, instructions and tools of the app, with these differences:
+
+- Claude Code adds a few hundred tokens of its own.
+- Tools that go away during an answer stay on its list. The app refuses their calls.
+- What the app says between two steps comes with the result of a tool.
+- Answers arrive in one piece, and starting Claude Code takes a moment. So their times are longer than through the API.
+
 ## What is real
 
 | Part               | In a test chat                                                                                                                                                                    |

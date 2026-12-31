@@ -47,6 +47,10 @@ export interface Work {
 const EVERY_TOKEN = `t.input_tokens+t.output_tokens+t.judge_input_tokens+t.judge_output_tokens+t.lost_tokens`;
 const WAITING = `e.stopped_at IS NULL AND (t.status='queued' OR t.status='running' AND t.lease_until<=now())`;
 
+/** Trials that need no model whose name begins like this. All of them when it is null. */
+const others = (parameter: string) =>
+  `(${parameter}::text IS NULL OR NOT (starts_with(t.model,${parameter}) OR starts_with(coalesce(e.judge,''),${parameter})))`;
+
 const testedAs = ({ version, group, lines, size, bugs }: ReviewCase) => ({
   version,
   group,
@@ -58,28 +62,33 @@ const testedAs = ({ version, group, lines, size, bugs }: ReviewCase) => ({
 export class TrialStore {
   constructor(private readonly pool: pg.Pool) {}
 
-  /** The next trial in line, held for the caller while it keeps renewing it. */
-  async claim(): Promise<TrialRun | null> {
+  /**
+   * The next trial in line, held for the caller while it keeps renewing it. `without`: none that
+   * needs a model whose name begins like this.
+   */
+  async claim(without: string | null = null): Promise<TrialRun | null> {
     const { rows } = await this.pool.query<TrialRun>(
       `UPDATE trials r SET status='running',claim=$1,attempts=attempts+1,started_at=now(),
          lease_until=now()+make_interval(secs => $2)
        FROM evaluations x
        WHERE x.id=r.evaluation_id AND r.id=(
          SELECT t.id FROM trials t JOIN evaluations e ON e.id=t.evaluation_id
-         WHERE ${WAITING} AND t.due_at<=now()
+         WHERE ${WAITING} AND t.due_at<=now() AND ${others("$3")}
          ORDER BY e.created_at,e.id,t.position LIMIT 1 FOR UPDATE OF t SKIP LOCKED)
        RETURNING r.id,r.claim,x.id AS evaluation,x.name,x.kind,r.model,r.effort,x.judge,
          r.case_id AS "caseId",r.attempts,CASE WHEN r.review IS NOT NULL THEN r.tested->>'version' END AS reviewed`,
-      [randomUUID(), LEASE_SECONDS],
+      [randomUUID(), LEASE_SECONDS, without],
     );
     return rows[0] ?? null;
   }
 
   /** Milliseconds until the next trial in line may start. Null: none waits. */
-  async dueIn(): Promise<number | null> {
+  async dueIn(without: string | null = null): Promise<number | null> {
     const { rows } = await this.pool.query<{ ms: number | null }>(
       `SELECT ceil(extract(epoch FROM min(t.due_at)-now())*1000)::float8 AS ms
-       FROM trials t JOIN evaluations e ON e.id=t.evaluation_id WHERE ${WAITING}`,
+       FROM trials t JOIN evaluations e ON e.id=t.evaluation_id
+       WHERE ${WAITING} AND ${others("$1")}`,
+      [without],
     );
     return rows[0]!.ms;
   }

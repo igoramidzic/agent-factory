@@ -5,6 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/models.ts",
+    "./claude-code": "./src/claude-code.ts",
+    "./claude-code-server": "./src/claude-code-server.ts",
+    "./testing": "./src/testing.ts",
     "./traced": "./src/traced.ts",
     "./transcription": "./src/transcription.ts",
     "./watched": "./src/watched.ts"
@@ -21,7 +24,8 @@
     "@ai-sdk/google-vertex": "^5.0.161",
     "@ai-sdk/openai": "^4.0.130",
     "ai": "^7.1.0",
-    "ws": "^8.23.4"
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"

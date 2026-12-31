@@ -7,7 +7,9 @@
  */
 
 import { loadDotEnvAtStart } from "@af/core";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import { createModelRegistry } from "@af/models";
+import { createClaudeCode } from "@af/models/claude-code";
 import { reviewCases } from "@af/review-cases";
 import { startTracing } from "@af/tracing";
 import { z } from "zod";
@@ -33,6 +35,7 @@ async function main(stopped: AbortSignal) {
   if (process.argv.includes("--tell")) return tell().finally(() => pool.end());
   const tracing = startTracing(settings, "auto-review", log);
   tracing.check();
+  const claude = createClaudeCode();
   try {
     await prepare();
     await tell();
@@ -41,11 +44,23 @@ async function main(stopped: AbortSignal) {
     const models = createModelRegistry(settings);
     log("info", { atOnce }, "Running evaluations");
     await workOff(
-      { store, cases: reviewCases(), model: (name) => models.languageModel(name), atOnce, log },
+      {
+        store,
+        cases: reviewCases(),
+        // Only here: a service must not work on the plan of a person.
+        model: (name) =>
+          name.startsWith(CLAUDE_CODE)
+            ? claude.languageModel(name.slice(CLAUDE_CODE.length))
+            : models.languageModel(name),
+        atOnce,
+        scarce: { prefix: CLAUDE_CODE, atOnce: settings.AF_CLAUDE_CODE_MAX },
+        log,
+      },
       stopped,
     );
     log("info", {}, stopped.aborted ? "Stopped" : "Nothing is left to run");
   } finally {
+    claude.stop();
     await Promise.all([pool.end(), tracing.stop()]);
   }
 }

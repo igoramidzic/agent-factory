@@ -1,6 +1,7 @@
 /** What the runner reads from its environment. The chat service that it starts gets a part of it too. */
 
 import { envSchema } from "@af/core";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import { z } from "zod";
 
 /** Named as the chat service names them, so that one `.env` does for both on one machine. */
@@ -32,6 +33,8 @@ const schema = envSchema
     AF_CHAT_EVALUATOR_DB_SCHEMA: z.string().default("chat_evaluator"),
     /** Test chats that are held at the same time. Each has a chat service of its own. */
     AF_CHAT_EVALUATOR_MAX: z.coerce.number().int().min(1).max(16).default(4),
+    /** Models of the Claude Code on this machine. Nothing but evaluations can use them. */
+    AF_CLAUDE_CODE_MODELS: envSchema.shape.AF_AVAILABLE_MODELS,
   });
 export type Settings = z.infer<typeof schema>;
 
@@ -41,5 +44,6 @@ export const readSettings = (source: Record<string, string | undefined> = proces
 /** The models that people can choose here. The first is the one that chats begin with. */
 export function modelsOf(settings: Settings): string[] {
   const { AF_DEFAULT_MODEL: first, AF_AUTHOR_MODEL: author, AF_AVAILABLE_MODELS: all } = settings;
-  return [...new Set([first ?? author, ...all])];
+  const claude = settings.AF_CLAUDE_CODE_MODELS.map((name) => CLAUDE_CODE + name);
+  return [...new Set([first ?? author, ...all, ...claude])];
 }

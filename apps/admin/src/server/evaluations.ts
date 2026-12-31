@@ -7,13 +7,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { EvaluationWorker, Models } from "@af/admin-api";
 import { envSchema } from "@af/core";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import { databaseEnv, Process, sourceOf, type ProcessOptions } from "./process";
 import type { Settings } from "./settings";
 import { Worker } from "./worker";
 
 const folder = fileURLToPath(new URL("../../../auto-review", import.meta.url));
 
-const modelSettings = envSchema.pick({ AF_AVAILABLE_MODELS: true, AF_AUTHOR_MODEL: true });
+const modelSettings = envSchema
+  .pick({ AF_AVAILABLE_MODELS: true, AF_AUTHOR_MODEL: true })
+  // Models of the Claude Code on this machine. Nothing but evaluations can use them.
+  .extend({ AF_CLAUDE_CODE_MODELS: envSchema.shape.AF_AVAILABLE_MODELS });
 
 export class Evaluations extends Worker implements EvaluationWorker {
   /** Beside the other process, which may run for hours. */
@@ -50,9 +54,11 @@ export class Evaluations extends Worker implements EvaluationWorker {
 
   /** The models that `.env` names now. */
   models(): Models {
-    const { AF_AVAILABLE_MODELS: available, AF_AUTHOR_MODEL: author } = modelSettings.parse(
-      this.process.settings(),
-    );
-    return { available, author };
+    const {
+      AF_AVAILABLE_MODELS: available,
+      AF_CLAUDE_CODE_MODELS: claude,
+      AF_AUTHOR_MODEL: author,
+    } = modelSettings.parse(this.process.settings());
+    return { available: [...available, ...claude.map((name) => CLAUDE_CODE + name)], author };
   }
 }

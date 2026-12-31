@@ -604,6 +604,36 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
     expect(await store.open()).toBe(true);
   });
 
+  it("runs fewer at once of those that need a scarce model, and others beside them", async () => {
+    const { add, start, trials } = await setup();
+    await add([
+      { model: "scarce:a", case: CASE.id, repeat: 1 },
+      { model: "scarce:a", case: CASE.id, repeat: 2 },
+      { model: "b", case: CASE.id },
+    ]);
+    // A judge counts, too.
+    await add([{ model: "c", case: CASE.id }], { judge: "scarce:judge" });
+    const statuses = async () =>
+      (await trials()).map(({ model, status }) => `${String(model)} ${status}`).sort();
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const { models } = start({
+      atOnce: 10,
+      scarce: { prefix: "scarce:", atOnce: 1 },
+      model: (name) =>
+        delayed(models, () => (name === "scarce:a" ? released : Promise.resolve()))(name),
+    });
+    const waiting = ["b done", "c queued", "scarce:a queued", "scarce:a running"];
+    await expect.poll(statuses).toEqual(waiting);
+    // There was room for the others all this time.
+    await sleep(100);
+    expect(await statuses()).toEqual(waiting);
+    release();
+    await expect
+      .poll(statuses, { timeout: 5000 })
+      .toEqual(["b done", "c done", "scarce:a done", "scarce:a done"]);
+  });
+
   it("takes up a trial whose process ended, and ignores what that process still says", async () => {
     const { add, store, pool, trials } = await setup();
     await add([{ model: "a", case: "1" }]);

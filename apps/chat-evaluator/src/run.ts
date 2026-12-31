@@ -43,6 +43,8 @@ export interface EvaluatorInput {
   env: Record<string, string | undefined>;
   /** Those that play the person and grade. The one that is tested is asked by the app itself. */
   models: ModelRegistry;
+  /** What starts Claude Code; for tests. */
+  claudeCode?: string[] | undefined;
   tests: readonly TestChat[];
   /** Chats whose grade is known, to try a judge with. */
   pairs: readonly Pair[];
@@ -94,12 +96,13 @@ export async function holdOnce(
     person,
     db,
     env,
+    claudeCode,
   }: {
     signal: AbortSignal;
     certificate: Parameters<typeof startService>[0]["certificate"];
     /** Plays the person of a long chat. */
     person?: WatchedModel | undefined;
-  } & Pick<EvaluatorInput, "db" | "env">,
+  } & Pick<EvaluatorInput, "db" | "env" | "claudeCode">,
 ): Promise<Held> {
   let service: Service | undefined;
   const hide = secretsOf(env);
@@ -112,9 +115,10 @@ export async function holdOnce(
       requests: MERGE_REQUESTS,
       world: test.world,
       model,
+      claudeCode,
       signal,
     });
-    const outcome = await hold(test, service, { model, person: person?.model, signal });
+    const outcome = await hold(test, service, { person: person?.model, signal });
     const { failure } = outcome;
     // A request that the provider rejects is one that the app should not have sent.
     if (failure && failure !== "rejected" && outcome.evidence.turns.some(({ error }) => error))
@@ -141,6 +145,7 @@ export async function startEvaluator({
   db,
   env,
   models,
+  claudeCode,
   tests,
   pairs,
   lacks,
@@ -259,6 +264,7 @@ export async function startEvaluator({
         held = await holdOnce(test, trial.model!, {
           db,
           env,
+          claudeCode,
           certificate,
           person,
           signal: AbortSignal.any([stopped, AbortSignal.timeout(most)]),

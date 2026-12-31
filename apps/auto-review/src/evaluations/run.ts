@@ -37,6 +37,8 @@ export interface EvaluationsInput {
   model: (name: string) => LanguageModel;
   /** At most. While a provider is too busy for them, fewer run. */
   atOnce: number;
+  /** Models whose names begin like this can do less at once than the others. */
+  scarce?: { prefix: string; atOnce: number };
   /** Never told a provider's own words. */
   log: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
   tickMs?: number;
@@ -100,11 +102,18 @@ export function startEvaluations({
   cases,
   model,
   atOnce,
+  scarce,
   log,
   tickMs,
   timeMs = REVIEW_MS,
 }: EvaluationsInput): WorkLoop {
   const places = new Places(atOnce);
+  /** Trials that run now and need one of the scarce models. */
+  let using = 0;
+  const needs = ({ model, judge }: TrialRun) =>
+    !!scarce && [model, judge].some((name) => name?.startsWith(scarce.prefix));
+  /** What has to wait, while others may start. */
+  const without = () => (scarce && using >= scarce.atOnce ? scarce.prefix : null);
 
   /** One part of a trial, with what its model did meanwhile. */
   async function part<T>(
@@ -248,9 +257,13 @@ export function startEvaluations({
 
   const about = ({ model, caseId, kind }: TrialRun) => ({ model, case: caseId, kind });
   return startWorkLoop({
-    claim: () => store.claim(),
-    dueIn: () => store.dueIn(),
-    work: run,
+    claim: () => store.claim(without()),
+    dueIn: () => store.dueIn(without()),
+    async work(trial, stopped) {
+      if (!needs(trial)) return run(trial, stopped);
+      using++;
+      return run(trial, stopped).finally(() => using--);
+    },
     atOnce: () => places.now,
     failed: () => log("warn", {}, "Could not save how a trial ended"),
     ...(tickMs !== undefined && { tickMs }),

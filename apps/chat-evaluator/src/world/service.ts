@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PERSON, type MergeRequestSeed, type RepositorySeed, type World } from "@af/chat-cases";
 import { createClient, type AgentFactoryClient } from "@af/client";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import type { Db } from "@af/db/connection";
+import { serveClaudeCode } from "@af/models/claude-code-server";
 import { fakeBraintrust, type FakeBraintrust } from "@af/tracing/testing";
 import { stringify } from "yaml";
 import type { Certificate } from "./certificate";
@@ -21,6 +23,8 @@ export const SCHEMA_PREFIX = "chat_check_";
 
 export interface Service {
   client: AgentFactoryClient;
+  /** What this service calls the model that is tested. */
+  model: string;
   gitlab: SimulatedGitLab;
   /** What the service recorded of its work, in the place of Braintrust. */
   traces: FakeBraintrust;
@@ -47,11 +51,13 @@ export interface ServiceOptions {
   requests: MergeRequestSeed[];
   world: World;
   model: string;
+  /** What starts Claude Code; for tests. */
+  claudeCode?: string[] | undefined;
   signal: AbortSignal;
 }
 
 export async function startService(options: ServiceOptions): Promise<Service> {
-  const { db, certificate, world, model, signal } = options;
+  const { db, certificate, world, signal } = options;
   // Its time tells `sweep` how old it is.
   const id = `${Math.floor(Date.now() / 1000)}_${randomBytes(4).toString("hex")}`;
   const directory = await mkdtemp(join(tmpdir(), "chat-check-"));
@@ -130,9 +136,19 @@ export async function startService(options: ServiceOptions): Promise<Service> {
         ],
       }),
     );
+    let { model } = options;
+    let claude: Environment = {};
+    if (model.startsWith(CLAUDE_CODE)) {
+      // The service knows nothing of Claude Code, and takes it for the API of Anthropic.
+      const server = await serveClaudeCode(options.claudeCode && { command: options.claudeCode });
+      undo.push(() => server.stop());
+      model = "anthropic:" + model.slice(CLAUDE_CODE.length);
+      claude = { ANTHROPIC_BASE_URL: server.url, ANTHROPIC_API_KEY: server.key };
+    }
     const port = await freePort();
     const program = start("api", work, {
       ...shared,
+      ...claude,
       AF_PROFILE: "local",
       AF_AUTH_PROVIDER: "local",
       AF_LOCAL_USER_EMAIL: PERSON.email,
@@ -169,7 +185,8 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       if (await client.me().then(Boolean, () => false)) break;
     }
     await connect(client, gitlab, world);
-    return { client, gitlab, traces, output: program.output, exitCode: program.exitCode, stop };
+    const { output, exitCode } = program;
+    return { client, model, gitlab, traces, output, exitCode, stop };
   } catch (error) {
     await stop();
     throw error;

@@ -16,6 +16,8 @@ describe("the process that evaluates the chats", () => {
     expect(evaluator.models()).toEqual({ available: [], usual: "gemini-3-pro" });
     writeFileSync(join(cwd, ".env"), "AF_AVAILABLE_MODELS=a:one,b:two\nAF_DEFAULT_MODEL=b:two\n");
     expect(evaluator.models()).toEqual({ available: ["a:one", "b:two"], usual: "b:two" });
+    writeFileSync(join(cwd, ".env"), "AF_AVAILABLE_MODELS=a:one\nAF_CLAUDE_CODE_MODELS=two\n");
+    expect(evaluator.models().available).toEqual(["a:one", "claude-code:two"]);
     writeFileSync(join(cwd, ".env"), "AF_CHAT_EVALUATOR_MAX=2\n");
     expect(evaluator.look()).toEqual({ running: false, atOnce: 2, said: null });
   });
@@ -34,6 +36,7 @@ describe("the process that evaluates the chats", () => {
               ANTHROPIC_API_KEY: "",
               AF_MODEL_PROVIDER: "anthropic",
               AF_AVAILABLE_MODELS: "",
+              AF_CLAUDE_CODE_MODELS: "",
               AF_DEFAULT_MODEL: "anthropic:one",
               AF_CHAT_SHELL: "false",
             },

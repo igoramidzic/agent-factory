@@ -1,5 +1,8 @@
 /** How people read the ID of a model. */
 
+/** What the names of models begin with that the Claude Code of this machine answers for. */
+export const CLAUDE_CODE = "claude-code:";
+
 const WORDS: Record<string, string> = { gpt: "GPT", ai: "AI" };
 
 /** `vertex:claude-sonnet-4-5@20250929` reads as `Claude Sonnet 4.5`. */

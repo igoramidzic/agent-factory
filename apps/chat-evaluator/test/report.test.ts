@@ -136,10 +136,11 @@ it("offers the models of the chats, first the one that they begin with", () => {
   const settings = readSettings({
     DATABASE_URL: "postgres://localhost/x",
     AF_AVAILABLE_MODELS: "a:one,b:two",
+    AF_CLAUDE_CODE_MODELS: "claude-opus-5-6",
     AF_DEFAULT_MODEL: "b:two",
     AF_CHAT_EVALUATOR_MAX: "",
   });
-  expect(modelsOf(settings)).toEqual(["b:two", "a:one"]);
+  expect(modelsOf(settings)).toEqual(["b:two", "a:one", "claude-code:claude-opus-5-6"]);
   expect(settings).toMatchObject({
     AF_CHAT_EVALUATOR_MAX: 4,
     AF_CHAT_EVALUATOR_DB_SCHEMA: "chat_evaluator",

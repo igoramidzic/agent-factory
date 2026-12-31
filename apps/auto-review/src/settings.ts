@@ -62,6 +62,11 @@ const schema = shared.extend({
    * as reviews, and anybody who may use the admin app can start them. 0: none.
    */
   AF_AUTO_REVIEW_EVALUATIONS: z.coerce.number().int().min(0).max(100).default(0),
+  /**
+   * How many of those may use Claude Code at the same time, on one machine. They share the limits of
+   * a person's plan with everything else that this person does with it.
+   */
+  AF_CLAUDE_CODE_MAX: count(32),
 });
 
 export type Settings = z.infer<typeof schema>;

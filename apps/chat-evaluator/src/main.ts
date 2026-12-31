@@ -16,7 +16,9 @@ import {
 } from "@af/admin-api";
 import { AREAS, isLong, PAIRS, TEST_CHATS, type Need } from "@af/chat-cases";
 import { keepLease, loadDotEnvAtStart } from "@af/core";
+import { CLAUDE_CODE } from "@af/core/model-name";
 import { createModelRegistry } from "@af/models";
+import { createClaudeCode } from "@af/models/claude-code";
 import { startTracing } from "@af/tracing";
 import { z } from "zod";
 import { openDatabase } from "./database";
@@ -105,11 +107,19 @@ async function main(stopped: AbortSignal) {
   loadDotEnvAtStart();
   const settings = readSettings();
   const { pool, prepare } = openDatabase(settings);
+  const registry = createModelRegistry(settings);
+  const claude = createClaudeCode();
   const input = (log: EvaluatorInput["log"], evaluation?: string): EvaluatorInput => ({
     store: new TrialStore(pool, evaluation),
     db: pool,
     env: process.env,
-    models: createModelRegistry(settings),
+    models: {
+      languageModel: (name) =>
+        name.startsWith(CLAUDE_CODE)
+          ? // The person and the judge hand in one thing, and do not come back.
+            claude.languageModel(name.slice(CLAUDE_CODE.length), { once: true })
+          : registry.languageModel(name),
+    },
     tests: TEST_CHATS,
     pairs: PAIRS,
     lacks: lacksOf(settings),
@@ -138,6 +148,7 @@ async function main(stopped: AbortSignal) {
     const { state, short } = evaluation;
     if (state !== "finished" || (short && short.passed !== true)) process.exitCode = 1;
   } finally {
+    claude.stop();
     await Promise.all([pool.end(), tracing.stop()]);
   }
 }
