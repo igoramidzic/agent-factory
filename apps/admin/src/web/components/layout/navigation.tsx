@@ -5,13 +5,13 @@ import {
   GitPullRequestIcon,
   HomeIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import type { Area } from "@af/admin-api";
 import { useApp } from "@/lib/app-info";
 import { setFold, unfold, useFolds } from "@/lib/folds";
 import { useOverview } from "@/lib/overview";
-import { holds, isThere, placeOf, SECTIONS, type Entry } from "@/lib/places";
+import { isThere, placeOf, SECTIONS, type Entry } from "@/lib/places";
 import { cn } from "@/lib/utils";
 
 export const ICONS = {
@@ -50,12 +50,21 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
     within.split(" ").forEach(unfold);
   }, [within]);
 
-  /** The parts are open unless somebody closes them. A third level is only open for who is there. */
-  const isOpen = (entry: Entry, top: boolean) =>
-    !!entry.entries && (folds[entry.to] ?? (top || holds(entry, pathname)));
+  // A part stays open after somebody leaves it. Closing it would move the rows below it just as
+  // they are clicked.
+  const part = place[0]?.to;
+  const [visited, setVisited] = useState<string[]>([]);
+  if (part && !visited.includes(part)) setVisited([...visited, part]);
+
+  /**
+   * Only what somebody has come to is open, unless they choose otherwise. A third level closes
+   * again when they leave it.
+   */
+  const isOpen = (entry: Entry) =>
+    !!entry.entries && (folds[entry.to] ?? (place.includes(entry) || visited.includes(entry.to)));
 
   const row = (entry: Entry, { top, children }: { top: boolean; children: ReactNode }) => {
-    const open = isOpen(entry, top);
+    const open = isOpen(entry);
     // The current page may be hidden in it. Then this is the closest that can be seen.
     const hides = !open && place.includes(entry);
     return (
@@ -112,7 +121,7 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
               top: false,
               children: <span className="truncate">{entry.label}</span>,
             })}
-            {entry.entries && isOpen(entry, false) && branch(entry.entries)}
+            {entry.entries && isOpen(entry) && branch(entry.entries)}
           </li>
         ))}
     </ul>
@@ -122,13 +131,18 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
     return mine.length ? (mine.some(({ tone }) => tone === "bad") ? "bad" : "warn") : undefined;
   };
   return (
-    <nav aria-label="Pages" className="p-2">
-      <ul className="grid gap-3">
+    // The edges fade where there is more above or below. Positioned, so that text for screen
+    // readers scrolls with its row.
+    <nav
+      aria-label="Pages"
+      className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain p-2"
+    >
+      <ul>
         {SECTIONS.map((section) => {
           const Icon = ICONS[section.area];
           const tone = toneOf(section.area);
           return (
-            <li key={section.area} className="grid gap-1">
+            <li key={section.area}>
               {row(section, {
                 top: true,
                 children: (
@@ -146,7 +160,7 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
                   </>
                 ),
               })}
-              {isOpen(section, true) && branch(section.entries)}
+              {isOpen(section) && branch(section.entries)}
             </li>
           );
         })}

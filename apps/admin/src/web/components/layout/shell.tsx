@@ -106,9 +106,7 @@ export function Shell() {
         <div className="flex h-11 items-center px-4">
           <Brand />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <Navigation />
-        </div>
+        <Navigation />
         <Foot />
       </aside>
       <header
@@ -136,9 +134,7 @@ export function Shell() {
           )}
         >
           <DialogTitle className="flex h-12 items-center px-4">Menu</DialogTitle>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <Navigation onGo={() => setMenu(false)} />
-          </div>
+          <Navigation onGo={() => setMenu(false)} />
           <Foot />
         </DialogContent>
       </Dialog>

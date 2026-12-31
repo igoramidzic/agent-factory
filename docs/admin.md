@@ -59,7 +59,7 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-The navigation has three parts. The name of each one opens its overview with its pages below, and hides them when you choose it again. The caret beside it does so from any page. The way back is at the top of every page. The start page has what needs a look in all three.
+The navigation has three parts, and only those that you go to open by themselves. The name of each one opens its overview with its pages below, and hides them when you choose it again. The caret beside it does so from any page. The way back is at the top of every page. The start page has what needs a look in all three.
 
 ### Codebase index
 

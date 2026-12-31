@@ -134,6 +134,27 @@ describe("the way through the app", () => {
     expect(where()).toBe("/index");
   });
 
+  it("only opens the part that somebody goes to, and leaves it open after that", async () => {
+    const { user } = open("/", {
+      "/index/runs": listed(run()),
+      "/index": index(),
+      "/index/plan": null,
+    });
+    await screen.findAllByRole("navigation", { name: "Pages" });
+    const names = () => pages().getAllByRole("link").length;
+    const caret = (name: string) => pages().getByRole("button", { name: `Pages of ${name}` });
+    expect(names()).toBe(3);
+    await user.click(pages().getByRole("link", { name: /^Codebase index/ }));
+    expect(caret("Codebase index").ariaExpanded).toBe("true");
+    expect(caret("Auto review").ariaExpanded).toBe("false");
+    expect(names()).toBe(8);
+    await user.click(screen.getAllByRole("link", { name: /^Agent Factory/ })[0]!);
+    expect(where()).toBe("/");
+    expect(caret("Codebase index").ariaExpanded).toBe("true");
+    // Nobody chose that, so it is not kept for the next time.
+    expect(localStorage.getItem("admin-navigation")).toBeNull();
+  });
+
   it("can hide the pages of each part, and shows them again to whoever goes there", async () => {
     localStorage.setItem("admin-navigation", '{"/chats":false,"/index":"odd"}');
     const { user } = open("/index", {
@@ -272,7 +293,8 @@ describe("the app around the pages", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Open the menu" }));
     const menu = screen.getByRole("dialog", { name: "Menu" });
-    await user.click(within(menu).getAllByRole("link", { name: "Repositories" })[0]!);
+    await user.click(within(menu).getByRole("button", { name: "Pages of Codebase index" }));
+    await user.click(within(menu).getByRole("link", { name: "Repositories" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("link", { name: "acme/common" })).toBeTruthy();
     expect(where()).toBe("/index/repositories");
