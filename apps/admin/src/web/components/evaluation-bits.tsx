@@ -18,18 +18,21 @@ import { cn } from "@/lib/utils";
 export function ContenderName({
   contender: { model, effort },
   inUse,
+  among = [],
 }: {
   contender: Contender;
   /** The one that reviews real requests. */
   inUse?: Contender | null;
+  /** The others beside it. */
+  among?: Contender[];
 }) {
   const used = inUse?.model === model && (inUse.effort === effort || !effort);
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-2">
-      <Model model={model} />
+      <Model model={model} among={among.map(({ model }) => model)} />
       {(effort || used) && (
         <span className="whitespace-nowrap text-muted-foreground">
-          {[effort && `${effort} effort`, used && "in use"].filter(Boolean).join(", ")}
+          {[effort, used && "in use"].filter(Boolean).join(", ")}
         </span>
       )}
     </span>

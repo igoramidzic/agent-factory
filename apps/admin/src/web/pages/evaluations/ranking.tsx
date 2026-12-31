@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import type { Contender, ModelResult } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import {
   ContenderName,
   formatRate,
@@ -11,7 +12,7 @@ import { Panel } from "@/components/page";
 import { Explained, Hint } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, shortName, tokensOf } from "@/lib/evaluations";
+import { contenderKey, tokensOf } from "@/lib/evaluations";
 import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -68,7 +69,7 @@ export function Ranking({
               )}
               <Row>
                 <Cell className="min-w-40">
-                  <ContenderName contender={result} inUse={inUse} />
+                  <ContenderName contender={result} among={results} inUse={inUse} />
                   <Notes result={result} cases={cases} />
                 </Cell>
                 <Cell>
@@ -146,7 +147,7 @@ function Notes({
           text="Its provider let another model take over, for example because this one declined to answer. The score is that of both."
         >
           <span className="text-warning">
-            {shortName(model)} answered in {count(reviews, "review")}
+            {modelName(model)} answered in {count(reviews, "review")}
           </span>
         </Hint>
       ))}

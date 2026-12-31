@@ -48,7 +48,7 @@ export function FoundBy({ results }: { results: Json<ModelResult>[] }) {
             {results.map((result) => (
               <Row key={contenderKey(result)}>
                 <Cell className="min-w-40">
-                  <ContenderName contender={result} />
+                  <ContenderName contender={result} among={results} />
                 </Cell>
                 {columns.map(([name]) => {
                   const share = sharesOf(result, group)[name]!;

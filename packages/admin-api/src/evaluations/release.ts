@@ -77,9 +77,10 @@ export interface Choice {
   verdict: "keep" | "switch" | "use" | "unknown";
   /**
    * `best`: it reviews clearly best. `frugal`: others are as good as far as anybody can tell, and this
-   * one uses the fewest tokens, or hardly more. For the rest it is why nothing can be said.
+   * one uses the fewest tokens, or hardly more. For the rest it is why nothing can be said. `sizes`:
+   * all they had were ever larger changes, which give no score. `unscored`: fewer than two have one.
    */
-  why: "best" | "frugal" | "running" | "alone" | "few" | "mixed";
+  why: "best" | "frugal" | "running" | "alone" | "sizes" | "unscored" | "few" | "mixed";
   /** The one to use. */
   model: Contender | null;
   inUse: Contender | null;
@@ -286,8 +287,14 @@ export function choiceOf(
   });
   if (!finished) return nothing("running");
   if (mixed) return nothing("mixed");
+  if (results.length < 2) return nothing("alone");
   const [best, ...others] = scored;
-  if (!best || !others.length) return nothing("alone");
+  if (!best || !others.length)
+    return nothing(
+      results.every(({ reviews }) => !reviews) && results.some(({ sizes }) => sizes.length)
+        ? "sizes"
+        : "unscored",
+    );
   if (others.some(({ behind }) => !behind)) return nothing("few");
   // One that does better on what both have is no worse, whatever the scores say.
   const level = [best, ...others.filter(({ behind }) => behind!.tied || behind!.by < 0)];

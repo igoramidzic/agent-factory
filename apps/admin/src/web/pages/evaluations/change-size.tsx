@@ -4,7 +4,7 @@ import { ContenderName, formatRate, ShareOf } from "@/components/evaluation-bits
 import { Plot, type Dot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, handledBy } from "@/lib/evaluations";
+import { contenderKey, handledBy, namesOf } from "@/lib/evaluations";
 import { formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { manifold, PERCENT } from "@/lib/scale";
 import { cn } from "@/lib/utils";
@@ -39,6 +39,7 @@ const dotOf = (size: Size): Dot => ({
 export function ChangeSize({ results, inUse }: { results: Result[]; inUse?: Contender | null }) {
   const tried = results.filter(({ sizes }) => sizes.length);
   if (!tried.length) return null;
+  const name = namesOf(tried);
   const all = tried.flatMap(({ sizes }) => sizes);
   const x = { ...manifold(all.map(({ lines }) => lines)), title: "Changed lines" };
   const y = { ...PERCENT, title: "Bugs found" };
@@ -80,7 +81,7 @@ export function ChangeSize({ results, inUse }: { results: Result[]; inUse?: Cont
               result.sizes.map((size) => (
                 <Row key={`${contenderKey(result)} ${size.step}`}>
                   <Cell>
-                    <ContenderName contender={result} />
+                    <ContenderName contender={result} among={tried} />
                   </Cell>
                   <Cell className={NUMBER}>{formatNumber(size.lines)}</Cell>
                   <Cell>
@@ -114,12 +115,12 @@ export function ChangeSize({ results, inUse }: { results: Result[]; inUse?: Cont
               >
                 <div>
                   <h3>
-                    <ContenderName contender={result} inUse={inUse} />
+                    <ContenderName contender={result} among={tried} inUse={inUse} />
                   </h3>
                   <p className="font-medium">{handledBy(result)}</p>
                 </div>
                 <Plot
-                  name={`Bugs that ${result.model} finds, by the size of the change`}
+                  name={`Bugs that ${name(result)} finds, by the size of the change`}
                   x={x}
                   y={y}
                   dots={result.sizes.map(dotOf)}

@@ -69,7 +69,7 @@ Where [Braintrust](braintrust.md) is set up, each model of an evaluation is an e
 
 ## Decide on a release
 
-**Report** begins with two answers: whether what auto review is told now can replace what it was told before, and which model to use. Below them are the numbers of each model and the gravest bugs that were missed. All else is closed until you open it, with a word on what it comes down to: more results, whether the numbers can be trusted, and the background. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them.
+**Report** begins with two answers: whether what auto review is told now can replace what it was told before, and which model to use. Below them are the numbers of each model and the gravest bugs that were missed. All else is closed until you open it, with a word on what it comes down to: more results, whether the numbers can be trusted, and the background. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them. An evaluation that only had [the same bugs in ever larger changes](#how-big-a-change-a-model-can-handle) gives no score, so its report shows how big a change each model can handle.
 
 It compares two evaluations of the same models by the same judge. The newer one is ready when it meets every target:
 

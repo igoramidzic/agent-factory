@@ -67,11 +67,7 @@ describe("the page of auto review", () => {
       "/reviews/all",
     );
     const uses = section("What auto review uses now").getAllByRole("definition").map(said);
-    expect(uses).toEqual([
-      "anthropic:claude-sonnet-5-6low effort",
-      "28 Dec 2026 (2)r3",
-      "Not tried yet",
-    ]);
+    expect(uses).toEqual(["Claude Sonnet 5.6low", "28 Dec 2026 (2)r3", "Not tried yet"]);
   });
 
   it("shows only its own trouble, and what to do about it", async () => {
@@ -349,9 +345,9 @@ describe("the findings", () => {
     await user.click(screen.getByRole("combobox", { name: "What became of it" }));
     await user.click(screen.getByRole("option", { name: "Turned down" }));
     await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.outcome).toBe("rejected"));
-    expect(card.getByTitle("The model that wrote it").textContent).toBe("acme:large");
+    expect(card.getByTitle("The model that wrote it").textContent).toBe("Large");
     await user.click(screen.getByRole("combobox", { name: "Model" }));
-    await user.click(screen.getByRole("option", { name: "acme:small" }));
+    await user.click(screen.getByRole("option", { name: "Small" }));
     await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.model).toBe("acme:small"));
   });
 });
@@ -498,23 +494,23 @@ describe("the feedback", () => {
         .slice(1)
         .map(({ textContent }) => textContent);
     expect(rows()).toEqual([
-      "acme:310 Nov to 20 Dec 2026100" + "70%+20 points30%−20 points0%no change–",
-      "acme:228 Sept to 9 Nov 2026100" + "50%+3, may be chance50%−3, may be chance0%no change–",
+      "310 Nov to 20 Dec 2026100" + "70%+20 points30%−20 points0%no change–",
+      "228 Sept to 9 Nov 2026100" + "50%+3, may be chance50%−3, may be chance0%no change–",
       // Nobody can say what was before the first.
-      "acme:11 Aug to 27 Sept 202610047%53%0%–",
+      "11 Aug to 27 Sept 202610047%53%0%–",
       "Not known30 Jul 202610010%90%0%–",
     ]);
     const change = within(compare).getByText("+20 points");
-    expect(change.getAttribute("title")).toBe("50% with acme:2");
+    expect(change.getAttribute("title")).toBe("50% with 2");
     expect(change.className).toBe(within(compare).getByText("−20 points").className);
     await user.click(screen.getByRole("combobox", { name: "Compare models with" }));
-    await user.click(screen.getByRole("option", { name: "Against acme:1" }));
+    await user.click(screen.getByRole("option", { name: "Against 1" }));
     expect(where()).toBe("/reviews/feedback?against=acme%3A1");
     expect(rows()[0]).toContain("70%+23 points");
     expect(rows()[2]).toContain("47%53%");
     await user.click(screen.getByRole("button", { name: "Severity" }));
     expect(where()).toBe("/reviews/feedback?against=acme%3A1&by=severity");
-    expect(rows()[0]).toContain("acme:3");
+    expect(rows()[0]).toMatch(/^3/);
   });
 
   it.each([
@@ -534,7 +530,7 @@ describe("the feedback", () => {
 
   it.each([
     ["project", { key: "acme/shop" }, "acme/shop", "q=acme%2Fshop"],
-    ["model", { key: "acme:large" }, "acme:large", "model=acme%3Alarge"],
+    ["model", { key: "acme:large" }, "Large", "model=acme%3Alarge"],
     [
       "reviewer",
       { key: "v1", since: "2026-09-01T12:00:00.000Z" },
@@ -579,7 +575,7 @@ describe("the usage of auto review", () => {
     expect(screen.getByText("7 requests, 11 findings").closest("li")!.textContent).toMatch(
       /10 reviews$/,
     );
-    expect(screen.getByText("large").closest("li")!.textContent).toMatch(
+    expect(screen.getByText("Large").closest("li")!.textContent).toMatch(
       /1\.1 findings for each review, half within 3\smin, 909K tokens/,
     );
     await user.click(screen.getByRole("button", { name: "12 weeks" }));

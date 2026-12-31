@@ -141,7 +141,7 @@ function Report({ usage }: { usage: Data }) {
             rows={models.map(({ model, reviews, findings, time, tokens }) => ({
               key: model ?? "",
               label: model ? (
-                <Model model={model} />
+                <Model model={model} among={models.map(({ model }) => model)} />
               ) : (
                 <span className="text-muted-foreground">Not known</span>
               ),

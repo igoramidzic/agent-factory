@@ -1,6 +1,7 @@
 import { PlusIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { CheckRunList, CheckRunRow } from "@af/admin-api";
+import { modelNames } from "@af/core/model-name";
 import { ROW_LINK } from "@/components/code";
 import { Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -12,7 +13,6 @@ import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { checksTitle, partsOf, runWord, tallyOf } from "@/lib/checks";
-import { shortName } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -122,7 +122,8 @@ const Past = ({ runs }: { runs: Json<CheckRunRow>[] }) => (
             <ul className="text-muted-foreground tabular-nums">
               {row.models.map(({ model, tally }) => (
                 <li key={model} className="[overflow-wrap:anywhere]">
-                  {row.models.length > 1 && `${shortName(model)}: `}
+                  {row.models.length > 1 &&
+                    `${modelNames(row.models.map(({ model }) => model)).get(model)}: `}
                   {partsOf(tally)}
                 </li>
               ))}

@@ -75,7 +75,7 @@ export function Matrix({
               {models.map((model) => (
                 <Column
                   key={contenderKey(model)}
-                  className="max-w-36 font-mono text-[0.8125rem] whitespace-normal [overflow-wrap:anywhere]"
+                  className="max-w-36 whitespace-normal [overflow-wrap:anywhere]"
                 >
                   {name(model)}
                 </Column>

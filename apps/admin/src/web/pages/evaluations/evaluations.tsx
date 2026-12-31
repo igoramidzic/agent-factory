@@ -218,7 +218,7 @@ function Scores({ evaluation: { models } }: { evaluation: Evaluation }) {
     <ul className="grid max-w-72 gap-0.5">
       {models.slice(0, NAMED).map((model) => (
         <li key={name(model)} className="flex flex-wrap items-baseline gap-x-4">
-          <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{name(model)}</span>
+          <span className="[overflow-wrap:anywhere]">{name(model)}</span>
           <span className="ml-auto whitespace-nowrap tabular-nums">
             {model.score !== null ? (
               Math.round(model.score)

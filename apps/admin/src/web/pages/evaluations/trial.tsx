@@ -1,6 +1,8 @@
 import { CircleCheckIcon, CircleDashedIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
 import type { TrialDetail } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
+import { Model } from "@/components/chat-bits";
 import { ContenderName, InstructionsLink, Promised, ShareOf } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
@@ -110,9 +112,7 @@ function Trial({ trial }: { trial: Detail }) {
           )}
           {judgeModel && judgeTokens.input > 0 && (
             <Fact label="Judge">
-              <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">
-                {shortName(judgeModel)}
-              </span>
+              <Model model={judgeModel} />
               <span className="block text-muted-foreground">
                 {formatNumber(judgeTokens.input + judgeTokens.output)} tokens
               </span>
@@ -144,7 +144,8 @@ function Trial({ trial }: { trial: Detail }) {
         )}
         {others.length > 0 && (
           <p className="text-warning">
-            {others.join(" and ")} answered in place of this model for a part of the review.
+            {others.map(modelName).join(" and ")} answered in place of this model for a part of the
+            review.
           </p>
         )}
         {changed && (

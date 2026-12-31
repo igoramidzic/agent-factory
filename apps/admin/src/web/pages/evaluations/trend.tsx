@@ -1,4 +1,5 @@
 import type { Contender, PastScore } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { Link } from "react-router";
 import { ChartPanel } from "@/components/chart-panel";
 import { LINK } from "@/components/code";
@@ -13,7 +14,6 @@ import {
   listOf,
   namesOf,
   runsOf,
-  shortName,
   tokensOf,
 } from "@/lib/evaluations";
 import { formatDate, formatNumber, formatShort } from "@/lib/format";
@@ -64,7 +64,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                   {score.name && <p className="text-muted-foreground">{dayOf(score)}</p>}
                 </Cell>
                 <Cell>
-                  <ContenderName contender={score} />
+                  <ContenderName contender={score} among={past} />
                 </Cell>
                 <Cell className={cn(NUMBER, "whitespace-nowrap")}>
                   {Math.round(score.score.value)}
@@ -76,7 +76,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                 <Cell className={NUMBER}>{score.cases}</Cell>
                 <Cell className={NUMBER}>{formatShort(tokensOf(score))}</Cell>
                 <Cell className="text-muted-foreground">
-                  {score.judge && shortName(score.judge)}
+                  {score.judge && modelName(score.judge)}
                 </Cell>
                 <Cell className="min-w-44 text-muted-foreground">{differenceOf(score) || "–"}</Cell>
               </Row>
@@ -95,10 +95,10 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                   className="grid grid-cols-[minmax(0,1fr)] content-between gap-3"
                 >
                   <h3>
-                    <ContenderName contender={mine[0]!} inUse={inUse} />
+                    <ContenderName contender={mine[0]!} among={past} inUse={inUse} />
                   </h3>
                   <Plot
-                    name={`Scores of ${mine[0]!.model} over time`}
+                    name={`Scores of ${name(mine[0]!)} over time`}
                     x={x}
                     y={y}
                     height={128}

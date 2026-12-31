@@ -72,6 +72,13 @@ export interface JudgeTrust {
   };
 }
 
+export interface Coverage {
+  cases: number;
+  of: number;
+  bugs: number;
+  clean: number;
+}
+
 export interface Report {
   /** The evaluation that the report is about. */
   next: Reported;
@@ -101,7 +108,9 @@ export interface Report {
   /** How people took the findings on real requests in the last weeks. Null: there were none. */
   people: { weeks: number; tally: Tally; objections: Feedback["objections"] } | null;
   /** What it was tried on, of all that there is. */
-  covered: { group: CaseGroup; cases: number; of: number; bugs: number; clean: number }[];
+  covered: ({ group: CaseGroup } & Coverage)[];
+  /** The same for the changes that only differ in size. They give no score. */
+  larger: Coverage;
   languages: string[];
 }
 
@@ -240,27 +249,28 @@ function describedBugs(missed: MissedBug[], others: Trial[]): ReportedBug[] {
     );
 }
 
-function coveredBy(trials: Trial[]): Pick<Report, "covered" | "languages"> {
+function coveredBy(trials: Trial[]): Pick<Report, "covered" | "larger" | "languages"> {
   const had = new Set(trials.map(({ caseId }) => caseId));
-  const all = reviewCases().filter(({ size }) => size === null);
-  const mine = all.filter(({ id }) => had.has(id));
+  const all = reviewCases();
+  const coverageOf = (there: typeof all): Coverage => {
+    const tried = there.filter(({ id }) => had.has(id));
+    return {
+      cases: tried.length,
+      of: there.length,
+      bugs: sum(tried.map(({ bugs }) => bugs.length)),
+      clean: tried.filter(({ bugs }) => !bugs.length).length,
+    };
+  };
+  const languages = all
+    .filter(({ id, size }) => size === null && had.has(id))
+    .map(({ codebase }) => codebase.language);
   return {
     covered: CASE_GROUPS.flatMap((group) => {
-      const there = all.filter((test) => test.group === group);
-      const tried = there.filter(({ id }) => had.has(id));
-      return there.length
-        ? [
-            {
-              group,
-              cases: tried.length,
-              of: there.length,
-              bugs: sum(tried.map(({ bugs }) => bugs.length)),
-              clean: tried.filter(({ bugs }) => !bugs.length).length,
-            },
-          ]
-        : [];
+      const there = all.filter((test) => test.size === null && test.group === group);
+      return there.length ? [{ group, ...coverageOf(there) }] : [];
     }),
-    languages: [...new Set(mine.map(({ codebase }) => codebase.language))].sort(),
+    larger: coverageOf(all.filter(({ size }) => size !== null)),
+    languages: [...new Set(languages)].sort(),
   };
 }
 

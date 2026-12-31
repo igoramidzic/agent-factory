@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import type { Standing } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { Setting } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
 import { Page, Panel, Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { useApi, type Json } from "@/lib/api";
-import { shortName, standingOf } from "@/lib/evaluations";
+import { standingOf } from "@/lib/evaluations";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 import { ChangeSize } from "./change-size";
@@ -54,7 +55,7 @@ function Models({ standing }: { standing: Json<Standing> }) {
         <Section
           title="How they compare"
           description={[
-            judge && `Graded by ${shortName(judge)}.`,
+            judge && `Graded by ${modelName(judge)}.`,
             older &&
               `${count(older, "older review")} ${older === 1 ? "is" : "are"} left out, because the tests, the judge or the instructions changed since.`,
           ]

@@ -11,6 +11,7 @@
     "./jira": "./src/jira.ts",
     "./scopes": "./src/scopes.ts",
     "./domain": "./src/domain.ts",
+    "./model-name": "./src/model-name.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/sandbox-contract": "./src/testing/sandbox-contract.ts"
   },

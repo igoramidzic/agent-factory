@@ -17,40 +17,7 @@ export const EFFORT_LABELS: Record<Effort, string> = {
   high: "High",
 };
 
-const WORDS: Record<string, string> = { gpt: "GPT", ai: "AI" };
-
-/** `vertex:claude-sonnet-4-5@20250929` reads as `Claude Sonnet 4.5`. */
-export function modelName(id: string): string {
-  const bare = (id.slice(id.indexOf(":") + 1).split("@")[0] ?? "").split("/").pop() ?? "";
-  const words: string[] = [];
-  for (const part of bare.split(/[-_\s]+/)) {
-    if (!part || /^\d{8}$/.test(part) || part === "latest") continue;
-    const previous = words.at(-1);
-    // Version numbers come split by dashes: 4-5 is 4.5, but a date is dropped above.
-    if (/^\d{1,2}$/.test(part) && previous && /(?:^|-)\d+(?:\.\d+)*$/.test(previous)) {
-      words[words.length - 1] = `${previous}.${part}`;
-    } else if (/^\d/.test(part) && previous === "GPT") {
-      words[words.length - 1] = `GPT-${part}`;
-    } else {
-      const known = WORDS[part.toLowerCase()];
-      words.push(known ?? (/^[a-z]+$/i.test(part) ? part[0]!.toUpperCase() + part.slice(1) : part));
-    }
-  }
-  return words.join(" ") || id;
-}
-
-/** Display names for every ID, with the provider added where two would read the same. */
-export function modelNames(ids: readonly string[]): Map<string, string> {
-  const counts = new Map<string, number>();
-  for (const id of ids) counts.set(modelName(id), (counts.get(modelName(id)) ?? 0) + 1);
-  return new Map(
-    ids.map((id) => {
-      const name = modelName(id);
-      const provider = id.includes(":") ? id.slice(0, id.indexOf(":")) : "";
-      return [id, (counts.get(name) ?? 0) > 1 && provider ? `${name} (${provider})` : name];
-    }),
-  );
-}
+export { modelName, modelNames } from "@af/core/model-name";
 
 export interface Stop {
   model: string;

@@ -14,7 +14,6 @@ export function OptionCard({
   type,
   name,
   label,
-  fullLabel,
   text,
   checked,
   onChange,
@@ -24,8 +23,6 @@ export function OptionCard({
   /** The same for all radio buttons of a group. */
   name: string;
   label: ReactNode;
-  /** For a screen reader, where the label alone could mean two things. */
-  fullLabel?: string;
   text?: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -41,8 +38,7 @@ export function OptionCard({
           name={name}
           checked={checked}
           onChange={(event) => onChange(event.target.checked)}
-          aria-label={fullLabel}
-          aria-labelledby={fullLabel ? undefined : id}
+          aria-labelledby={id}
           aria-describedby={text ? `${id}-text` : undefined}
           className="peer sr-only"
         />

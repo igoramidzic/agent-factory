@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { JobPlan, JobView } from "../../../server/job";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
+import { Model } from "@/components/chat-bits";
 import { RepositoryLink, TEXT_LINK } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { Paged } from "@/components/filters";
@@ -344,7 +345,7 @@ function StartRun({ read }: { read: number }) {
                 <Fact label="Summaries">
                   {data.model ? (
                     <>
-                      Written by <Code>{data.model}</Code>, which costs tokens
+                      Written by <Model model={data.model} />, which costs tokens
                     </>
                   ) : (
                     "None, so no model is called"

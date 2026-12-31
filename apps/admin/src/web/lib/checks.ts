@@ -24,8 +24,9 @@ import type {
   CheckTry,
   ToolRow,
 } from "@af/admin-api";
+import { modelNames } from "@af/core/model-name";
 import type { Json } from "./api";
-import { listOf, shortName } from "./evaluations";
+import { listOf } from "./evaluations";
 import { count, formatNumber } from "./format";
 import type { Word } from "./words";
 
@@ -127,7 +128,7 @@ export const checksTitle = ({
   models,
 }: Pick<Json<CheckRunRow>, "name" | "tests" | "models">): string =>
   name ||
-  `${count(tests, "test chat")} with ${models.length > 2 ? count(models.length, "model") : listOf(models.map(({ model }) => shortName(model)))}`;
+  `${count(tests, "test chat")} with ${models.length > 2 ? count(models.length, "model") : listOf([...modelNames(models.map(({ model }) => model)).values()])}`;
 
 const PARTS: [CellState, string][] = [
   ["broken", "broken"],

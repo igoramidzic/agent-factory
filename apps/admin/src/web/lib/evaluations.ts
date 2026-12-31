@@ -12,6 +12,7 @@ import type {
   TrialStatus,
   Usual,
 } from "@af/admin-api";
+import { modelName, modelNames } from "@af/core/model-name";
 import type { Json } from "./api";
 import { count, formatNumber, formatShare } from "./format";
 
@@ -33,17 +34,16 @@ const and = new Intl.ListFormat("en-GB");
 export const listOf = (names: string[]) => and.format(names);
 
 /**
- * How to call each of these models. Who serves one is named only where two would have the same name,
- * and how much it thinks only where that is all that tells it from another.
+ * How to call each of these models. How much one thinks is said only where that is all that tells it
+ * from another.
  */
 export function namesOf(contenders: Contender[]): (contender: Contender) => string {
-  const shared = (model: string) =>
-    contenders.some((one) => one.model !== model && shortName(one.model) === shortName(model));
+  const names = modelNames(contenders.map(({ model }) => model));
   const several = ({ model, effort }: Contender) =>
     contenders.some((one) => one.model === model && one.effort !== effort);
   return (contender) => {
     const { model, effort } = contender;
-    const name = shared(model) ? model : shortName(model);
+    const name = names.get(model) ?? modelName(model);
     return effort && several(contender) ? `${name} (${effort})` : name;
   };
 }

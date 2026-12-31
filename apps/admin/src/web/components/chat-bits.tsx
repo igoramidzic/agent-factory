@@ -1,6 +1,7 @@
 /** Parts of the chats' pages. */
 
 import type { UsagePeriod } from "@af/admin-api";
+import { modelNames } from "@af/core/model-name";
 import type { Part } from "@/components/bars";
 import type { Json } from "@/lib/api";
 
@@ -33,15 +34,20 @@ export function Person({
   );
 }
 
-/** Where there is little room, the provider stands above the name of the model. */
-export function Model({ model }: { model: string | null }) {
+/** A model by its name. Its ID, which says who serves it, shows on hover. */
+export function Model({
+  model,
+  among = [],
+}: {
+  model: string | null;
+  /** The others beside it. One with the same name is told apart by who serves it. */
+  among?: (string | null)[];
+}) {
   if (!model) return <span className="text-muted-foreground">Default</span>;
-  const name = model.indexOf(":") + 1;
+  const names = modelNames([model, ...among.filter((one) => one !== null)]);
   return (
-    <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">
-      {model.slice(0, name)}
-      <wbr />
-      <span className="sm:whitespace-nowrap">{model.slice(name)}</span>
+    <span title={model} className="[overflow-wrap:anywhere] sm:whitespace-nowrap">
+      {names.get(model)}
     </span>
   );
 }

@@ -23,16 +23,16 @@ const high = { ...OPUS, effort: "high" as const };
 describe("the name of a model", () => {
   it("says no more than it takes to tell it from the others", () => {
     const names = (...models: (typeof OPUS)[]) => models.map(evaluations.namesOf(models));
-    expect(names(OPUS, SONNET)).toEqual(["claude-opus-5-6", "claude-sonnet-5-6"]);
+    expect(names(OPUS, SONNET)).toEqual(["Claude Opus 5.6", "Claude Sonnet 5.6"]);
     expect(names(OPUS, high, SONNET)).toEqual([
-      "claude-opus-5-6 (low)",
-      "claude-opus-5-6 (high)",
-      "claude-sonnet-5-6",
+      "Claude Opus 5.6 (low)",
+      "Claude Opus 5.6 (high)",
+      "Claude Sonnet 5.6",
     ]);
     // The same model can come from two providers.
     expect(names(OPUS, { ...OPUS, model: "vertex:claude-opus-5-6" })).toEqual([
-      "anthropic:claude-opus-5-6",
-      "vertex:claude-opus-5-6",
+      "Claude Opus 5.6 (anthropic)",
+      "Claude Opus 5.6 (vertex)",
     ]);
   });
 
@@ -40,7 +40,7 @@ describe("the name of a model", () => {
     const title = (kind: "reviews" | "judges", ...models: (typeof OPUS)[]) =>
       evaluations.titleOf({ name: "", kind, models });
     expect(title("reviews", OPUS, SONNET, HAIKU)).toBe(
-      "claude-opus-5-6, claude-sonnet-5-6 and claude-haiku-5-5",
+      "Claude Opus 5.6, Claude Sonnet 5.6 and Claude Haiku 5.5",
     );
     expect(title("judges", OPUS, SONNET, HAIKU, high)).toBe("Judges: 4 models");
     expect(evaluations.titleOf({ name: "Mine", kind: "judges", models: [OPUS] })).toBe("Mine");
@@ -56,10 +56,10 @@ describe("what came out of an evaluation", () => {
   it("is one sentence that goes no further than the numbers", () => {
     expect(conclusionOf([])).toBeNull();
     expect(conclusionOf([result(OPUS, { score: null, reviews: 0 })])).toBeNull();
-    expect(conclusionOf([best])).toBe("claude-opus-5-6 scores 88 of 100. It found 12 of 15 bugs.");
+    expect(conclusionOf([best])).toBe("Claude Opus 5.6 scores 88 of 100. It found 12 of 15 bugs.");
     expect(conclusionOf([best, result(SONNET)])).toMatch(/^These are too few pull requests/);
     expect(conclusionOf([best, result(SONNET, { behind: { by: 13.2, tied: false } })])).toBe(
-      "claude-opus-5-6 reviews best. It is 13 points ahead of claude-sonnet-5-6.",
+      "Claude Opus 5.6 reviews best. It is 13 points ahead of Claude Sonnet 5.6.",
     );
   });
 
@@ -67,16 +67,16 @@ describe("what came out of an evaluation", () => {
     // While an evaluation runs, one can have had the easier ones so far.
     const ahead = result(SONNET, { behind: { by: -4, tied: false } });
     expect(conclusionOf([best, ahead])).toBe(
-      "claude-opus-5-6 scores highest, but claude-sonnet-5-6 does better on the pull requests that both have reviewed. The scores are not about the same ones, so they do not say which model is better.",
+      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed. The scores are not about the same ones, so they do not say which model is better.",
     );
     expect(standingOf({ inUse: SONNET, results: [best, ahead] })).toBe(
-      "claude-sonnet-5-6 reviews real requests. claude-opus-5-6 scores higher, but claude-sonnet-5-6 does better on the pull requests that both have reviewed.",
+      "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 scores higher, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed.",
     );
     expect(standingOf({ inUse: OPUS, results: [best, ahead] })).toBe(
-      "claude-opus-5-6 reviews real requests. It has the highest score, but claude-sonnet-5-6 does better on the pull requests that both have reviewed.",
+      "Claude Opus 5.6 reviews real requests. It has the highest score, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed.",
     );
     expect(conclusionOf([best, result(SONNET, { behind: { by: 0.3, tied: false } })])).toBe(
-      "claude-opus-5-6 reviews best. It is less than a point ahead of claude-sonnet-5-6.",
+      "Claude Opus 5.6 reviews best. It is less than a point ahead of Claude Sonnet 5.6.",
     );
   });
 
@@ -85,12 +85,12 @@ describe("what came out of an evaluation", () => {
       result(of, { score: null, bugs: { count: 0, of: 0 }, falseAlarms, ...more });
     const none = "None of the reviewed pull requests has a planted bug, so there is no score.";
     expect(conclusionOf([clean(OPUS, 0), clean(SONNET, 0), clean(HAIKU, 1)])).toBe(
-      `${none} claude-opus-5-6 and claude-sonnet-5-6 raised no false alarms.`,
+      `${none} Claude Opus 5.6 and Claude Sonnet 5.6 raised no false alarms.`,
     );
     // One that came to no result raised none either.
     const empty = clean(OPUS, 0, { reviews: 2, unfinished: 2 });
     expect(conclusionOf([clean(HAIKU, 0.5), empty, clean(SONNET, 2)])).toBe(
-      `${none} claude-haiku-5-5 raised the fewest false alarms.`,
+      `${none} Claude Haiku 5.5 raised the fewest false alarms.`,
     );
   });
 
@@ -98,11 +98,11 @@ describe("what came out of an evaluation", () => {
     const close = (of: typeof OPUS, input: number) =>
       result(of, { behind: { by: 2, tied: true }, tokens: tokens(input) });
     expect(conclusionOf([best, close(SONNET, 30_000), close(HAIKU, 45_000)])).toBe(
-      "claude-opus-5-6 scores highest, but claude-sonnet-5-6 and claude-haiku-5-5 are too close to tell apart on these pull requests. Of these, claude-sonnet-5-6 uses the fewest tokens: 67% less.",
+      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 and Claude Haiku 5.5 are too close to tell apart on these pull requests. Of these, Claude Sonnet 5.6 uses the fewest tokens: 67% less.",
     );
     // A few percent are not worth a word.
     expect(conclusionOf([best, close(SONNET, 85_000)])).toBe(
-      "claude-opus-5-6 scores highest, but claude-sonnet-5-6 is too close to tell apart on these pull requests.",
+      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 is too close to tell apart on these pull requests.",
     );
   });
 
@@ -110,27 +110,27 @@ describe("what came out of an evaluation", () => {
     const stands = (...results: (typeof best)[]) => standingOf({ inUse: SONNET, results });
     expect(standingOf({ inUse: null, results: [best] })).toMatch(/^Auto review has not said yet/);
     expect(stands(best)).toBe(
-      "claude-sonnet-5-6 reviews real requests. It was not tried yet, so nothing can be compared with it.",
+      "Claude Sonnet 5.6 reviews real requests. It was not tried yet, so nothing can be compared with it.",
     );
     expect(stands(best, result(SONNET, { partly: true, cases: 4 }))).toContain(
       "It was only tried on 4 pull requests",
     );
     expect(stands(best, result(SONNET))).toContain("There are too few pull requests");
     expect(stands(best, result(SONNET, { behind: { by: 2, tied: true } }))).toBe(
-      "claude-sonnet-5-6 reviews real requests. claude-opus-5-6 scores higher, but too little to tell them apart.",
+      "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 scores higher, but too little to tell them apart.",
     );
     expect(stands(best, result(SONNET, { behind: { by: 1.2, tied: false } }))).toBe(
-      "claude-sonnet-5-6 reviews real requests. claude-opus-5-6 is 1 point ahead of it.",
+      "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 is 1 point ahead of it.",
     );
     const mine = result(SONNET);
     expect(stands(mine, result(OPUS, { behind: { by: 9, tied: false } }))).toBe(
-      "claude-sonnet-5-6 reviews real requests. No other one that was tried comes close to it.",
+      "Claude Sonnet 5.6 reviews real requests. No other one that was tried comes close to it.",
     );
     expect(stands(mine, result(OPUS, { behind: { by: 1, tied: true } }))).toBe(
-      "claude-sonnet-5-6 reviews real requests. No other one that was tried has a higher score.",
+      "Claude Sonnet 5.6 reviews real requests. No other one that was tried has a higher score.",
     );
     expect(stands(mine, result(OPUS, { partly: true }))).toBe(
-      "claude-sonnet-5-6 reviews real requests. No other one with as many pull requests has a higher score.",
+      "Claude Sonnet 5.6 reviews real requests. No other one with as many pull requests has a higher score.",
     );
   });
 

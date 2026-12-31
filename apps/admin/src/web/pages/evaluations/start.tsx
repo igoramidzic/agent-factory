@@ -1,11 +1,12 @@
 import { PlayIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Contender, Setup } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
-import { estimate, shortName } from "@/lib/evaluations";
+import { estimate } from "@/lib/evaluations";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
 
 /** What is chosen in the form. */
@@ -68,7 +69,7 @@ export function Start({
             )}
           </Line>
         )}
-        {judge && <Line label="Judge">{shortName(judge)}</Line>}
+        {judge && <Line label="Judge">{modelName(judge)}</Line>}
         <Line label="Token limit">
           {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}
         </Line>

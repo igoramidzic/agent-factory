@@ -149,7 +149,7 @@ function Report({ data }: { data: Data }) {
               const { count: failed, of } = failedOf(model);
               return {
                 key: model.model ?? "",
-                label: <Model model={model.model} />,
+                label: <Model model={model.model} among={models.map(({ model }) => model)} />,
                 hint:
                   model.total.half === null
                     ? count(of, "answer")

@@ -61,10 +61,10 @@ describe("the runs of test chats", () => {
     });
     await screen.findByRole("link", { name: "Before the change" });
     // Without a name of its own it is called after what is in it.
-    const worst = said(rowOf("2 test chats with fast and slow"));
+    const worst = said(rowOf("2 test chats with Fast and Slow"));
     expect(worst).toContain("1 broken");
-    expect(worst).toContain("fast: 1 broken, 1 work");
-    expect(worst).toContain("slow: 1 unsteady, 1 left out");
+    expect(worst).toContain("Fast: 1 broken, 1 work");
+    expect(worst).toContain("Slow: 1 unsteady, 1 left out");
     expect(said(rowOf("Before the change"))).toMatch(/Everything works.*2 work.*1\.3M/);
     expect(said(rowOf("Odd"))).toContain("Not all held");
     // What still goes on stands above them, with how far it is.
@@ -115,7 +115,7 @@ describe("a new run", () => {
       "/checks/r7": checkDetail({ id: "r7", name: "Mine" }),
     });
     expect(await screen.findByText("3 test chats with 1 model")).toBeTruthy();
-    await user.click(screen.getByRole("checkbox", { name: SLOW }));
+    await user.click(screen.getByRole("checkbox", { name: "Slow" }));
     await user.click(button("The test chats of Reading code"));
     expect(screen.getByText(/It needs a sandbox\./)).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: /^Finds the place/ }));
@@ -156,7 +156,7 @@ describe("a new run", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Jira" }));
     await user.click(screen.getByRole("checkbox", { name: "Reading code" }));
     expect(screen.getByText("Choose at least one test chat.")).toBeTruthy();
-    await user.click(screen.getByRole("checkbox", { name: new RegExp(FAST) }));
+    await user.click(screen.getByRole("checkbox", { name: /^Fast/ }));
     expect(screen.getByText("Choose at least one model.")).toBeTruthy();
     expect(button("Start").hasAttribute("disabled")).toBe(true);
   });
@@ -167,7 +167,9 @@ describe("a new run", () => {
       "POST /checks": new Failure(409, { message: "One of them is not there any more." }),
     });
     expect(await screen.findByText("2 test chats with 1 model")).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: SLOW }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "Slow" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
     expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Before the change");
     await user.click(button("Start"));
     expect(await screen.findByText("One of them is not there any more.")).toBeTruthy();

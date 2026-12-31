@@ -214,7 +214,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
           rows={models.map((entry) => ({
             ...entry,
             key: entry.model ?? "",
-            label: <Model model={entry.model} />,
+            label: <Model model={entry.model} among={models.map(({ model }) => model)} />,
             hint: count(entry.people, "person", "people"),
           }))}
           below="By the model that a chat uses now."

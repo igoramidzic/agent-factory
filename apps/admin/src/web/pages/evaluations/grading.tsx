@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { GradedFinding, Grading, Listed } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { LINK } from "@/components/code";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -8,7 +9,6 @@ import { Stat, Stats } from "@/components/stat";
 import { Button } from "@/components/ui/button";
 import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
-import { shortName } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -48,7 +48,7 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
           label="Judge in use"
           value={
             <span className="font-mono text-sm font-medium [overflow-wrap:anywhere]">
-              {inUse ? shortName(inUse) : "None yet"}
+              {inUse ? modelName(inUse) : "None yet"}
             </span>
           }
           hint={inUse ? "of the newest evaluation" : undefined}
@@ -154,7 +154,7 @@ function Findings({ open }: { open: number }) {
                   </Link>
                   , said by{" "}
                   <Link to={to.trial(row.trial)} className={LINK}>
-                    {shortName(row.model)}
+                    {modelName(row.model)}
                   </Link>
                 </GradedFindingCard>
               ))}

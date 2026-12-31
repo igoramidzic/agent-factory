@@ -1,6 +1,7 @@
 import { FileTextIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
 import type { EvaluationDetail } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { InstructionsLink, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
@@ -9,15 +10,7 @@ import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import {
-  conclusionOf,
-  countsOf,
-  leftOf,
-  modelsOf,
-  shortName,
-  sizeOf,
-  titleOf,
-} from "@/lib/evaluations";
+import { conclusionOf, countsOf, leftOf, modelsOf, sizeOf, titleOf } from "@/lib/evaluations";
 import { formatMinutes, formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { evaluationWord } from "@/lib/words";
@@ -151,7 +144,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
             <Fact label="Instructions of the judge">
               <Versions versions={instructions.judge} />
             </Fact>
-            {judge && <Fact label="Judge">{shortName(judge)}</Fact>}
+            {judge && <Fact label="Judge">{modelName(judge)}</Fact>}
             <Fact label="Tokens">
               {formatShort(used)}
               {byJudge > 0 && `, ${formatShort(byJudge)} for the judge`}

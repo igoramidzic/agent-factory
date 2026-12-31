@@ -266,6 +266,9 @@ describe("which model to use", () => {
     expect(why(both, { finished: false })).toBe("running");
     expect(why(both, { mixed: true })).toBe("mixed");
     expect(why(reviews(20))).toBe("alone");
+    // Two were tried, but one of them came to nothing.
+    const failed = trial({ ...TWO, status: "failed" });
+    expect(why([...reviews(20), failed])).toBe("unscored");
     expect(why([...reviews(3, () => ({}), ONE), ...reviews(3, () => ({}), TWO)])).toBe("few");
   });
 });

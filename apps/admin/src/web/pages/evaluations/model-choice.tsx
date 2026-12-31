@@ -1,5 +1,7 @@
 import { useId } from "react";
 import type { Contender, Setup } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
+import { Model } from "@/components/chat-bits";
 import { cardGrid, OptionCard } from "@/components/option-cards";
 import type { Json } from "@/lib/api";
 import { contenderKey, shortName } from "@/lib/evaluations";
@@ -13,10 +15,6 @@ const providerOf = (model: string) => model.slice(0, -shortName(model).length).r
 /** How much a model thinks unless somebody says otherwise: as much as the one that is used now. */
 const usualEffort = ({ inUse, efforts }: Json<Setup>): Effort =>
   inUse?.effort ?? efforts[Math.floor((efforts.length - 1) / 2)]!;
-
-const ModelName = ({ model }: { model: string }) => (
-  <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{shortName(model)}</span>
-);
 
 /** The models as cards. Whoever is chosen also says how much it thinks. */
 export function ModelChoice({
@@ -62,8 +60,7 @@ export function ModelChoice({
             key={model}
             type={one ? "radio" : "checkbox"}
             name={id}
-            label={<ModelName model={model} />}
-            fullLabel={model}
+            label={<Model model={model} />}
             text={[providerOf(model), mode === "compare" && inUse?.model === model && "in use"]
               .filter(Boolean)
               .join(", ")}
@@ -73,7 +70,7 @@ export function ModelChoice({
             {!judging && mine.length > 0 && (
               <div
                 role="group"
-                aria-label={`Effort of ${model}`}
+                aria-label={`Effort of ${modelName(model)}`}
                 className="mx-4 mb-4 grid auto-cols-fr grid-flow-col bg-muted p-[3px]"
               >
                 {efforts.map((effort) => {
@@ -120,8 +117,7 @@ export function JudgeChoice({
           key={model}
           type="radio"
           name={id}
-          label={<ModelName model={model} />}
-          fullLabel={model}
+          label={<Model model={model} />}
           text={[providerOf(model), model === setup.judge && "the usual judge"]
             .filter(Boolean)
             .join(", ")}

@@ -17,8 +17,17 @@ import type {
   ReportedBug,
   Share,
 } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import type { Json } from "./api";
-import { contenderKey, listOf, namesOf, titleOf, tokensOf } from "./evaluations";
+import {
+  contenderKey,
+  handledBy,
+  handledIn,
+  listOf,
+  namesOf,
+  titleOf,
+  tokensOf,
+} from "./evaluations";
 import {
   count,
   formatDate,
@@ -197,7 +206,7 @@ function releaseIn(report: Data, nameOf: NameOf): Decision {
       tone: "quiet",
       text: [UNKNOWN[release.unknown!]],
     };
-  const model = code(namesOf(next.models)(release.contender!));
+  const model = namesOf(next.models)(release.contender!);
   const compared = `Compared with the ${versionOf(current!, nameOf)}, on ${count(release.cases, "pull request")} that both reviewed with ${model}.`;
   const same = toldAlike(report)
     ? ["Both evaluations ran with the same instructions, so they compare a version with itself."]
@@ -236,6 +245,9 @@ function releaseIn(report: Data, nameOf: NameOf): Decision {
 const NO_CHOICE: Record<Choice["why"], string> = {
   running: "Not all reviews are there yet.",
   alone: "Only one model was tried, so there is none to compare it with.",
+  sizes:
+    "This evaluation only had the same bugs in ever larger changes, which give no score. To choose a model, compare them on the other pull requests, too.",
+  unscored: "Fewer than two of the models have a score, so there is nothing to compare.",
   few: "The models have too few pull requests in common. It takes at least five.",
   mixed:
     "The instructions of auto review changed while this ran, so not all models were told the same. Run it again.",
@@ -257,28 +269,27 @@ function choiceIn({ choice, results, next }: Data): Decision {
   const text = [
     why === "best"
       ? `It reviews clearly better than ${results.length > 2 ? "all others that were tried" : "the other one"}.`
-      : `Nothing tells it apart from ${listOf(others.map((one) => code(name(one))))} in how well it reviews.`,
+      : `Nothing tells it apart from ${listOf(others.map((one) => name(one)))} in how well it reviews.`,
   ];
   if (verdict === "keep") {
     if (why === "frugal") text.push("No other model as good as this uses much fewer tokens.");
-    return { question, answer: `Keep ${code(name(model))}`, text };
+    return { question, answer: `Keep ${name(model)}`, text };
   }
   if (why === "frugal") {
     const most = others.reduce((a, b) => (usedBy(a) > usedBy(b) ? a : b));
     const saved = percent(100 * (1 - usedBy(model) / usedBy(most)));
-    text.push(`It uses ${saved} fewer tokens than ${code(name(most))}.`);
+    text.push(`It uses ${saved} fewer tokens than ${name(most)}.`);
   }
   if (verdict === "switch") {
-    if (inUse && !isIn(level, inUse))
-      text.push(`${code(name(inUse))}, which is in use now, does worse.`);
-    return { question, answer: `Switch to ${code(name(model))}`, text };
+    if (inUse && !isIn(level, inUse)) text.push(`${name(inUse)}, which is in use now, does worse.`);
+    return { question, answer: `Switch to ${name(model)}`, text };
   }
   text.push(
     inUse
-      ? `${code(name(inUse))} is in use now and was not tried.`
+      ? `${name(inUse)} is in use now and was not tried.`
       : "Auto review has not said which model it uses now.",
   );
-  return { question, answer: `Use ${code(name(model))}`, text };
+  return { question, answer: `Use ${name(model)}`, text };
 }
 
 const RESULTS: Record<NonNullable<Check["state"]>, ReportCell> = {
@@ -330,7 +341,7 @@ function modelsTable(results: Result[]): ReportTable {
     rows: results.map((result) => {
       const { score, bugs, falseAlarms, reviews, seconds } = result;
       return [
-        code(name(result)),
+        name(result),
         score ? String(Math.round(score.value)) : "–",
         barOf(bugs),
         reviews ? MEASURES.falseAlarms.format(10 * falseAlarms) : "–",
@@ -339,6 +350,27 @@ function modelsTable(results: Result[]): ReportTable {
         reviews ? formatDuration(1000 * seconds) : "–",
       ];
     }),
+  };
+}
+
+/** The same bugs in ever larger changes: how far each model goes on finding them. */
+function sizesTable(results: Result[]): ReportTable {
+  const name = namesOf(results);
+  const foundIn = ({ bugs, lines }: Result["sizes"][number]) =>
+    barOf(bugs, `${shareOf(bugs)} in ${count(lines, "line")}`);
+  return {
+    columns: [
+      { label: "Model" },
+      { label: "It can handle" },
+      { label: "Found in the smallest", number: true },
+      { label: "In the largest", number: true },
+    ],
+    rows: results.map((result) => [
+      name(result),
+      result.handles ? handledIn(result.handles) : handledBy(result),
+      foundIn(result.sizes[0]!),
+      result.sizes.length > 1 ? foundIn(result.sizes.at(-1)!) : "–",
+    ]),
   };
 }
 
@@ -469,7 +501,7 @@ function failuresIn({ shortfalls, obstacles, next }: Data): ReportPart[] {
             table: {
               columns: [{ label: "Model" }, { label: "Why" }, { label: "Reviews", number: true }],
               rows: shortfalls.map((one) => [
-                code(name(one)),
+                name(one),
                 SHORTFALLS[one.reason].label,
                 formatNumber(one.reviews),
               ]),
@@ -501,7 +533,7 @@ function trustIn({ judge: { model, contestant, tested, sample } }: Data): Report
   const shown = ({ count, of }: Share) => formatShare(count, of);
   return [
     textOf(
-      `${code(model)} is the judge. It compares each finding with the known bugs, and does not know which model wrote it.`,
+      `${modelName(model)} is the judge. It compares each finding with the known bugs, and does not know which model wrote it.`,
     ),
     {
       list: [
@@ -554,7 +586,9 @@ function peopleIn({ people }: Data): ReportPart[] {
   ];
 }
 
-function coverageIn({ covered, languages }: Data): ReportPart[] {
+const LARGER = "The same bugs in ever larger changes";
+
+function coverageIn({ covered, larger, languages }: Data): ReportPart[] {
   return [
     {
       table: {
@@ -565,12 +599,17 @@ function coverageIn({ covered, languages }: Data): ReportPart[] {
           { label: "Without a bug", number: true },
           { label: "What they are" },
         ],
-        rows: covered.map(({ group, cases, of, bugs, clean }) => [
-          CASE_GROUPS[group].label,
+        rows: [
+          ...covered.map(({ group, ...rest }) => ({ ...CASE_GROUPS[group], ...rest })),
+          ...(larger.cases
+            ? [{ label: LARGER, text: "They only differ in size, and give no score.", ...larger }]
+            : []),
+        ].map(({ label, text, cases, of, bugs, clean }) => [
+          label,
           cases === of ? formatNumber(cases) : `${formatNumber(cases)} of ${formatNumber(of)}`,
           cases ? formatNumber(bugs) : "–",
           cases ? formatNumber(clean) : "–",
-          CASE_GROUPS[group].text,
+          text,
         ]),
       },
     },
@@ -631,7 +670,7 @@ function certaintyIn({ next, release, results }: Data): ReportPart[] {
                 results.flatMap((result) =>
                   result.score
                     ? [
-                        `${code(name(result))} ${Math.round(result.score.low)} to ${Math.round(result.score.high)}`,
+                        `${name(result)} ${Math.round(result.score.low)} to ${Math.round(result.score.high)}`,
                       ]
                     : [],
                 ),
@@ -660,10 +699,12 @@ function settingsIn({ next, current }: Data, nameOf: NameOf): ReportTable {
       row("Instructions of the judge", told("judge")),
       row("Models", ({ models }) =>
         models
-          .map(({ model, effort }) => `${code(model)}${effort ? ` with ${effort} effort` : ""}`)
+          .map(
+            ({ model, effort }) => `${modelName(model)}${effort ? ` with ${effort} effort` : ""}`,
+          )
           .join(", "),
       ),
-      row("Judge", ({ judge }) => (judge ? code(judge) : "–")),
+      row("Judge", ({ judge }) => (judge ? modelName(judge) : "–")),
       row("Pull requests", ({ cases }) => formatNumber(cases)),
       row("Tries for each", ({ repeats }) => formatNumber(repeats)),
       row("Tokens used", ({ used }) => formatShort(used)),
@@ -697,7 +738,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
     pair?.next ??
     results.find((result) => !!subject && contenderKey(result) === contenderKey(subject));
   const before = pair?.current;
-  const it = subject && code(namesOf(next.models)(subject));
+  const it = subject && namesOf(next.models)(subject);
   const about = `Reviews with ${it}${before ? `, on the ${count(release.cases, "pull request")} that both versions have reviewed` : ""}.`;
   const reviewed = results.filter(({ reviews }) => reviews);
   const models = reviewed.length ? [{ table: modelsTable(reviewed) }] : [];
@@ -707,7 +748,20 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
     (sum, list) => sum + (list?.length ?? 0),
     0,
   );
-  const bugs = covered.reduce((sum, { bugs }) => sum + bugs, 0);
+  const bugs = covered.reduce((sum, { bugs }) => sum + bugs, report.larger.bugs);
+  const grown = results.filter(({ sizes }) => sizes.length);
+  const sizes = grown.length
+    ? [
+        {
+          title: "How big a change they can handle",
+          brief: count(grown.length, "model"),
+          parts: [
+            textOf("The same bugs each time, in a change that gets larger."),
+            { table: sizesTable(grown) },
+          ],
+        },
+      ]
+    : [];
   return {
     title: `Auto review report: ${versionOf(next, nameOf)}`,
     about: [
@@ -725,7 +779,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
           ]
         : models.length
           ? [{ title: "The models", parts: models }]
-          : []),
+          : sizes),
       ...(mine?.reviews && it
         ? [
             missed.length
@@ -798,6 +852,8 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
                 },
               ]
             : []),
+          // Where there is nothing else to show, they are on the first page.
+          ...(pair || models.length ? sizes : []),
           {
             title: "Reviews that failed",
             brief: failed + without ? count(failed + without, "review") : "None",

@@ -96,7 +96,9 @@ function Run({ run }: { run: Detail }) {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <State word={CELL_WORDS[state]} />
                     {newly && <span className="font-medium">Worked in the run before</span>}
-                    {models.length > 1 && <Model model={model} />}
+                    {models.length > 1 && (
+                      <Model model={model} among={models.map(({ model }) => model)} />
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                     <h3 className="font-medium [overflow-wrap:anywhere]">{title}</h3>
@@ -144,7 +146,7 @@ function AllTests({ rows, models }: Pick<Detail, "rows" | "models">) {
               <Column>Test chat</Column>
               {models.map(({ model }) => (
                 <Column key={model} className="max-w-48 whitespace-normal">
-                  <Model model={model} />
+                  <Model model={model} among={models.map(({ model }) => model)} />
                 </Column>
               ))}
             </Row>

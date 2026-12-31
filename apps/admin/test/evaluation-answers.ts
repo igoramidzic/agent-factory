@@ -616,6 +616,7 @@ export const report = (more: Partial<Json<Report>> = {}): Json<Report> => {
       { group: "standard", cases: 10, of: 59, bugs: 15, clean: 2 },
       { group: "infrastructure", cases: 0, of: 12, bugs: 0, clean: 0 },
     ],
+    larger: { cases: 0, of: 12, bugs: 0, clean: 0 },
     languages: ["Go", "TypeScript"],
     ...more,
   };

@@ -302,6 +302,30 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
     );
   });
 
+  it("tells what ever larger changes said, which give no score", async () => {
+    const { pool, report } = await setup();
+    await evaluationWith(
+      pool,
+      ["test:small", "test:large"].flatMap((model) =>
+        [SMALL, BIG].map((test) => ({ model, test, found: test.bugs.length })),
+      ),
+    );
+    const { choice, results, covered, larger } = (await report()).report!;
+    // Two were tried. That is not why nobody can choose one.
+    expect(choice).toMatchObject({ verdict: "unknown", why: "sizes", model: null });
+    expect(results.map(({ score, sizes }) => [score, sizes.length])).toEqual([
+      [null, 2],
+      [null, 2],
+    ]);
+    expect(covered.every(({ cases }) => cases === 0)).toBe(true);
+    expect(larger).toEqual({
+      cases: 2,
+      of: reviewCases().filter(({ size }) => size !== null).length,
+      bugs: SMALL.bugs.length + BIG.bugs.length,
+      clean: 0,
+    });
+  });
+
   it("is not there before the first evaluation", async () => {
     const { report } = await setup();
     expect(await report()).toEqual({ evaluations: [], report: null });

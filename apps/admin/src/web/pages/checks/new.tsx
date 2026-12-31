@@ -111,7 +111,7 @@ function Form({
                     onCheckedChange={(on) => toggle(model, on === true)}
                   />
                   <span>
-                    <Model model={model} />
+                    <Model model={model} among={all} />
                     {model === usual && (
                       <span className="block text-muted-foreground">Chats begin with it</span>
                     )}

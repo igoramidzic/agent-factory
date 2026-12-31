@@ -65,7 +65,7 @@ describe("the activity of the chats", () => {
     expect(lost).toContain("Lost its process");
     expect(lost).toContain("begun 2 times, because its process went away");
     const command = screen.getByText("Sam").closest("tr")!.textContent;
-    expect(command).toMatch(/Working.*Sam a subagent.*Running a command.*openai:gpt-6.*1\smin/);
+    expect(command).toMatch(/Working.*Sam a subagent.*Running a command.*GPT-6.*1\smin/);
   });
 
   it("says that nothing goes on", async () => {
@@ -151,7 +151,7 @@ describe("the failures of the chats", () => {
     expect(screen.getByText("new")).toBeTruthy();
     expect(screen.getByText(/^900 commands in all/).textContent).toMatch(/within 900\sms, and/);
     expect(screen.getByText("Refused").closest("li")!.textContent).toMatch(/1$/);
-    expect(screen.getByText("gpt-6").closest("li")!.textContent).toMatch(
+    expect(screen.getByText("GPT-6").closest("li")!.textContent).toMatch(
       /8 answers, half within 2\smin25%$/,
     );
     expect(await lastDay(user, "Answers that failed")).toBe(

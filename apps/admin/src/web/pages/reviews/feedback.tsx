@@ -7,6 +7,7 @@ import type {
   Severity,
   Tally,
 } from "@af/admin-api";
+import { modelName, modelNames } from "@af/core/model-name";
 import { Link } from "react-router";
 import { Bars, ShareBar, type Part as BarPart } from "@/components/bars";
 import { ShareChange } from "@/components/change";
@@ -88,7 +89,7 @@ export function FeedbackPage() {
             name="model"
             label="Model"
             all="Any model"
-            options={models.map((value) => ({ value, label: value }))}
+            options={[...modelNames(models)].map(([value, label]) => ({ value, label }))}
           />
           <Pick
             filters={filters}
@@ -374,11 +375,20 @@ function Trends({ periods, unit }: { periods: Period[]; unit: TimeUnit }) {
   );
 }
 
-function SegmentName({ by, segment: { key, since } }: { by: SegmentBy; segment: Segment }) {
+function SegmentName({
+  by,
+  segment: { key, since },
+  among,
+}: {
+  by: SegmentBy;
+  segment: Segment;
+  /** The others beside it. */
+  among: Segment[];
+}) {
   if (key === null) return <span className="text-muted-foreground">Not known</span>;
   if (by === "severity") return <SeverityMark severity={key as Severity} />;
   if (by === "project") return <Slug>{key}</Slug>;
-  if (by === "model") return <Model model={key} />;
+  if (by === "model") return <Model model={key} among={among.map(({ key }) => key)} />;
   return <Version since={since} />;
 }
 
@@ -397,6 +407,7 @@ function Segments({
 }) {
   const { filter } = SEGMENTS.find(({ value }) => value === by)!;
   const models = by === "model" ? rows.filter(({ key }) => key !== null) : [];
+  const names = modelNames(models.map(({ key }) => key!));
   const against = models.find(({ key }) => key === filters.get("against"));
   /** The model that one is compared with. The latest is first. */
   const other = (segment: Segment) => {
@@ -428,7 +439,10 @@ function Segments({
               name="against"
               label="Compare models with"
               all="Against the one before"
-              options={models.map(({ key }) => ({ value: key!, label: `Against ${key}` }))}
+              options={models.map(({ key }) => ({
+                value: key!,
+                label: `Against ${names.get(key!)}`,
+              }))}
             />
           )}
           <Choice
@@ -460,14 +474,14 @@ function Segments({
               <Row key={segment.key ?? ""}>
                 <Cell>
                   {segment.key === null || filters.get(filter) === segment.key ? (
-                    <SegmentName by={by} segment={segment} />
+                    <SegmentName by={by} segment={segment} among={rows} />
                   ) : (
                     <button
                       type="button"
                       onClick={() => filters.set({ [filter]: segment.key! })}
                       className={cn(LINK, "cursor-pointer text-left")}
                     >
-                      <SegmentName by={by} segment={segment} />
+                      <SegmentName by={by} segment={segment} among={rows} />
                     </button>
                   )}
                   {by === "model" && (
@@ -528,7 +542,7 @@ function Against({ measure, now, other }: { measure: Measure; now: Segment; othe
   const by = `${points > 0 ? "+" : "−"}${Math.abs(points)}`;
   return (
     <span
-      title={`${formatShare(past.count, past.of)} with ${other.key}`}
+      title={`${formatShare(past.count, past.of)} with ${modelName(other.key!)}`}
       className={cn(
         "block",
         clear ? TONES[points > 0 === (better === "up") ? "good" : "bad"] : "text-muted-foreground",

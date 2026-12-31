@@ -13,6 +13,7 @@ import {
   reported,
   result,
   share,
+  size,
   SONNET,
   versions,
 } from "./evaluation-answers";
@@ -60,7 +61,7 @@ describe("whether a version can be released", () => {
       tone: "good",
       text: [
         "It reaches every target.",
-        "Compared with the instructions of 20 Dec 2026, on 10 pull requests that both reviewed with `claude-sonnet-5-6`.",
+        "Compared with the instructions of 20 Dec 2026, on 10 pull requests that both reviewed with Claude Sonnet 5.6.",
       ],
     });
   });
@@ -159,27 +160,27 @@ describe("which model should review", () => {
 
   it("is the one in use, if it is the best or uses the fewest tokens of the best", () => {
     expect(say({ verdict: "keep", why: "best", level: [SONNET] })).toEqual([
-      "Keep `claude-sonnet-5-6`",
+      "Keep Claude Sonnet 5.6",
       "It reviews clearly better than all others that were tried.",
     ]);
     expect(say({ verdict: "keep", why: "frugal", level: [OPUS, SONNET] })).toEqual([
-      "Keep `claude-sonnet-5-6`",
-      "Nothing tells it apart from `claude-opus-5-6` in how well it reviews.",
+      "Keep Claude Sonnet 5.6",
+      "Nothing tells it apart from Claude Opus 5.6 in how well it reviews.",
       "No other model as good as this uses much fewer tokens.",
     ]);
   });
 
   it("is another one, with what the switch brings", () => {
     expect(say({ verdict: "switch", why: "best", model: OPUS, level: [OPUS] })).toEqual([
-      "Switch to `claude-opus-5-6`",
+      "Switch to Claude Opus 5.6",
       "It reviews clearly better than all others that were tried.",
-      "`claude-sonnet-5-6`, which is in use now, does worse.",
+      "Claude Sonnet 5.6, which is in use now, does worse.",
     ]);
     const level = [OPUS, SONNET, HAIKU];
     expect(say({ verdict: "switch", why: "frugal", model: HAIKU, level })).toEqual([
-      "Switch to `claude-haiku-5-5`",
-      "Nothing tells it apart from `claude-opus-5-6` and `claude-sonnet-5-6` in how well it reviews.",
-      "It uses 75% fewer tokens than `claude-opus-5-6`.",
+      "Switch to Claude Haiku 5.5",
+      "Nothing tells it apart from Claude Opus 5.6 and Claude Sonnet 5.6 in how well it reviews.",
+      "It uses 75% fewer tokens than Claude Opus 5.6.",
     ]);
   });
 
@@ -187,12 +188,12 @@ describe("which model should review", () => {
     const other: Contender = { model: "google:gemini-4-hydrogen", effort: "medium" };
     const use = (inUse: Contender | null) =>
       say({ verdict: "use", why: "best", model: OPUS, level: [OPUS], inUse }).at(-1);
-    expect(use(other)).toBe("`gemini-4-hydrogen` is in use now and was not tried.");
+    expect(use(other)).toBe("Gemini 4 Hydrogen is in use now and was not tried.");
     expect(use(null)).toBe("Auto review has not said which model it uses now.");
   });
 
   it("cannot be said without something to compare", () => {
-    for (const why of ["running", "alone", "few", "mixed"] as const) {
+    for (const why of ["running", "alone", "sizes", "unscored", "few", "mixed"] as const) {
       const [answer, text] = say({ verdict: "unknown", why, model: null });
       expect(answer).toBe("Cannot be said");
       expect(text).toMatch(/\.$/);
@@ -214,7 +215,7 @@ describe("the bugs that it missed", () => {
 
   it("are on the first page, the gravest three of them", () => {
     expect(section(SERIOUS, { missed: many })).toEqual([
-      "`claude-sonnet-5-6` never found 5 bugs. These are the gravest.",
+      "Claude Sonnet 5.6 never found 5 bugs. These are the gravest.",
       "Severity | Bug | Pull request | Found by another review",
       "High | Bug 0 | Add the tax | Yes",
       "High | Bug 1 | Add the tax | No",
@@ -223,14 +224,14 @@ describe("the bugs that it missed", () => {
     expect(section("All bugs that it missed", { missed: many })).toHaveLength(7);
     // Without another version it is another model that found one.
     expect(section(SERIOUS, { missed: many.slice(0, 2), pair: null }).slice(0, 2)).toEqual([
-      "`claude-sonnet-5-6` never found these.",
+      "Claude Sonnet 5.6 never found these.",
       "Severity | Bug | Pull request | Found by another model",
     ]);
   });
 
   it("can be none", () => {
     expect(section("Bugs that it missed", { missed: [] })).toEqual([
-      "`claude-sonnet-5-6` found every planted bug at least once.",
+      "Claude Sonnet 5.6 found every planted bug at least once.",
     ]);
   });
 });
@@ -256,10 +257,10 @@ describe("the first report of all", () => {
     expect(linesOf(alone.summary[0]!.parts)).toEqual([
       "Model | Score | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review | Time for a review",
       expect.stringMatching(
-        /^`claude-opus-5-6` \| \d+ \| 96% \(43 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
+        /^Claude Opus 5\.6 \| \d+ \| 96% \(43 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
       ),
       expect.stringMatching(
-        /^`claude-sonnet-5-6` \| \d+ \| 91% \(41 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
+        /^Claude Sonnet 5\.6 \| \d+ \| 91% \(41 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
       ),
     ]);
     const titles = sectionsOf(alone).map(({ title }) => title);
@@ -319,7 +320,7 @@ describe("the details", () => {
     const before = result(SONNET, { groups: [group("standard")] });
     const pair = { current: before, next: now };
     expect(section("By kind of pull request", { pair })).toEqual([
-      "Reviews with `claude-sonnet-5-6`, on the 10 pull requests that both versions have reviewed.",
+      "Reviews with Claude Sonnet 5.6, on the 10 pull requests that both versions have reviewed.",
       "Kind | Pull requests | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review",
       "Standard | 10 | 93%, was 80% | 2 | 0% | 32K",
       "Large | 1 | – | 10 | 0% | 32K",
@@ -370,7 +371,7 @@ describe("the details", () => {
     ).toEqual([
       "These came to no result because of the model. They count as if it had found nothing.",
       "Model | Why | Reviews",
-      expect.stringMatching(/^`claude-sonnet-5-6` \| .+ \| 3$/),
+      expect.stringMatching(/^Claude Sonnet 5\.6 \| .+ \| 3$/),
       "Something else kept these from a result. They say nothing about the models and do not count.",
       "Why | Reviews",
       expect.stringMatching(/ \| 2$/),
@@ -383,7 +384,7 @@ describe("the details", () => {
       section("Who graded the findings", { judge: { ...judge, ...more } });
     const tested = judgeResult(OPUS.model, { right: share(90, 100), wrong: share(60, 80) });
     expect(trust({ tested })).toEqual([
-      "`anthropic:claude-opus-5-6` is the judge. It compares each finding with the known bugs, and does not know which model wrote it.",
+      "Claude Opus 5.6 is the judge. It compares each finding with the known bugs, and does not know which model wrote it.",
       "It was tried on 180 findings whose grade is known. It recognised 90% of the right ones and saw through 75% of the wrong ones.",
       "People checked 10 of 20 grades that were picked at random, and agreed with 9 of them.",
       "It also graded its own findings, for it is one of the models here. That can favour it.",
@@ -457,7 +458,58 @@ describe("the details", () => {
     const checks = release.checks.map((check) => ({ ...check, chance: 0 }));
     const rest = section("What can be chance", { release: { ...release, checks } });
     expect(rest).toHaveLength(3);
-    expect(rest.at(-1)).toMatch(/lie in these ranges: `claude-opus-5-6` \d+ to \d+ and `claude-s/);
+    expect(rest.at(-1)).toMatch(/lie in these ranges: Claude Opus 5\.6 \d+ to \d+ and Claude S/);
+  });
+});
+
+describe("an evaluation of ever larger changes", () => {
+  const SIZES = "How big a change they can handle";
+  const grown = [
+    result(OPUS, {
+      reviews: 0,
+      score: null,
+      sizes: [size(0, 120, 6), size(8, 8400, 6)],
+      handles: { lines: 8400, all: true },
+    }),
+    result(SONNET, { reviews: 0, score: null, sizes: [size(0, 120, 6)], handles: null }),
+  ];
+  const larger = { cases: 2, of: 6, bugs: 12, clean: 0 };
+
+  it("shows on the first page what each model can handle", () => {
+    const document = documentOf(
+      report({
+        pair: null,
+        current: null,
+        missed: [],
+        results: grown,
+        covered: [{ group: "standard", cases: 0, of: 59, bugs: 0, clean: 0 }],
+        larger,
+        release: { ...release, verdict: "unknown", unknown: "no_current", checks: [] },
+        choice: { ...choice, verdict: "unknown", why: "sizes", model: null },
+        next: reported({ cases: 2 }),
+      }),
+    );
+    expect(document.decisions[1]!.text[0]).toMatch(/^This evaluation only had the same bugs/);
+    expect(document.summary.map(({ title }) => title)).toEqual([SIZES]);
+    const [, , ...rows] = linesOf(document.summary[0]!.parts);
+    expect(rows).toEqual([
+      expect.stringMatching(
+        /^Claude Opus 5\.6 \| 8,400 lines or more \| .* in 120 lines \| .* in 8,400 lines$/,
+      ),
+      expect.stringMatching(/^Claude Sonnet 5\.6 \| Not known yet.* in 120 lines \| –$/),
+    ]);
+    const tested = sectionsOf(document).find(({ title }) => title === "What was tested")!;
+    expect(tested.brief).toBe("2 pull requests with 12 bugs");
+    expect(linesOf(tested.parts).at(2)).toMatch(
+      /^The same bugs in ever larger changes \| 2 of 6 \| 12 \| 0 \|/,
+    );
+  });
+
+  it("is only a detail beside models that have a score", () => {
+    const results = [result(OPUS, { sizes: grown[0]!.sizes, handles: grown[0]!.handles })];
+    const document = documentOf(report({ results, larger }));
+    expect(document.summary.map(({ title }) => title)).not.toContain(SIZES);
+    expect(sectionsOf(document).filter(({ title }) => title === SIZES)).toHaveLength(1);
   });
 });
 

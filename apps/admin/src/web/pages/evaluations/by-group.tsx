@@ -37,7 +37,7 @@ export function ByGroup({ results }: { results: Json<ModelResult>[] }) {
             {results.map((result) => (
               <Row key={contenderKey(result)}>
                 <Cell className="min-w-40">
-                  <ContenderName contender={result} />
+                  <ContenderName contender={result} among={results} />
                 </Cell>
                 {had.map((name) => (
                   <Cell key={name} className="p-0.5 align-middle">

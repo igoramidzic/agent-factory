@@ -56,7 +56,7 @@ export function JudgeTable({
           {judges.map(({ model, right, wrong, unclear, done, unfinished, tokens, seconds }) => (
             <Row key={model}>
               <Cell className="min-w-40">
-                <Model model={model} />
+                <Model model={model} among={judges.map(({ model }) => model)} />
                 {model === inUse && <p className="text-muted-foreground">in use</p>}
                 {unfinished > 0 && (
                   <p className="text-warning">

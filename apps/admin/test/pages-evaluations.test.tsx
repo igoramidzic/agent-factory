@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { modelName } from "@af/core/model-name";
 import { ago, going, HOUR, listed, MINUTE } from "./answers";
 import {
   cell,
@@ -97,12 +98,12 @@ describe("the evaluations", () => {
     await screen.findByRole("link", { name: "Which one?" });
     const running = section("Running now");
     // Without a name of its own it is called after its models.
-    const name = "claude-sonnet-5-6 (high) and claude-sonnet-5-6 (low)";
+    const name = "Claude Sonnet 5.6 (high) and Claude Sonnet 5.6 (low)";
     expect(running.getByRole("link").textContent).toBe(name);
     expect(running.getByText(/^2 models, 10 pull requests, 3 tries each/)).toBeTruthy();
     expect(running.getAllByRole("listitem").map(said)).toEqual([
-      "claude-sonnet-5-6 (high)81",
-      "claude-sonnet-5-6 (low)–",
+      "Claude Sonnet 5.6 (high)81",
+      "Claude Sonnet 5.6 (low)–",
     ]);
     const bar = running.getByRole("progressbar", { name: `How far ${name} is` });
     expect([bar.ariaValueNow, bar.ariaValueMax]).toEqual(["13", "20"]);
@@ -243,9 +244,9 @@ describe("an evaluation", () => {
     // It is over, and nothing failed, so there is nothing to say about how it is doing.
     expect(screen.queryByRole("progressbar")).toBeNull();
     const rows = section("How they compare").getAllByRole("row").slice(1).map(said);
-    expect(rows[0]).toMatch(/^anthropic:claude-opus-5-6 ?low effort/);
+    expect(rows[0]).toMatch(/^Claude Opus 5\.6 ?low/);
     expect(rows[0]).toContain("no result in 1 of 10 reviews");
-    expect(rows[0]).toContain("claude-opus-4-8 answered in 2 reviews");
+    expect(rows[0]).toContain("Claude Opus 4.8 answered in 2 reviews");
     expect(rows[0]).toMatch(/88.*between 80 and 95.*–.*80% 12 of 15.*0\.2.*32K.*24 s$/);
     expect(rows[1]).toContain("13 points");
     expect(rows[2]).toContain("Too close to tell");
@@ -288,14 +289,14 @@ describe("an evaluation", () => {
       .map((link) => link.getAttribute("aria-label") ?? link.textContent);
     expect(names).toEqual([
       "Change shop/a",
-      "claude-opus-5-6, try 2: found 2 of 2 bugs, no false alarm",
-      "claude-sonnet-5-6, try 1: found 1 of 2 bugs, 2 false alarms",
+      "Claude Opus 5.6, try 2: found 2 of 2 bugs, no false alarm",
+      "Claude Sonnet 5.6, try 1: found 1 of 2 bugs, 2 false alarms",
       "Change bank/a",
-      "claude-opus-5-6, try 1: there is no bug to find, no false alarm",
-      "claude-opus-5-6, try 2: waits for its turn",
-      "claude-opus-5-6, try 3: is running",
-      "claude-sonnet-5-6, try 1: failed. The provider of the model did not answer",
-      "claude-sonnet-5-6, try 2: came to no result. It ran out of time",
+      "Claude Opus 5.6, try 1: there is no bug to find, no false alarm",
+      "Claude Opus 5.6, try 2: waits for its turn",
+      "Claude Opus 5.6, try 3: is running",
+      "Claude Sonnet 5.6, try 1: failed. The provider of the model did not answer",
+      "Claude Sonnet 5.6, try 2: came to no result. It ran out of time",
     ]);
     // With several codebases, each has a line above its pull requests.
     expect(table.getAllByRole("rowheader").map(({ textContent }) => textContent)).toEqual([
@@ -311,35 +312,79 @@ describe("an evaluation", () => {
     );
   });
 
-  it("weighs the score against the tokens, as a chart or as a table", async () => {
-    const { user } = show();
+  it("shows what each of a few models reaches and takes, as bars or as a table", async () => {
+    const { user } = show(
+      evaluationDetail({
+        results: [
+          result(OPUS, {
+            score: { value: 88, low: 80, high: 95 },
+            tokens: { input: 60_000, cached: 20_000, output: 4_000 },
+          }),
+          result(SONNET, { score: { value: 75, low: 60, high: 85 } }),
+        ],
+      }),
+    );
+    const bars = async (name: string) =>
+      within(await screen.findByRole("list", { name }))
+        .getAllByRole("listitem")
+        .map(said);
+    expect(await bars("Score")).toEqual([
+      "Claude Opus 5.6 80 to 95 88",
+      "Claude Sonnet 5.6 60 to 85 75",
+    ]);
+    expect(await bars("Tokens for a review")).toEqual([
+      "Claude Opus 5.6 2× 64K",
+      "Claude Sonnet 5.6 32K",
+    ]);
+    // Neither takes more time, so nothing is said of it.
+    expect(await bars("Time for a review")).toEqual([
+      "Claude Opus 5.6 24 s",
+      "Claude Sonnet 5.6 24 s",
+    ]);
+    expect(screen.queryByRole("group", { name: /^Score of each model/ })).toBeNull();
+    await user.click(screen.getAllByRole("button", { name: "Show as a table" })[0]!);
+    expect(said(screen.getByRole("table", { name: "Score, tokens and time" }))).toContain(
+      "Claude Opus 5.6low8860,00020,0004,00024 s",
+    );
+    await user.click(button("Show as a chart"));
+    expect(await bars("Score")).toHaveLength(2);
+  });
+
+  it("weighs the score of many models against the tokens in a chart", async () => {
+    const { user } = show(
+      evaluationDetail({
+        results: [
+          result(OPUS, { score: { value: 88, low: 80, high: 95 } }),
+          result(HAIKU),
+          result({ ...HAIKU, effort: "medium" }),
+          result({ ...HAIKU, effort: "high" }, { partly: true }),
+          result(SONNET),
+        ],
+      }),
+    );
     const chart = await screen.findByRole("group", {
       name: "Score of each model, by the tokens that it takes",
     });
     // Both names stand beside their dots.
-    expect(within(chart).getByText("claude-opus-5-6")).toBeTruthy();
+    expect(within(chart).getByText("Claude Opus 5.6")).toBeTruthy();
     chart.focus();
     await user.keyboard("{ArrowRight}");
     const status = within(chart).getByRole("status");
     expect(said(status)).toBe(
-      "claude-opus-5-6: 88 of 100, or between 80 and 95, 32K tokens a review, 24 s a review",
+      "Claude Opus 5.6: 88 of 100, or between 80 and 95, 32K tokens a review, 24 s a review",
     );
     await user.keyboard("{End}");
-    expect(status.textContent).toContain("claude-sonnet-5-6");
+    expect(status.textContent).toContain("Claude Sonnet 5.6");
     await user.keyboard("{Escape}");
     expect(status.textContent).toBe("");
     // The pointer finds the closest one as well. Without a layout that is the first.
-    const plot = within(chart).getByText("claude-opus-5-6").parentElement!;
+    const plot = within(chart).getByText("Claude Opus 5.6").parentElement!;
     fireEvent.pointerMove(plot);
-    expect(status.textContent).toMatch(/^claude-/);
+    expect(status.textContent).toMatch(/^Claude /);
     fireEvent.pointerLeave(plot);
     expect(status.textContent).toBe("");
-    await user.click(screen.getAllByRole("button", { name: "Show as a table" })[0]!);
-    expect(said(screen.getByRole("table", { name: "Score and tokens" }))).toContain(
-      "anthropic:claude-opus-5-6low effort8830,00020,0002,00024 s",
-    );
-    await user.click(button("Show as a chart"));
-    expect(screen.queryByRole("table", { name: "Score and tokens" })).toBeNull();
+    // Whoever was tried on less is drawn as an outline, and the legend says so.
+    expect(screen.getByText("Tried on fewer pull requests")).toBeTruthy();
   });
 
   it("shows how big a change each model can handle", async () => {
@@ -429,7 +474,7 @@ describe("an evaluation", () => {
     expect(section("How it ran").getAllByRole("definition").map(said)).toEqual([
       "20 Dec 2026r128 Dec 2026r2",
       "20 Dec 2026j1",
-      "claude-opus-5-6",
+      "Claude Opus 5.6",
       "700K, 100K for the judge",
     ]);
     // One of the two models is the judge as well.
@@ -585,7 +630,7 @@ describe("an evaluation", () => {
       }),
     );
     expect(
-      await screen.findByRole("heading", { name: "Judges: claude-opus-5-6 and claude-haiku-5-5" }),
+      await screen.findByRole("heading", { name: "Judges: Claude Opus 5.6 and Claude Haiku 5.5" }),
     ).toBeTruthy();
     const [, opus, haiku] = section("How reliable they are").getAllByRole("row").map(said);
     expect(opus).toMatch(/100% 23 of 23.*97% 31 of 32.*1.*330K.*1 min 30 s$/);
@@ -629,20 +674,22 @@ describe("all evaluations together", () => {
     );
     expect(
       await screen.findByText(
-        "claude-sonnet-5-6 reviews real requests. claude-opus-5-6 is 13 points ahead of it.",
+        "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 is 13 points ahead of it.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("AF_AUTO_REVIEW_MODEL")).toBeTruthy();
     expect(
-      screen.getByText(/^Graded by claude-opus-5-6\. 12 older reviews are left out, because/),
+      screen.getByText(/^Graded by Claude Opus 5\.6\. 12 older reviews are left out, because/),
     ).toBeTruthy();
     const rows = section("How they compare").getAllByRole("row").slice(1).map(said);
-    expect(rows[1]).toContain("low effort, in use");
+    expect(rows[1]).toContain("low, in use");
     // It scores higher, but that says less. So it comes last, under a line that says why.
     expect(rows[2]).toBe("Tried on fewer pull requests, so their scores say less");
-    expect(rows[3]).toMatch(/^anthropic:claude-haiku-5-5low efforton 3 of 10 pull requests/);
-    // Whoever was tried on less is drawn as an outline, and the legend says so.
-    expect(screen.getByText("Tried on fewer pull requests")).toBeTruthy();
+    expect(rows[3]).toMatch(/^Claude Haiku 5\.5lowon 3 of 10 pull requests/);
+    // The bars say it as well.
+    expect(
+      within(screen.getByRole("list", { name: "Score" })).getByText("on fewer pull requests"),
+    ).toBeTruthy();
   });
 
   it("show how scores change over time, and which can be compared", async () => {
@@ -657,9 +704,9 @@ describe("all evaluations together", () => {
       }),
     );
     const chart = await screen.findByRole("group", {
-      name: "Scores of anthropic:claude-sonnet-5-6 over time",
+      name: "Scores of Claude Sonnet 5.6 over time",
     });
-    expect(screen.getByText("claude-opus-5-6 was tried in one evaluation so far.")).toBeTruthy();
+    expect(screen.getByText("Claude Opus 5.6 was tried in one evaluation so far.")).toBeTruthy();
     // The first is on its own, and a line joins the other two.
     expect(
       [...chart.querySelectorAll("polyline")].map(
@@ -680,7 +727,7 @@ describe("all evaluations together", () => {
       "row",
     );
     // The newest is on top.
-    expect(rows.slice(1).map(said)[0]).toMatch(/^Run 2.*claude-opus-5-6.*88 \(78–93\)/);
+    expect(rows.slice(1).map(said)[0]).toMatch(/^Run 2.*Claude Opus 5\.6.*88 \(78–93\)/);
     await user.click(screen.getByRole("button", { name: "Show as a chart" }));
     screen.getByRole("group", { name: /^Scores of/ }).focus();
     await user.keyboard("{Home}{Enter}");
@@ -874,7 +921,7 @@ describe("one review", () => {
     show();
     expect(await screen.findByRole("heading", { name: "Add the tax" })).toBeTruthy();
     expect(said(screen.getByText(/^Reviewed by/))).toMatch(
-      /^Reviewed by anthropic:claude-sonnet-5-6 ?low effort, try 2$/,
+      /^Reviewed by Claude Sonnet 5\.6 ?low, try 2$/,
     );
     const fact = (label: string) =>
       said(screen.getByText(label, { selector: "dt" }).nextElementSibling!);
@@ -883,7 +930,7 @@ describe("one review", () => {
     expect(fact("Tokens")).toBe(
       "32,00030,000 read, 20,000 of them from the cache, and 2,000 written",
     );
-    expect(fact("Judge")).toBe("claude-opus-5-610,000 tokens");
+    expect(fact("Judge")).toBe("Claude Opus 5.610,000 tokens");
     expect(screen.queryByText("Given to it")).toBeNull();
     const bugs = section("What it should have found").getAllByRole("listitem").map(said);
     expect(bugs[0]).toBe("FoundHighThe tax counts twice");
@@ -914,7 +961,7 @@ describe("one review", () => {
     );
     expect(
       await screen.findByText(
-        "claude-opus-4-8 answered in place of this model for a part of the review.",
+        "Claude Opus 4.8 answered in place of this model for a part of the review.",
       ),
     ).toBeTruthy();
     expect(screen.getByText(/^The pull request was changed since/)).toBeTruthy();
@@ -1069,13 +1116,13 @@ describe("the grading", () => {
     });
     const stat = async (label: string) =>
       said((await screen.findByText(label, { selector: "dt" })).parentElement!);
-    expect(await stat("Judge in use")).toContain("claude-opus-5-6");
+    expect(await stat("Judge in use")).toContain("Claude Opus 5.6");
     expect(await stat("Wrong ones seen through")).toContain("97%31 of 32");
     expect(await stat("People agreed with it")).toContain("75%3 of 4 findings");
     const open = section("Findings for a person to look at");
     const card = said(await open.findByRole("listitem"));
-    expect(card).toMatch(/^Not sure.*a\.ts:3 in shop\/a, said by claude-sonnet-5-6/);
-    expect(open.getByRole("link", { name: "claude-sonnet-5-6" }).getAttribute("href")).toBe(
+    expect(card).toMatch(/^Not sure.*a\.ts:3 in shop\/a, said by Claude Sonnet 5\.6/);
+    expect(open.getByRole("link", { name: "Claude Sonnet 5.6" }).getAttribute("href")).toBe(
       "/reviews/evaluations/trial/t3",
     );
     await user.click(button("Graded by people"));
@@ -1176,7 +1223,7 @@ describe("a new evaluation", () => {
     await ready();
     expect(choose("Check one model")).toHaveProperty("checked", true);
     expect(choose("Full")).toHaveProperty("checked", true);
-    expect(reviewer(SONNET.model)).toHaveProperty("checked", true);
+    expect(reviewer(modelName(SONNET.model))).toHaveProperty("checked", true);
     expect(button("Low").ariaPressed).toBe("true");
     // 40K and 20K for two of them, and the third was never tried.
     await waitFor(() =>
@@ -1185,10 +1232,10 @@ describe("a new evaluation", () => {
       ),
     );
     // Nothing else is needed.
-    await user.click(reviewer(OPUS.model));
+    await user.click(reviewer(modelName(OPUS.model)));
     // The effort is on the card of whichever is chosen.
     expect(screen.getAllByRole("group", { name: /^Effort of/ })).toHaveLength(1);
-    await user.click(effort(OPUS.model, "High"));
+    await user.click(effort(modelName(OPUS.model), "High"));
     await user.click(button("Start"));
     await waitFor(() => expect(where()).toBe("/reviews/evaluations/e7"));
     expect(asked("/evaluations").find(({ body }) => body)!.body).toMatchObject({
@@ -1207,13 +1254,13 @@ describe("a new evaluation", () => {
     await ready();
     await user.click(choose("Compare models"));
     expect(where()).toBe(`${at}?kind=compare`);
-    expect(box(SONNET.model)).toHaveProperty("checked", true);
+    expect(box(modelName(SONNET.model))).toHaveProperty("checked", true);
     expect(status()).toBe("Choose another model to compare it with.");
     // It takes part with as much effort as the one in use, or with another one, or with both.
-    await user.click(box(OPUS.model));
-    expect(effort(OPUS.model, "Low").ariaPressed).toBe("true");
-    await user.click(effort(OPUS.model, "High"));
-    await user.click(effort(OPUS.model, "Low"));
+    await user.click(box(modelName(OPUS.model)));
+    expect(effort(modelName(OPUS.model), "Low").ariaPressed).toBe("true");
+    await user.click(effort(modelName(OPUS.model), "High"));
+    await user.click(effort(modelName(OPUS.model), "Low"));
     await user.click(screen.getByText("More options"));
     await user.click(button("2"));
     expect(status()).toMatch(/^12 reviews2 models on 3 pull requests, 2 times each/);
@@ -1237,9 +1284,11 @@ describe("a new evaluation", () => {
     expect(screen.queryByRole("checkbox", { name: /^Drop the tax/ })).toBeNull();
 
     // The judge is always in view, and another one than usual has its price.
-    expect(judge(OPUS.model)).toHaveProperty("checked", true);
-    expect(judge(OPUS.model).closest("label")!.textContent).toMatch(/anthropic, the usual judge$/);
-    await user.click(judge(SONNET.model));
+    expect(judge(modelName(OPUS.model))).toHaveProperty("checked", true);
+    expect(judge(modelName(OPUS.model)).closest("label")!.textContent).toMatch(
+      /anthropic, the usual judge$/,
+    );
+    await user.click(judge(modelName(SONNET.model)));
     expect(screen.getByText("It grades itself, and scores cannot be compared.")).toBeTruthy();
     const limit = screen.getByRole("textbox", { name: "Token limit" });
     await user.type(limit, "x");
@@ -1248,10 +1297,10 @@ describe("a new evaluation", () => {
     await user.clear(limit);
     await user.type(limit, "0.05");
     expect(status()).toContain("That is more than its limit, so it will stop early.");
-    expect(said(summary())).toContain("Judgeclaude-sonnet-5-6Token limit50K tokensStart");
+    expect(said(summary())).toContain("JudgeClaude Sonnet 5.6Token limit50K tokensStart");
     const name = screen.getByRole("textbox", { name: "Name" });
     // Without a name it is called after its models.
-    expect(name.getAttribute("placeholder")).toBe("claude-sonnet-5-6 and claude-opus-5-6");
+    expect(name.getAttribute("placeholder")).toBe("Claude Sonnet 5.6 and Claude Opus 5.6");
     await user.type(name, " A closer look ");
     await user.click(button("Start"));
     await waitFor(() => expect(where()).toBe("/reviews/evaluations/e7"));
@@ -1274,7 +1323,7 @@ describe("a new evaluation", () => {
     await user.click(box("Standard"));
     expect(status()).toBe("Choose at least one pull request.");
     await user.click(choose("Compare models"));
-    await user.click(box(SONNET.model));
+    await user.click(box(modelName(SONNET.model)));
     expect(status()).toBe("Choose at least one model.");
   });
 
@@ -1291,11 +1340,11 @@ describe("a new evaluation", () => {
     const { user } = show(`${at}?kind=compare`, {
       "/evaluations/setup": () => (broken ? new Failure(500, { message }) : setup()),
     });
-    await user.click(await screen.findByRole("checkbox", { name: OPUS.model }));
+    await user.click(await screen.findByRole("checkbox", { name: modelName(OPUS.model) }));
     broken = true;
     await comeBack();
     expect(await screen.findByText(message)).toBeTruthy();
-    expect(box(OPUS.model)).toHaveProperty("checked", true);
+    expect(box(modelName(OPUS.model))).toHaveProperty("checked", true);
   });
 
   it("can try models as judges, on what has a known grade", async () => {
@@ -1305,7 +1354,9 @@ describe("a new evaluation", () => {
     await ready();
     await user.click(choose("Try judges"));
     expect(where()).toBe("/reviews/evaluations/new?kind=judges");
-    expect(screen.getByRole("checkbox", { name: OPUS.model, checked: true })).toBeDefined();
+    expect(
+      screen.getByRole("checkbox", { name: modelName(OPUS.model), checked: true }),
+    ).toBeDefined();
     expect(screen.queryByRole("radiogroup", JUDGES)).toBeNull();
     expect(screen.queryByRole("group", { name: /^Effort/ })).toBeNull();
     await user.click(choose("My own choice"));
@@ -1344,7 +1395,7 @@ describe("a new evaluation", () => {
     expect(choose("Compare models")).toHaveProperty("checked", true);
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Which one?");
     expect(screen.getByRole("textbox", { name: "Token limit" })).toHaveProperty("value", "3");
-    expect(judge(OPUS.model)).toHaveProperty("checked", true);
+    expect(judge(modelName(OPUS.model))).toHaveProperty("checked", true);
   });
 
   it("offers a quick selection of each kind, and warns of a judge that grades itself", async () => {
@@ -1382,10 +1433,10 @@ describe("a new evaluation", () => {
     expect(screen.queryByText(warning)).toBeNull();
     // Its line is always there, so that nothing on the page moves.
     expect(screen.getByText(/^Keep the same judge/)).toBeTruthy();
-    await user.click(judge(SONNET.model));
+    await user.click(judge(modelName(SONNET.model)));
     expect(screen.getByText("It grades itself, and scores cannot be compared.")).toBeTruthy();
-    await user.click(judge(OPUS.model));
-    await user.click(reviewer(OPUS.model));
+    await user.click(judge(modelName(OPUS.model)));
+    await user.click(reviewer(modelName(OPUS.model)));
     expect(screen.getByText(warning)).toBeTruthy();
     await user.click(choose("Full"));
     expect(status()).toMatch(/^48 reviews/);
@@ -1421,7 +1472,7 @@ describe("the report", () => {
     const decision = (question: string) =>
       said(section(question).getByText(/./, { selector: "h3 + p" }));
     expect(decision("Can this version be released?")).toBe("Ready");
-    expect(decision("Which model should review?")).toBe("Keep claude-sonnet-5-6");
+    expect(decision("Which model should review?")).toBe("Keep Claude Sonnet 5.6");
     expect(section("The two versions").getAllByRole("row").map(said)).toEqual([
       "Current versionNew versionTargetResult",
       "Bugs found89%91%At least 89%Reached",

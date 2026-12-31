@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { TestCaseDetail } from "@af/admin-api";
+import { modelName } from "@af/core/model-name";
 import { LINK } from "@/components/code";
 import { ContenderName, formatRate, Promised, shadeOf } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
@@ -11,7 +12,7 @@ import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
-import { contenderKey, shortName } from "@/lib/evaluations";
+import { contenderKey } from "@/lib/evaluations";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -91,7 +92,7 @@ function Test({ test }: { test: Detail }) {
                 {models.map((model) => (
                   <Row key={contenderKey(model)}>
                     <Cell>
-                      <ContenderName contender={model} />
+                      <ContenderName contender={model} among={models} />
                     </Cell>
                     {model.found.map((share, index) => (
                       <Cell key={planted[index]!.id} className="p-0.5 align-middle">
@@ -161,7 +162,7 @@ function Test({ test }: { test: Detail }) {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <State word={VERDICT_WORDS[finding.verdict]} />
                     <span className="font-mono text-[0.8125rem] text-muted-foreground">
-                      {shortName(finding.model)}
+                      {modelName(finding.model)}
                     </span>
                   </div>
                   <Link

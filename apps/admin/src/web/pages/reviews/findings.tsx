@@ -1,4 +1,5 @@
 import type { FindingList, FindingSort } from "@af/admin-api";
+import { modelNames } from "@af/core/model-name";
 import { RequestLink } from "@/components/code";
 import { FilterRow, optionsOf, Paged, Pick, SearchBox } from "@/components/filters";
 import { FindingCard } from "@/components/finding";
@@ -56,7 +57,10 @@ export function FindingsPage() {
                 name="model"
                 label="Model"
                 all="Any model"
-                options={(list.data?.models ?? []).map((value) => ({ value, label: value }))}
+                options={[...modelNames(list.data?.models ?? [])].map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
               />
               <Pick filters={filters} name="sort" label="Order" options={SORTS} />
             </FilterRow>
