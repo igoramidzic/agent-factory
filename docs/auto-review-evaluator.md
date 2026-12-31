@@ -25,7 +25,7 @@ Then choose the model, who grades its findings and how thoroughly to test, and s
 
 The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue, each marked as **Reviewer** or **Judge**. Both can be stopped there.
 
-Below those are the past ones. Switch between **Reviewers** and **Judges**, since the two are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
+Below those are the past ones. Switch between **All**, **Reviewers** and **Judges**. The two kinds are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
 
 **On your machine** the admin app runs them in a process of its own, 32 at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says, up to 100. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
 

@@ -189,7 +189,7 @@ describe("the evaluations", () => {
     const columns = () => screen.getAllByRole("columnheader").map(({ textContent }) => textContent);
     expect(columns()).toEqual(["Evaluation", "State", "Score", "Judge", "Tokens", "Started"]);
     const kinds = within(screen.getByRole("group", { name: "What the models were tried as" }));
-    expect(kinds.getAllByRole("button").map(said)).toEqual(["Reviewers45", "Judges1"]);
+    expect(kinds.getAllByRole("button").map(said)).toEqual(["All46", "Reviewers45", "Judges1"]);
     expect(kinds.getByRole("button", { pressed: true }).textContent).toContain("Reviewers");
     await user.click(kinds.getByRole("button", { name: /^Judges/ }));
     await screen.findByRole("link", { name: "Can it grade?" });
@@ -199,6 +199,40 @@ describe("the evaluations", () => {
     // It stands in the address, and begins at the first page.
     expect(where()).toBe("/reviews/evaluations?kind=judges");
     expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "judges", skip: "0" });
+  });
+
+  it("can be shown all together, each with its kind and its own measure", async () => {
+    const { user, asked } = visit("/reviews/evaluations", {
+      "/evaluations": ({ query }) => ({
+        ...evaluationList(
+          [],
+          evaluationRow(),
+          evaluationRow({
+            id: "j1",
+            name: "Can it grade?",
+            kind: "judges",
+            ...HAIKU,
+            effort: null,
+            judge: null,
+            score: 94.6,
+          }),
+        ),
+        kind: query.kind as "all" | "reviews",
+        totals: { reviews: 30, judges: 15 },
+      }),
+    });
+    await user.click(await screen.findByRole("button", { name: /^All/ }));
+    await screen.findByRole("columnheader", { name: "Result" });
+    expect(where()).toBe("/reviews/evaluations?kind=all");
+    expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "all", skip: "0" });
+    const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map(said);
+    const [reviewer, , score, grader] = cells("A first look");
+    expect(reviewer).toMatch(/^A first lookReviewer/);
+    expect([score, grader]).toEqual(["Score 75", "Claude Opus 5.6"]);
+    const [judge, , right, nobody] = cells("Can it grade?");
+    expect(judge).toMatch(/^Can it grade\?Judge.*Grades right: 95%$/);
+    expect([right, nobody]).toEqual(["Grades right 95%", ""]);
+    expect(screen.getByText("1–20 of 45")).toBeTruthy();
   });
 
   it("say on each that still runs which kind it is", async () => {

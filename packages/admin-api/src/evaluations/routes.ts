@@ -66,7 +66,7 @@ export function evaluationsApi(
 
   app.get("/evaluations", async ({ query }) => {
     const { kind = "reviews", skip: from } = z
-      .object({ kind: oneOf(EVALUATION_KINDS), skip })
+      .object({ kind: oneOf(["all", ...EVALUATION_KINDS]), skip })
       .parse(query);
     return listEvaluations(database, { kind, skip: from, works: await works() });
   });

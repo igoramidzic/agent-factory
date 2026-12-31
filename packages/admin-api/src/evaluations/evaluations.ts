@@ -136,7 +136,7 @@ export interface EvaluationList {
   /** Of both kinds, in the order in which they run. */
   active: EvaluationRow[];
   /** What the others here are. A reviewer and a judge are not measured alike. */
-  kind: EvaluationKind;
+  kind: EvaluationKind | "all";
   rows: EvaluationRow[];
   /** How many others there are of each kind. */
   totals: Record<EvaluationKind, number>;
@@ -147,7 +147,7 @@ export const EVALUATION_KINDS = ["reviews", "judges"] as const satisfies Evaluat
 /** `works`: whether anybody runs trials now. Without that, none goes on. */
 export async function listEvaluations(
   database: Database,
-  { kind, skip, works }: { kind: EvaluationKind; skip: number; works: boolean },
+  { kind, skip, works }: { kind: EvaluationList["kind"]; skip: number; works: boolean },
 ): Promise<EvaluationList> {
   return database.read("reviews", async (db) => {
     const totals = { reviews: 0, judges: 0 };
@@ -165,7 +165,7 @@ export async function listEvaluations(
     );
     for (const { kind, count } of counts.rows) totals[kind] = count;
     const past = await db.query<Evaluation>(
-      `SELECT * FROM ${all} WHERE ${over} AND kind=$2
+      `SELECT * FROM ${all} WHERE ${over} AND $2 IN (kind,'all')
        ORDER BY "createdAt" DESC,id LIMIT ${LIST} OFFSET $3`,
       [works, kind, skip],
     );

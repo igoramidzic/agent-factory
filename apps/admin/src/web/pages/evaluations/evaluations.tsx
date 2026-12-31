@@ -26,8 +26,10 @@ type Evaluation = Json<EvaluationRow>;
 /** Evaluations on one page. Each has many trials, so the server hands out fewer than of other rows. */
 const LIST = 20;
 
-const KINDS: EvaluationKind[] = ["reviews", "judges"];
-const NONE: Record<EvaluationKind, string> = {
+type Shown = EvaluationList["kind"];
+const SHOWN: Shown[] = ["all", "reviews", "judges"];
+const NONE: Record<Shown, string> = {
+  all: "None has ended yet.",
   reviews: "No evaluation of a reviewer has ended yet.",
   judges: "No evaluation of a judge has ended yet.",
 };
@@ -38,7 +40,7 @@ export function EvaluationsPage() {
   const filters = useFilters();
   const { data: runner } = useRunner();
   const possible = runner?.state !== "off" && runner?.state !== "new";
-  const chosen: EvaluationKind = filters.get("kind") === "judges" ? "judges" : "reviews";
+  const chosen = SHOWN.find((kind) => kind === filters.get("kind")) ?? "reviews";
   const query = useApi<EvaluationList>(
     "/evaluations",
     { kind: chosen, skip: (filters.page - 1) * LIST },
@@ -60,6 +62,7 @@ export function EvaluationsPage() {
       <Loaded query={query}>
         {({ active, kind, rows, totals }) => {
           if (!active.length && !totals.reviews && !totals.judges) return <First />;
+          const counts = { ...totals, all: totals.reviews + totals.judges };
           const queued = active.filter(isQueued);
           const running = active.filter((one) => !isQueued(one));
           return (
@@ -83,17 +86,18 @@ export function EvaluationsPage() {
                     filters={filters}
                     name="kind"
                     label="What the models were tried as"
-                    options={KINDS.map((kind) => ({
+                    options={SHOWN.map((kind) => ({
                       value: kind,
-                      label: EVALUATION_KINDS[kind].all,
-                      count: totals[kind],
+                      label: kind === "all" ? "All" : EVALUATION_KINDS[kind].all,
+                      count: counts[kind],
                     }))}
+                    standard="reviews"
                   />
                 }
               >
                 <Paged
                   filters={filters}
-                  total={totals[kind]}
+                  total={counts[kind]}
                   size={LIST}
                   shown={rows.length}
                   none={<Nothing>{NONE[kind]}</Nothing>}
@@ -181,14 +185,16 @@ const Queue = ({ evaluations }: { evaluations: Evaluation[] }) => (
   </Panel>
 );
 
-const Past = ({ kind, evaluations }: { kind: EvaluationKind; evaluations: Evaluation[] }) => (
+const Past = ({ kind, evaluations }: { kind: Shown; evaluations: Evaluation[] }) => (
   <Table>
     <Head>
       <Row>
         <Column>Evaluation</Column>
         <Column>State</Column>
-        <Column className={cn(NUMBER, "max-md:hidden")}>{MEASURE[kind]}</Column>
-        {kind === "reviews" && <Column className="max-md:hidden">Judge</Column>}
+        <Column className={cn(NUMBER, "max-md:hidden")}>
+          {kind === "all" ? "Result" : MEASURE[kind]}
+        </Column>
+        {kind !== "judges" && <Column className="max-md:hidden">Judge</Column>}
         <Column className={cn(NUMBER, "max-lg:hidden")}>Tokens</Column>
         <Column className="max-sm:hidden">Started</Column>
       </Row>
@@ -197,16 +203,19 @@ const Past = ({ kind, evaluations }: { kind: EvaluationKind; evaluations: Evalua
       {evaluations.map((row) => (
         <Row key={row.id}>
           <Cell className="min-w-44">
-            <Link
-              to={to.evaluation(row.id)}
-              data-row
-              className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
-            >
-              {titleOf(row)}
-            </Link>
+            <div className="flex flex-wrap items-center gap-x-2">
+              <Link
+                to={to.evaluation(row.id)}
+                data-row
+                className={cn("font-medium [overflow-wrap:anywhere]", ROW_LINK)}
+              >
+                {titleOf(row)}
+              </Link>
+              {kind === "all" && <KindLabel kind={row.kind} />}
+            </div>
             <p className="text-muted-foreground">{sizeOf(row)}</p>
             <p className="text-muted-foreground md:hidden">
-              {MEASURE[kind]}: <ScoreOf evaluation={row} />
+              {MEASURE[row.kind]}: <ScoreOf evaluation={row} />
               {row.judge && `, graded by ${modelName(row.judge)}`}
             </p>
           </Cell>
@@ -215,9 +224,13 @@ const Past = ({ kind, evaluations }: { kind: EvaluationKind; evaluations: Evalua
             {row.state !== "finished" && <Done evaluation={row} />}
           </Cell>
           <Cell className={cn(NUMBER, "max-md:hidden")}>
+            {/* In one column the two measures would look alike. */}
+            {kind === "all" && row.score !== null && (
+              <span className="text-muted-foreground">{MEASURE[row.kind]} </span>
+            )}
             <ScoreOf evaluation={row} />
           </Cell>
-          {kind === "reviews" && (
+          {kind !== "judges" && (
             <Cell className="max-md:hidden">{row.judge && modelName(row.judge)}</Cell>
           )}
           <Cell className={cn(NUMBER, "max-lg:hidden")}>{formatShort(row.used)}</Cell>

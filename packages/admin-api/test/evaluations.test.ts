@@ -542,6 +542,8 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     expect(await of("")).toEqual(["reviews", "R2", "R1"]);
     expect(await of("?kind=reviews&skip=1")).toEqual(["reviews", "R1"]);
     expect(await of("?kind=judges")).toEqual(["judges", "J1"]);
+    expect(await of("?kind=all")).toEqual(["all", "R2", "J1", "R1"]);
+    expect(await of("?kind=all&skip=2")).toEqual(["all", "R1"]);
     // Past the last page the counts are still right.
     expect(await of("?kind=judges&skip=20")).toEqual(["judges"]);
     expect((await ask("/evaluations?kind=both")).status).toBe(400);
