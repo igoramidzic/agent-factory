@@ -96,7 +96,7 @@ describe("publicationTarget", () => {
     const published = { branch: "work/1", target: "main" };
     const link = { number: 5, url: "https://host.test/5" };
     expect(at("gitlab", "work/1", { ...published, link })).toBe(
-      'another commit on the merge request #5, from the branch "work/1" into "main"',
+      'another commit on the merge request #5, https://host.test/5, from the branch "work/1" into "main"',
     );
     expect(at("git", "work/1", published)).toBe('another commit on the branch "work/1"');
   });

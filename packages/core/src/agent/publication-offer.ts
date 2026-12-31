@@ -64,8 +64,9 @@ export function publicationTarget({ revision, drafts }: OpenPlace): string | und
   const published = drafts?.published;
   if (published) {
     const { branch, target, link } = published;
+    // With its address. What a tool said of it in an earlier turn is gone, and a link gets made up.
     return link
-      ? `another commit on the ${request} #${link.number}, from the branch ${JSON.stringify(branch)} into ${JSON.stringify(target)}`
+      ? `another commit on the ${request} #${link.number}, ${link.url}, from the branch ${JSON.stringify(branch)} into ${JSON.stringify(target)}`
       : `another commit on the branch ${JSON.stringify(branch)}`;
   }
   // The store refuses these.
