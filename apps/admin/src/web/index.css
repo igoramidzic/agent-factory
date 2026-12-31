@@ -176,14 +176,12 @@
     @apply font-sans;
     /* The window never scrolls. Its parts do. */
     overflow: hidden;
-    scrollbar-color: transparent transparent;
   }
-  *,
-  html {
+  /* A thumb only while its own element scrolls, which lib/scrollbars.ts marks. Every element
+   * hides its own: were the colour inherited, each start and end of a scroll would style all
+   * that is in the scroller again, and a long page would stutter. */
+  * {
     scrollbar-width: thin;
-  }
-  /* A thumb only while its own element scrolls, which lib/scrollbars.ts marks. */
-  [data-scrolling] * {
     scrollbar-color: transparent transparent;
   }
   [data-scrolling] {

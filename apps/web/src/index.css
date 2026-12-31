@@ -626,16 +626,11 @@
   }
 
   /* Scrollbars as on macOS: thin, with no track, and a thumb only while its own element
-   * scrolls (lib/scrollbars.ts marks it). The colour is inherited, so a scroller inside one
-   * that is scrolling is set back to hidden. The width is not inherited: every element takes it. */
-  html {
-    scrollbar-color: transparent transparent;
-  }
-  *,
-  html {
+   * scrolls (lib/scrollbars.ts marks it). Every element hides its own: were the colour
+   * inherited, each start and end of a scroll would style all that is in the scroller
+   * again, and a long page would stutter. */
+  * {
     scrollbar-width: thin;
-  }
-  [data-scrolling] * {
     scrollbar-color: transparent transparent;
   }
   [data-scrolling] {
