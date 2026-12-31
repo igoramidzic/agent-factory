@@ -1,11 +1,10 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
 import type { Setup } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Json } from "@/lib/api";
 import { count, formatNumber } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/words";
 
 type Test = Json<Setup>["cases"][number];
@@ -33,7 +32,6 @@ export function CaseChoice({
   chosen: Set<string>;
   onChange: (chosen: Set<string>) => void;
 }) {
-  const [open, setOpen] = useState(new Set<string>());
   const choose = (tests: Test[], on: boolean) => {
     const after = new Set(chosen);
     for (const { id } of tests)
@@ -46,66 +44,60 @@ export function CaseChoice({
       <ul className="divide-y">
         {groupsOf(cases).map(({ label, text, tests }) => {
           const taken = tests.filter(({ id }) => chosen.has(id));
-          const shown = open.has(label);
           return (
-            <li key={label}>
-              <div className="flex items-start">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-4">
-                  <Checkbox
-                    className="mt-0.5"
-                    aria-label={label}
-                    checked={taken.length === tests.length || (taken.length > 0 && "indeterminate")}
-                    onCheckedChange={(on) => choose(tests, on === true)}
-                  />
-                  <span className="min-w-0">
-                    <span className="font-medium">{label}</span>
-                    <span className="block text-muted-foreground">{text}</span>
-                  </span>
-                </label>
-                <button
-                  type="button"
-                  aria-expanded={shown}
-                  aria-label={`The pull requests of ${label}`}
-                  onClick={() =>
-                    setOpen((before) => {
-                      const after = new Set(before);
-                      if (!after.delete(label)) after.add(label);
-                      return after;
-                    })
-                  }
-                  className="flex cursor-pointer items-center gap-1.5 self-stretch px-4 whitespace-nowrap text-muted-foreground tabular-nums outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  {taken.length} of {tests.length}
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className={cn("size-4 transition-transform", shown && "rotate-90")}
-                  />
-                </button>
-              </div>
-              {shown && (
-                <ul className="border-t bg-muted/30 py-1">
-                  {tests.map((test) => (
-                    <li key={test.id}>
-                      <label className="flex cursor-pointer items-start gap-3 py-1.5 pr-4 pl-11 hover:bg-foreground/[0.03]">
-                        <Checkbox
-                          className="mt-0.5"
-                          checked={chosen.has(test.id)}
-                          onCheckedChange={(on) => choose([test], on === true)}
-                        />
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                          {test.title}
-                          <span className="block text-muted-foreground">{test.codebase}</span>
-                        </span>
-                        <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                          {formatNumber(test.lines)} lines,{" "}
-                          {test.bugs ? count(test.bugs, "bug") : "no bug"}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
+            <Collapsible key={label} asChild>
+              <li>
+                <div className="flex items-start">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pl-4">
+                    <Checkbox
+                      className="mt-0.5"
+                      aria-label={label}
+                      checked={
+                        taken.length === tests.length || (taken.length > 0 && "indeterminate")
+                      }
+                      onCheckedChange={(on) => choose(tests, on === true)}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-medium">{label}</span>
+                      <span className="block text-muted-foreground">{text}</span>
+                    </span>
+                  </label>
+                  <CollapsibleTrigger
+                    aria-label={`The pull requests of ${label}`}
+                    className="items-center gap-1.5 self-stretch px-4 whitespace-nowrap text-muted-foreground tabular-nums hover:text-foreground focus-visible:ring-inset"
+                  >
+                    {taken.length} of {tests.length}
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+                    />
+                  </CollapsibleTrigger>
+                </div>
+                <CollapsibleContent>
+                  <ul className="border-t bg-muted/30 py-1">
+                    {tests.map((test) => (
+                      <li key={test.id}>
+                        <label className="flex cursor-pointer items-start gap-3 py-1.5 pr-4 pl-11 hover:bg-foreground/[0.03]">
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={chosen.has(test.id)}
+                            onCheckedChange={(on) => choose([test], on === true)}
+                          />
+                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                            {test.title}
+                            <span className="block text-muted-foreground">{test.codebase}</span>
+                          </span>
+                          <span className="shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                            {formatNumber(test.lines)} lines,{" "}
+                            {test.bugs ? count(test.bugs, "bug") : "no bug"}
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              </li>
+            </Collapsible>
           );
         })}
       </ul>

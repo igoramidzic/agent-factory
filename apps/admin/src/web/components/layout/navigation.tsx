@@ -8,6 +8,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import type { Area } from "@af/admin-api";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApp } from "@/lib/app-info";
 import { setFold, unfold, useFolds } from "@/lib/folds";
 import { useOverview } from "@/lib/overview";
@@ -92,38 +93,43 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
           {children}
         </Link>
         {entry.entries && (
-          <button
-            type="button"
-            aria-expanded={open}
+          <CollapsibleTrigger
             aria-label={`Pages of ${entry.label}`}
-            onClick={() => setFold(entry.to, !open)}
-            className="absolute inset-y-0 right-0 flex w-8 cursor-pointer items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+            className="absolute inset-y-0 right-0 w-8 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:ring-inset"
           >
             <ChevronRightIcon
               aria-hidden="true"
-              className={cn(
-                "size-3.5 transition-transform motion-reduce:transition-none",
-                open && "rotate-90",
-              )}
+              className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
             />
-          </button>
+          </CollapsibleTrigger>
         )}
       </div>
     );
   };
+  /** A row, and what is below it. */
+  const fold = (entry: Entry, look: { top: boolean; children: ReactNode }) => (
+    <Collapsible
+      key={entry.to}
+      asChild
+      open={isOpen(entry)}
+      onOpenChange={(open) => setFold(entry.to, open)}
+    >
+      <li>
+        {row(entry, look)}
+        {entry.entries && <CollapsibleContent>{branch(entry.entries)}</CollapsibleContent>}
+      </li>
+    </Collapsible>
+  );
   const branch = (entries: Entry[]) => (
     <ul className={BRANCH}>
       {entries
         .filter((entry) => isThere(entry, app))
-        .map((entry) => (
-          <li key={entry.to}>
-            {row(entry, {
-              top: false,
-              children: <span className="truncate">{entry.label}</span>,
-            })}
-            {entry.entries && isOpen(entry) && branch(entry.entries)}
-          </li>
-        ))}
+        .map((entry) =>
+          fold(entry, {
+            top: false,
+            children: <span className="truncate">{entry.label}</span>,
+          }),
+        )}
     </ul>
   );
   const toneOf = (area: Area) => {
@@ -141,28 +147,23 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
         {SECTIONS.map((section) => {
           const Icon = ICONS[section.area];
           const tone = toneOf(section.area);
-          return (
-            <li key={section.area}>
-              {row(section, {
-                top: true,
-                children: (
-                  <>
-                    <Icon aria-hidden="true" className="size-4 shrink-0" />
-                    <span className="truncate">{section.label}</span>{" "}
-                    {tone && (
-                      <span
-                        title="Something here needs a look"
-                        className={cn("size-1.5", tone === "bad" ? "bg-negative" : "bg-warning")}
-                      >
-                        <span className="sr-only">needs a look</span>
-                      </span>
-                    )}
-                  </>
-                ),
-              })}
-              {isOpen(section) && branch(section.entries)}
-            </li>
-          );
+          return fold(section, {
+            top: true,
+            children: (
+              <>
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
+                <span className="truncate">{section.label}</span>{" "}
+                {tone && (
+                  <span
+                    title="Something here needs a look"
+                    className={cn("size-1.5", tone === "bad" ? "bg-negative" : "bg-warning")}
+                  >
+                    <span className="sr-only">needs a look</span>
+                  </span>
+                )}
+              </>
+            ),
+          });
         })}
       </ul>
     </nav>

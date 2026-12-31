@@ -1,10 +1,11 @@
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import type { ChatGrade, ChatRuling } from "@af/admin-api";
 import { PARAGRAPH, Prose } from "@/components/prose";
 import { Refusal } from "@/components/refusal";
 import { State } from "@/components/state";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/textarea";
 import { post, type Json } from "@/lib/api";
 import { VERDICTS } from "@/lib/chat-evaluations";
@@ -65,12 +66,18 @@ export function GradeCard({
         )}
       </div>
       {guide && (
-        <details>
-          <summary className="w-fit cursor-pointer text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
+        <Collapsible>
+          <CollapsibleTrigger className="w-fit items-center gap-1.5 text-muted-foreground hover:text-foreground">
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+            />
             What the judge goes by
-          </summary>
-          <p className={`${PARAGRAPH} pt-1`}>{guide}</p>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className={`${PARAGRAPH} pt-1`}>{guide}</p>
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {!known && <Overrule grade={grade} asked={asked} />}
     </li>

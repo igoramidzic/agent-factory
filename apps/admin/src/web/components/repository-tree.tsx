@@ -10,10 +10,10 @@ import { SearchBox } from "@/components/filters";
 import { Panel } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApi } from "@/lib/api";
 import { errorMessage } from "@/lib/format";
 import { HOSTS } from "@/lib/links";
-import { cn } from "@/lib/utils";
 
 type Host = RepositoryRef["provider"];
 
@@ -123,45 +123,44 @@ function Entry({
   group?: boolean;
 }) {
   const { host, choice, onChange } = picking;
-  const [open, setOpen] = useState(false);
   const covered = coverage(choice[host], path);
   const name = whole ? path : path.slice(path.lastIndexOf("/") + 1);
   return (
-    <li>
-      <div
-        style={{ paddingLeft: `${level * 1.25 + 0.5}rem` }}
-        className="flex min-h-8 items-center gap-2 pr-3 hover:bg-foreground/[0.04]"
-      >
-        <Checkbox
-          aria-label={path}
-          checked={covered === "some" ? "indeterminate" : covered === "all"}
-          onCheckedChange={(wanted) =>
-            onChange({ ...choice, [host]: withCoverage(choice[host], path, wanted === true) })
-          }
-        />
-        {group ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={`Open ${path}`}
-            onClick={() => setOpen(!open)}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
-          >
-            <ChevronRightIcon
-              aria-hidden="true"
-              className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-                open && "rotate-90",
-              )}
-            />
-            <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    <Collapsible asChild>
+      <li>
+        <div
+          style={{ paddingLeft: `${level * 1.25 + 0.5}rem` }}
+          className="flex min-h-8 items-center gap-2 pr-3 hover:bg-foreground/[0.04]"
+        >
+          <Checkbox
+            aria-label={path}
+            checked={covered === "some" ? "indeterminate" : covered === "all"}
+            onCheckedChange={(wanted) =>
+              onChange({ ...choice, [host]: withCoverage(choice[host], path, wanted === true) })
+            }
+          />
+          {group ? (
+            <CollapsibleTrigger
+              aria-label={`Open ${path}`}
+              className="min-w-0 flex-1 items-center gap-1.5 self-stretch focus-visible:ring-inset"
+            >
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+              />
+              <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+            </CollapsibleTrigger>
+          ) : (
             <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
-          </button>
-        ) : (
-          <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+          )}
+        </div>
+        {group && (
+          <CollapsibleContent>
+            <Entries {...picking} ask={{ path }} level={level + 1} />
+          </CollapsibleContent>
         )}
-      </div>
-      {open && <Entries {...picking} ask={{ path }} level={level + 1} />}
-    </li>
+      </li>
+    </Collapsible>
   );
 }

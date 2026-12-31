@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { count, formatDuration, formatNumber } from "@/lib/format";
@@ -215,28 +216,35 @@ function Ended({ job, followed }: { job: Json<JobView>; followed: boolean }) {
   const [open, setOpen] = useState(followed);
   const took = formatDuration(Date.parse(endedAt ?? "") - Date.parse(startedAt ?? ""));
   return (
-    <Section
-      title="The run that you started here"
-      description={
-        <>
-          {stopped
-            ? `It was stopped after ${took}. What it had read is kept, and the next run goes on.`
-            : exitCode === 0
-              ? `It did all that it had to do in ${took}.`
-              : exitCode === null
-                ? `It was cut off after ${took}.`
-                : `Not everything could be done. It took ${took}, and the log says why.`}{" "}
-          That was <Ago at={endedAt} />.
-        </>
-      }
-      actions={
-        <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Hide its log" : "Show its log"}
-        </Button>
-      }
-    >
-      {open && <JobLog lines={lines} live={false} />}
-    </Section>
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <Section
+        title="The run that you started here"
+        description={
+          <>
+            {stopped
+              ? `It was stopped after ${took}. What it had read is kept, and the next run goes on.`
+              : exitCode === 0
+                ? `It did all that it had to do in ${took}.`
+                : exitCode === null
+                  ? `It was cut off after ${took}.`
+                  : `Not everything could be done. It took ${took}, and the log says why.`}{" "}
+            That was <Ago at={endedAt} />.
+          </>
+        }
+        actions={
+          <CollapsibleTrigger asChild>
+            <Button variant="outline">{open ? "Hide its log" : "Show its log"}</Button>
+          </CollapsibleTrigger>
+        }
+      >
+        {/* It takes the gap above it into itself. Wider than the panel, whose edge would be cut off. */}
+        <CollapsibleContent className="-mx-4 -mt-3 px-4">
+          <div className="pt-3 pb-px">
+            <JobLog lines={lines} live={false} />
+          </div>
+        </CollapsibleContent>
+      </Section>
+    </Collapsible>
   );
 }
 

@@ -1,5 +1,4 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Listed, OwnName, RepositoryDetail, Role } from "@af/admin-api";
 import { AgentAnswer } from "@/components/agent-answer";
@@ -12,6 +11,7 @@ import { Nothing, Page, Intro, Panel, Actions } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { formatNumber, plain, shortSha } from "@/lib/format";
@@ -81,7 +81,6 @@ function About({ repository }: { repository: Detail }) {
   const { gitlabUrl } = useApp();
   const { state, sha, languages, frameworks, owners, owner, system, lifecycle, topics } =
     repository;
-  const [readme, setReadme] = useState(false);
   return (
     <Panel className="grid gap-4 p-4">
       <Facts>
@@ -126,25 +125,20 @@ function About({ repository }: { repository: Detail }) {
         </div>
       )}
       {repository.readme && (
-        <div className="grid justify-items-start gap-2">
-          <button
-            type="button"
-            aria-expanded={readme}
-            onClick={() => setReadme(!readme)}
-            className="flex items-center gap-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-          >
+        <Collapsible>
+          <CollapsibleTrigger className="items-center gap-1 text-muted-foreground hover:text-foreground">
             <ChevronRightIcon
               aria-hidden="true"
-              className={readme ? "size-4 rotate-90" : "size-4"}
+              className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
             />
             The start of its README, as the index has it
-          </button>
-          {readme && (
-            <pre className="max-h-96 w-full overflow-auto bg-muted/50 p-3 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre className="mt-2 max-h-96 w-full overflow-auto bg-muted/50 p-3 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
               {repository.readme}
             </pre>
-          )}
-        </div>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </Panel>
   );

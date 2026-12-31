@@ -1688,17 +1688,16 @@ describe("the report", () => {
     expect(said(row)).toBe("What can be chance3 tries for each pull request");
     const content = document.getElementById(row.getAttribute("aria-controls")!)!;
     // Paper has no buttons, so everything is open there.
-    expect([...content.classList]).toEqual(expect.arrayContaining(["hidden", "print:grid"]));
+    expect([...content.classList]).toEqual(expect.arrayContaining(["invisible", "print:visible"]));
     await user.click(row);
     expect(row.ariaExpanded).toBe("true");
-    expect(content.classList).not.toContain("hidden");
+    expect(content.classList).not.toContain("invisible");
     await user.click(row);
     expect(row.ariaExpanded).toBe("false");
 
     await user.click(button("Open all"));
-    const rows = () => screen.getAllByRole("button").filter((one) => one.ariaExpanded !== null);
     const open = () =>
-      rows().filter((one) => one.ariaExpanded === "true" && one.hasAttribute("aria-controls"));
+      within(screen.getByRole("article")).queryAllByRole("button", { expanded: true });
     expect(open().length).toBeGreaterThan(8);
     // Somebody can do something about this. It is not on paper.
     const link = screen.getByRole("link", { name: "Check some of its grades" });

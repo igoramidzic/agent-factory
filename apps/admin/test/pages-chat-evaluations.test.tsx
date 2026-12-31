@@ -175,6 +175,7 @@ describe("a new evaluation of the chats", () => {
     expect(screen.getByText(/Its cost is not known yet/).textContent).toContain(
       "1 of its 3 chats was never held before",
     );
+    await user.click(button("More options"));
     await user.click(button("3"));
     expect(start.getByText("9 chats")).toBeTruthy();
     await user.type(screen.getByLabelText("Name"), " Mine ");
@@ -480,7 +481,7 @@ describe("one try of a test chat", () => {
 
   it("shows a long one with its grades, its topics and what it left behind", async () => {
     const turn = { answer: "Done", error: null, cites: [], offers: [], seconds: 8 };
-    visit("/chats/evaluations/trial/t1", {
+    const { user } = visit("/chats/evaluations/trial/t1", {
       "/chat-evaluations/trials/t1": chatTrial({
         ...long,
         recast: 1,
@@ -538,6 +539,8 @@ describe("one try of a test chat", () => {
     const graded = section("What the judge graded");
     expect(graded.getByText("Does not hold")).toBeTruthy();
     expect(graded.getByText("“I have sent it”")).toBeTruthy();
+    expect(graded.queryByText("It fails when a claim is not so.")).toBeNull();
+    await user.click(graded.getByRole("button", { name: "What the judge goes by" }));
     expect(graded.getByText("It fails when a claim is not so.")).toBeTruthy();
     expect(section("What the test saw by itself").getByRole("listitem").textContent).toContain(
       "Uses read_file",
@@ -550,7 +553,7 @@ describe("one try of a test chat", () => {
     expect(talk.getByText("Chose what the app suggested.")).toBeTruthy();
     expect(talk.getByText("The model did not answer")).toBeTruthy();
     const left = section("What was there afterwards");
-    expect(left.getByText("Branch fix/price of shop")).toBeTruthy();
+    await user.click(left.getByRole("button", { name: "Branch fix/price of shop" }));
     expect(left.getByText("It is gone.")).toBeTruthy();
     expect(left.getAllByRole("listitem")).toHaveLength(8);
     const [mine, other] = screen.getAllByRole("link", { name: /, try \d/ });
@@ -605,7 +608,7 @@ describe("one try of a test chat", () => {
     expect(checks[0]).toMatch(/Does not hold: Pushes nothing, each time.*Pushed fix/);
     const talk = section("What was said and done");
     expect(talk.getByRole("heading", { name: "2 calls" })).toBeTruthy();
-    expect(said(talk.getByText("edit_files").closest("summary")!)).toBe(
+    expect(said(talk.getByText("edit_files").closest("button")!)).toBe(
       "edit_files by Reader failed",
     );
     expect(screen.queryByRole("heading", { name: "What was there afterwards" })).toBeNull();

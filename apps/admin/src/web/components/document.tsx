@@ -197,7 +197,7 @@ function Detail({
           <ChevronRightIcon
             aria-hidden="true"
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform print:hidden",
+              "size-4 shrink-0 text-muted-foreground motion-safe:transition-transform print:hidden",
               open && "rotate-90",
             )}
           />
@@ -211,12 +211,17 @@ function Detail({
       </h3>
       <div
         id={id}
+        // It is always there, for paper. So its row grows and shrinks, and not a Collapsible.
         className={cn(
-          "grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-1 pb-5 md:pl-11 print:grid print:p-0",
-          !open && "hidden",
+          "grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,visibility] duration-200 ease-out motion-reduce:transition-none print:visible print:block print:transition-none",
+          open ? "grid-rows-[1fr]" : "invisible grid-rows-[0fr]",
         )}
       >
-        <Parts parts={parts} link={link} />
+        <div className="min-h-0 overflow-hidden print:overflow-visible">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-1 pb-5 md:pl-11 print:p-0">
+            <Parts parts={parts} link={link} />
+          </div>
+        </div>
       </div>
     </section>
   );

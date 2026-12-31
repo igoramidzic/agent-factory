@@ -1,6 +1,8 @@
+import { ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChatTrialDetail } from "@af/admin-api";
 import { Panel, Section } from "@/components/page";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Json } from "@/lib/api";
 import { count, formatDuration } from "@/lib/format";
 
@@ -77,12 +79,18 @@ const Calls = ({ calls }: { calls: Evidence["calls"] }) => (
 );
 
 const Opened = ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-  <details>
-    <summary className="cursor-pointer py-0.5 [overflow-wrap:anywhere] outline-none focus-visible:ring-1 focus-visible:ring-ring">
-      {title}
-    </summary>
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-l-2 py-2 pl-3">{children}</div>
-  </details>
+  <Collapsible>
+    <CollapsibleTrigger className="max-w-full items-start gap-1.5 py-0.5">
+      <ChevronRightIcon
+        aria-hidden="true"
+        className="mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+      />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+    </CollapsibleTrigger>
+    <CollapsibleContent>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-l-2 py-2 pl-3">{children}</div>
+    </CollapsibleContent>
+  </Collapsible>
 );
 
 const Code = ({ label, children }: { label: string; children: string }) => (
