@@ -60,10 +60,9 @@ export function createWebApp(dir: string, basePath?: string): WebApp {
     const candidate = resolve(root, relative);
     if (candidate !== root && !candidate.startsWith(root + sep)) return null;
     try {
-      // A link out of the directory is not followed.
-      realRoot ??= realpath(root);
-      const real = await realpath(candidate);
-      const base = await realRoot;
+      // A link out of the directory is not followed. Without the directory both of these fail, so
+      // they are awaited together: one that nobody waits for would end the service.
+      const [real, base] = await Promise.all([realpath(candidate), (realRoot ??= realpath(root))]);
       if (real !== base && !real.startsWith(base + sep)) return null;
       if (!(await stat(real)).isFile()) return null;
       return {

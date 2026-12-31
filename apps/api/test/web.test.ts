@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createWebApp, normalizeBasePath, type WebApp } from "../src/web";
 
 describe("the web app served by the API", () => {
@@ -52,6 +52,16 @@ describe("the web app served by the API", () => {
   it("has nothing for a missing file", async () => {
     expect(await web.find("/assets/missing.js")).toBeNull();
     expect(await web.find("/favicon.ico")).toBeNull();
+  });
+
+  it("has nothing without its directory, and leaves the service alone", async () => {
+    const rejected = vi.fn();
+    process.on("unhandledRejection", rejected);
+    onTestFinished(() => void process.off("unhandledRejection", rejected));
+    const app = createWebApp(join(tmpdir(), "af-no-such-pages"));
+    expect(await app.find("/")).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(rejected).not.toHaveBeenCalled();
   });
 
   it("never leaves its directory", async () => {
