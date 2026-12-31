@@ -10,7 +10,7 @@ It reads their tables in PostgreSQL. None of the three has to run for that. You 
 pnpm admin:web
 ```
 
-It serves the pages at <http://localhost:8100>, and [follows changes to the code](#change-it) by itself. Ctrl-C stops it, and with it a run, an evaluation or test chats that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
+It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run, an evaluation or test chats that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
 
 It needs `pnpm install` and the database of Agent Factory. Like the other services it takes `DATABASE_URL`, or the `AF_DB_*` settings, from the environment and from `.env`. The bottom of its navigation names the database. To look at another one:
 
@@ -164,13 +164,7 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 
 ## Change it
 
-`pnpm admin:web` follows the source, so there is no need to start it again:
-
-- A change to the pages shows at once.
-- A change to the server, or to a package, starts the server again, and open pages load again. While a run of the index, an evaluation or test chats that it started are at work, it waits for their end, since they would end with it.
-- Settings are read at the start. After a change to those of the app itself in `.env`, or after `pnpm install`, start it again yourself.
-
-`pnpm --filter @af/admin run start` builds the pages and serves them as they are, without following anything. Use it where others can reach the app.
+`pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once.
 
 | Where                                                       | What is there                                                                                |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |

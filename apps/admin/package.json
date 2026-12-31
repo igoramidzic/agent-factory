@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --import tsx src/dev.ts",
+    "dev": "node --import tsx src/main.ts --dev",
     "build": "vite build",
     "start": "node --import tsx src/main.ts --build",
     "lint": "eslint .",
