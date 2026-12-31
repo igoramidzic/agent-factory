@@ -6,7 +6,7 @@ There are two kinds of test chats:
 
 | Kind           | What it is                                                                                                                                           | What it tells                        | Who decides                                           |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------- |
-| **Short** (57) | One or a few fixed messages about one thing, such as reading a file or creating a Jira issue                                                         | Does everything still work?          | The test itself. It looks at what was done            |
+| **Short** (58) | One or a few fixed messages about one thing, such as reading a file or creating a Jira issue                                                         | Does everything still work?          | The test itself. It looks at what was done            |
 | **Long** (14)  | Somebody works with the agent on something, for ten messages or more. They change their mind, refer to what was said before, and are sometimes wrong | How well does it work with somebody? | The test, and a judge for what only a reader can tell |
 
 The two are never made into one number. A short chat that fails is something to repair. A long one is meant to be hard, so a model does not get all of them right.
@@ -49,7 +49,7 @@ pnpm chat-evaluator
 | `pnpm chat-evaluator --try-judge google:<name>`                         | How often a model grades right                                  |
 | `pnpm chat-evaluator --list`                                            | What there is                                                   |
 
-All 57 short ones took four minutes and 2.2 million tokens with a fast model, six at a time. A long one takes many times as much as a short one, because the agent reads the whole chat again for each answer, and the person and the judge read it, too.
+57 short ones took four minutes and 2.2 million tokens with a fast model, six at a time. A long one takes many times as much as a short one, because the agent reads the whole chat again for each answer, and the person and the judge read it, too.
 
 Several evaluations can go on at the same time. One from a terminal ends with that terminal, and the admin app can go on with what is left. Every test chat starts the code as it is on your disk at that moment, so do not edit the chats while an evaluation runs.
 

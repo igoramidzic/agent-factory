@@ -298,6 +298,40 @@ export async function startGitLab(
     };
   }
 
+  /** The one version that a request has here: its branch as it is now, with the diff of each file. */
+  async function versionOf({ git }: Project, request: MergeRequest) {
+    const head = await asked(git("rev-parse", "--verify", "--quiet", request.source));
+    const base = head && (await asked(git("merge-base", request.target, head)));
+    if (!head || !base) return;
+    const names = await git("diff", "--name-status", "--no-renames", base, head);
+    const files = names.split("\n").filter(Boolean);
+    return {
+      id: request.iid,
+      merge_request_id: request.iid,
+      head_commit_sha: head,
+      base_commit_sha: base,
+      start_commit_sha: base,
+      created_at: request.updated,
+      state: "collected",
+      real_size: String(files.length),
+      diffs: await Promise.all(
+        files.map(async (line) => {
+          const [status, path = ""] = line.split("\t");
+          const text = await git("diff", "--no-renames", base, head, "--", path);
+          return {
+            old_path: path,
+            new_path: path,
+            new_file: status === "A",
+            deleted_file: status === "D",
+            renamed_file: false,
+            // GitLab leaves out the lines that name the file.
+            diff: text.slice(Math.max(0, text.search(/^@@ /m))),
+          };
+        }),
+      ),
+    };
+  }
+
   async function graphql(
     projects: Project[],
     query: string,
@@ -523,6 +557,12 @@ export async function startGitLab(
     const request = project.requests.find((entry) => entry.iid === Number(iid));
     if (!request) return NOT_FOUND;
     if (method === "GET" && !rest) return { json: await requestJson(project, request) };
+    const [, wanted] = /^\/versions(?:\/(\d+))?$/.exec(rest ?? "") ?? [];
+    if (method === "GET" && rest?.startsWith("/versions")) {
+      const version = await versionOf(project, request);
+      if (wanted) return version?.id === Number(wanted) ? { json: version } : NOT_FOUND;
+      return { json: version ? [{ ...version, diffs: undefined }] : [] };
+    }
     if (method === "GET" && rest === "/discussions")
       return { json: query.get("page") && query.get("page") !== "1" ? [] : request.discussions };
     if (method !== "POST") return;

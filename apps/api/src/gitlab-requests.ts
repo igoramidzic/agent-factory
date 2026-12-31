@@ -5,6 +5,7 @@ import {
   listGitLabRequests,
   listMyGitLabRequests,
   readGitLabActivity,
+  readGitLabChanges,
   readGitLabLog,
   readGitLabRequest,
   ScmError,
@@ -165,6 +166,11 @@ export function chatGitLab(
               jobsHidden,
               logs: await failedLogs(found, (log) => readGitLabLog(options, log, limit)),
             };
+          }),
+        changes: (project, number, signal) =>
+          look(signal, async (options, limit, covers) => {
+            if (!covers(project)) throw new GitLabError("uncovered");
+            return readGitLabChanges(options, project, number, limit);
           }),
       };
       return {

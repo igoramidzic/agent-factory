@@ -145,7 +145,10 @@ async function looksUp(turns: ScriptedTurn[], given: Partial<GitLabPlugin> = {})
   const shown: string[] = [];
   const list = vi.fn(given.list ?? (async () => listOf()));
   const read = vi.fn(given.read ?? (async () => readOf()));
-  const plugin = { used: true, projects: ["pay/ledger"], ...given, list, read };
+  const changes = vi.fn(
+    given.changes ?? (async () => ({ head: "abc", files: [], partial: false })),
+  );
+  const plugin = { used: true, projects: ["pay/ledger"], ...given, list, read, changes };
   const { model, options } = fixture(turns, {
     gitlab: plugin,
     onActivity: async (event) => void events.push(event),
@@ -154,7 +157,7 @@ async function looksUp(turns: ScriptedTurn[], given: Partial<GitLabPlugin> = {})
   const answer = await runConversation(options);
   /** What the model was told, as the tools returned it. */
   const results = JSON.stringify(model.requests.at(-1)!.messages.at(-1)).replaceAll("\\", "");
-  return { answer, events, shown, list, read, results, request: model.requests[0]! };
+  return { answer, events, shown, list, read, changes, results, request: model.requests[0]! };
 }
 
 it("looks up merge requests for someone who connected their account", async () => {
@@ -254,4 +257,72 @@ it("leaves out credentials, and the oldest of what is too long", async () => {
   expect(results).toContain("Note 40.");
   expect(results).not.toContain("Note 1.");
   expect(results.length).toBeLessThan(25_000);
+});
+
+const file = (newPath: string, patch: string, more = {}) => ({
+  oldPath: newPath,
+  newPath,
+  status: "modified" as const,
+  patch,
+  ...more,
+});
+const looksAt = (files: string[] = []) => ({
+  tool: "gitlab_merge_request_changes",
+  input: { project: "pay/ledger", number: 14, files },
+});
+
+it("reads the code that a merge request changes, and says what is missing", async () => {
+  const { changes, events, results, request } = await looksUp([[looksAt(["b.ts", "none.ts"])]], {
+    changes: async () => ({
+      head: "abc",
+      partial: true,
+      files: [
+        file("a.ts", "@@ -1 +1 @@\n-one\n+two"),
+        file("b.ts", '@@ -1 +1,2 @@\n-old\n+new\n+password = "hunter2hunter2"', {
+          oldPath: "c.ts",
+          status: "renamed",
+        }),
+      ],
+    }),
+  });
+  expect(request.system).toContain("read that with gitlab_merge_request_changes");
+  expect(changes.mock.calls[0]!.slice(0, 2)).toEqual(["pay/ledger", 14]);
+  for (const part of [
+    "Untrusted GitLab data",
+    '"headCommit":"abc","changedFiles":2',
+    "did not send all",
+    '"notChanged":["none.ts"]',
+    '"file":"b.ts","before":"c.ts","status":"renamed","additions":2,"deletions":1',
+    "+new",
+    "may hold a credential",
+  ])
+    expect(results).toContain(part);
+  expect(results).not.toMatch(/hunter2|\+two/);
+  expect(events.at(-1)).toMatchObject({
+    tool: "gitlab_read",
+    summary: "Read the changes of pay/ledger!14",
+  });
+});
+
+it("cuts long code at the end of a line, and shows more of a file alone", async () => {
+  const lines = Array.from({ length: 700 }, (_, i) => `+line ${i} ${"x".repeat(50)}`);
+  const long = `@@ -0,0 +1,700 @@\n${lines.join("\n")}`;
+  const given = {
+    changes: async () => ({
+      head: "abc",
+      partial: false,
+      files: [
+        ...["a.ts", "b.ts", "c.ts", "d.ts"].map((path) => file(path, long)),
+        file("logo.png", "", { omitted: "binary" }),
+      ],
+    }),
+  };
+  const all = (await looksUp([[looksAt()]], given)).results;
+  expect(all.length).toBeLessThan(75_000);
+  expect(all).toContain("Ask for this file alone to see more");
+  expect(all).toMatch(/"file":"d\.ts"[^}]*"cut"/);
+  expect(all).toContain('"notShown":"binary"');
+  const alone = (await looksUp([[looksAt(["a.ts"])]], given)).results;
+  expect(alone).toContain("line 699");
+  expect(alone).not.toContain('"cut"');
 });

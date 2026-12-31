@@ -1,4 +1,5 @@
 import type { RequestActivity } from "../request-activity";
+import type { ChangedFile } from "../review-diff";
 import type { RepositoryRequest, RepositoryRequestDetail, RequestState } from "../request-contract";
 
 /** Whose merge requests: everyone's in a project, or those that the user has a part in. */
@@ -28,6 +29,15 @@ export interface GitLabRequestRead {
   logs: { name: string; lines: string[] }[];
 }
 
+/** What a merge request changes, as of its newest push. */
+export interface GitLabChanges {
+  /** Its newest commit. Null for a request that changes nothing. */
+  head: string | null;
+  files: ChangedFile[];
+  /** GitLab did not send all of the files. */
+  partial: boolean;
+}
+
 /** Merge requests as the user's own account sees them. It can change nothing. */
 export interface GitLabPlugin {
   /** The paths of the chat's repositories that are on GitLab. */
@@ -36,6 +46,7 @@ export interface GitLabPlugin {
   readonly used: boolean;
   list(query: GitLabListQuery, signal: AbortSignal): Promise<GitLabList>;
   read(project: string, number: number, signal: AbortSignal): Promise<GitLabRequestRead>;
+  changes(project: string, number: number, signal: AbortSignal): Promise<GitLabChanges>;
 }
 
 const errors = {

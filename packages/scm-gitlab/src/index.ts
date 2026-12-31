@@ -1,6 +1,7 @@
 export { createGitLabApi, ScmError } from "./api";
 export type { GitLabApi, GitLabApiOptions } from "./api";
 export { gitlabBrowser } from "./browse";
+export { readGitLabChanges } from "./changes";
 export { createGitLabDirectory, groupFilter as gitlabGroupFilter } from "./directory";
 export type {
   GitLabAccount,

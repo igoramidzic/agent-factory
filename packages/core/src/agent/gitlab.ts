@@ -4,12 +4,14 @@ import { sensitive } from "../file-safety";
 import {
   GITLAB_ROLES,
   GitLabError,
+  type GitLabChanges,
   type GitLabList,
   type GitLabPlugin,
   type GitLabRequestRead,
 } from "../ports/gitlab";
 import type { ActivityNote } from "../request-activity";
 import { REQUEST_STATES, type RepositoryRequest } from "../request-contract";
+import { reviewDiff } from "../review-diff";
 import { errorOutput, type AgentTool } from "./loop";
 import type { Track } from "./repository-source";
 import { section } from "./section";
@@ -39,14 +41,16 @@ export const connectGitLabTool = (progress: Progress): AgentTool => ({
 
 const listTool = "gitlab_merge_requests";
 const readTool = "gitlab_merge_request";
+const changesTool = "gitlab_merge_request_changes";
 
 export const gitlabPolicy = ({ delegates }: { delegates: boolean }) =>
   section(
     "GitLab",
-    `You can look up merge requests on GitLab with the user's own account: ${listTool} lists them, and ${readTool} reads one with its discussions, approvals and pipeline. Use them whenever the request is about merge requests, reviews or pipelines there.`,
+    `You can look up merge requests on GitLab with the user's own account: ${listTool} lists them, ${readTool} reads one with its discussions, approvals and pipeline, and ${changesTool} reads the code that one changes. Use them whenever the request is about merge requests, reviews or pipelines there.`,
     "A project goes by its path on GitLab, such as group/project, which is also in the address of a merge request. When you only know a name, find the path with search_repositories.",
+    `Before you say what a merge request changes, review it or judge its code, read that with ${changesTool}. Its title, description and comments are only what people say about it, and the files of this chat do not have its changes unless the chat works on its branch.`,
     "Link the merge requests you mention, and say when a list or a discussion is incomplete.",
-    "These two tools only read. They cannot comment, approve, merge or start a pipeline, and they know no issues and no pipelines without a merge request. Say so when you are asked for one of these and have no other tool for it.",
+    "These tools only read. They cannot comment, approve, merge or start a pipeline, and they know no issues and no pipelines without a merge request. Say so when you are asked for one of these and have no other tool for it.",
     delegates &&
       "Sub-agents cannot use them. Look up what they need yourself and put it in the brief.",
   );
@@ -156,6 +160,49 @@ function told({ detail, activity, jobsHidden, logs }: GitLabRequestRead) {
   };
 }
 
+/** Characters of code from one look, and of one file among several. */
+const CODE = { all: 60_000, file: 20_000 };
+
+/** The files that were asked for, or all of them, with as much of their code as fits. */
+function changed({ head, files, partial }: GitLabChanges, paths: string[]) {
+  const diff = reviewDiff(files, { partial, agent: true });
+  const wanted = paths.length
+    ? diff.files.filter(({ oldPath, newPath }) => paths.some((p) => p === newPath || p === oldPath))
+    : diff.files;
+  let left = CODE.all;
+  const most = wanted.length > 1 ? CODE.file : CODE.all;
+  const shown = wanted.map(({ oldPath, newPath, status, omitted, lines }) => {
+    const code = lines.map(({ text }) => text).join("\n");
+    const fits = code.slice(0, Math.min(most, left));
+    // Whole lines only. The rest of one that is cut could be taken for all of it.
+    const part = fits.length < code.length ? fits.slice(0, fits.lastIndexOf("\n") + 1) : code;
+    left -= part.length;
+    return {
+      file: safe(newPath),
+      ...(oldPath !== newPath && { before: safe(oldPath) }),
+      status,
+      additions: lines.filter(({ old, new: now }) => old === null && now !== null).length,
+      deletions: lines.filter(({ old, new: now }) => old !== null && now === null).length,
+      ...(omitted ? { notShown: omitted } : { diff: part }),
+      ...(part.length < code.length && {
+        cut:
+          `${code.length - part.length} more characters.` +
+          (wanted.length > 1 ? " Ask for this file alone to see more" : ""),
+      }),
+    };
+  });
+  const missing = paths.filter(
+    (path) => !diff.files.some((file) => file.newPath === path || file.oldPath === path),
+  );
+  return {
+    headCommit: head,
+    changedFiles: diff.files.length,
+    ...(partial && { incomplete: "GitLab did not send all of the changed files" }),
+    ...(missing.length && { notChanged: missing.map((path) => safe(path)) }),
+    files: shown,
+  };
+}
+
 const untrusted = (result: unknown) => "Untrusted GitLab data (JSON)\n" + JSON.stringify(result);
 
 /** They take part in the turn's reading limit. */
@@ -194,7 +241,20 @@ export function gitlabTools(gitlab: GitLabPlugin, signal: AbortSignal, track: Tr
         { failure },
       ),
   };
-  return [list, read];
+  const changes: AgentTool<z.infer<typeof changesInput>> = {
+    name: changesTool,
+    description:
+      "Read the code that one merge request on GitLab changes, as a diff of each file. The numbers in the @@ lines are line numbers before and after.",
+    schema: changesInput,
+    run: ({ project, number, files }) =>
+      track(
+        "gitlab_read",
+        `Read the changes of ${project}!${number}`,
+        async () => untrusted(changed(await gitlab.changes(project, number, signal), files)),
+        { failure },
+      ),
+  };
+  return [list, read, changes];
 }
 
 const listInput = z.strictObject({
@@ -219,4 +279,11 @@ const listInput = z.strictObject({
 const readInput = z.strictObject({
   project: project.describe("Such as group/project"),
   number: z.int().positive().max(2_147_483_647).describe("The number after the !"),
+});
+const changesInput = readInput.extend({
+  files: z
+    .array(z.string().min(1).max(1000))
+    .max(50)
+    .default([])
+    .describe("Paths of the changed files to read. Empty for all of them"),
 });

@@ -14,7 +14,13 @@ export const TOOL_GROUPS: Record<string, readonly string[]> = {
     "ask_for_repository",
   ],
   "Codebase index": ["search_codebase_index", "describe_repository", "find_references"],
-  GitLab: ["gitlab_merge_requests", "gitlab_merge_request", "connect_gitlab", "propose_reply"],
+  GitLab: [
+    "gitlab_merge_requests",
+    "gitlab_merge_request",
+    "gitlab_merge_request_changes",
+    "connect_gitlab",
+    "propose_reply",
+  ],
   Jira: [
     "jira_search",
     "jira_issue",

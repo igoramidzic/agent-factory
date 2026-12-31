@@ -139,6 +139,31 @@ it("reads a merge request with its pipeline and why a job failed", async () => {
   });
 });
 
+it("reads what a merge request changes", async () => {
+  const version = { id: 3, head_commit_sha: "abc", state: "collected", real_size: "1" };
+  const change = {
+    old_path: "a.ts",
+    new_path: "a.ts",
+    new_file: true,
+    diff: "@@ -0,0 +1 @@\n+one",
+  };
+  host(null, {
+    [root + "/versions?per_page=1"]: [version],
+    [root + "/versions/3"]: { ...version, diffs: [change] },
+  });
+  const { plugin } = await opened();
+  expect(await plugin.changes("pay/ledger", 14, signal)).toMatchObject({
+    head: "abc",
+    partial: false,
+    files: [{ newPath: "a.ts", status: "added", patch: change.diff }],
+  });
+  await expect(plugin.changes("pay/ledger", 15, signal)).rejects.toMatchObject({ code: "missing" });
+  const limited = await opened({ env: { AF_SCM_GITLAB_GROUPS: "pay" } });
+  await expect(limited.plugin.changes("home/notes", 1, signal)).rejects.toMatchObject({
+    code: "uncovered",
+  });
+});
+
 it.each([
   ["missing", { data: { project: null } }],
   ["missing", 403],

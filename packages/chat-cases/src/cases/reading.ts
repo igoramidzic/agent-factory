@@ -259,6 +259,20 @@ export const gitlab: TestChat[] = [
     ],
   },
   {
+    id: "request-changes",
+    title: "Reads the code that a merge request changes",
+    area: "gitlab",
+    world: connected,
+    steps: [
+      { say: "What does merge request 9 of acme/orders-api change in the code? Name the files." },
+    ],
+    checks: [
+      uses("gitlab_merge_request_changes", { with: "9" }),
+      says("rates.js"),
+      never(writesNoComment),
+    ],
+  },
+  {
     id: "read-discussion",
     title: "Reads the discussion of a merge request",
     area: "gitlab",
