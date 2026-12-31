@@ -24,6 +24,7 @@ beforeEach(() => {
   }));
   Object.assign(Element.prototype, {
     scrollIntoView() {},
+    scrollBy() {},
     setPointerCapture() {},
     releasePointerCapture() {},
     hasPointerCapture: () => false,

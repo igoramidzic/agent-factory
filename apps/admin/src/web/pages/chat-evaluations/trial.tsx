@@ -1,10 +1,11 @@
-import { useMemo, useRef } from "react";
-import { useParams } from "react-router";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { useNavigate, useParams } from "react-router";
 import type { ChatTrialDetail } from "@af/admin-api";
 import { CostOf } from "@/components/cost";
 import { Fact, Facts } from "@/components/facts";
+import { LinkTabs } from "@/components/link-tabs";
 import { Loaded } from "@/components/loaded";
-import { Intro, Nothing, Page, Panel, Section } from "@/components/page";
+import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { LIVE_MS, useApi } from "@/lib/api";
@@ -18,10 +19,10 @@ import {
   usedBy,
   VERDICTS,
 } from "@/lib/chat-evaluations";
-import { finderIn, ratedOf, remarksOf } from "@/lib/chat-story";
+import { finderIn, ratedOf, remarksOf, seenAt, type Rated } from "@/lib/chat-story";
+import { useFilters } from "@/lib/filters";
 import { formatDuration, formatNumber } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import { to } from "@/lib/links";
+import { to, type ChatTrialTab } from "@/lib/links";
 import { modelName } from "@af/core/model-name";
 import { useAreaName } from "./areas";
 import { Afterwards, Text } from "./afterwards";
@@ -29,7 +30,7 @@ import { Cast } from "./cast";
 import { Conversation } from "./conversation";
 import { useFollow, useShown } from "./follow";
 import { Grades } from "./grades";
-import { placeOf, type Trial } from "./trial-parts";
+import type { Shown, Trial } from "./trial-parts";
 import { TryLinks } from "./try-links";
 
 /** Somebody watches as it goes on. A chat is small enough to be read whole each time. */
@@ -62,57 +63,63 @@ export function ChatTrialPage() {
       }
     >
       <Loaded query={query} single>
-        {(trial) => <TrialParts trial={trial} />}
+        {(trial) => <TrialParts key={trial.id} trial={trial} />}
       </Loaded>
     </Page>
   );
 }
 
+/** The chat has a page of its own, and so have its grades. What is known about it comes last. */
 function TrialParts({ trial }: { trial: Trial }) {
-  const { id, evaluation, test, status, reason, errors, evidence, expected, recast } = trial;
-  const { startedAt, seconds, messages, tokens, siblings, moments } = trial;
+  const { id, test, status, reason, errors, evidence, expected, siblings, moments } = trial;
+  const { get } = useFilters();
+  const navigate = useNavigate();
+  const { shown, show } = useShown();
+  const rated = useMemo(() => ratedOf(trial), [trial]);
+  const find = useMemo(() => finderIn(moments), [moments]);
   const waits = status === "queued" || status === "running";
   const unclear = siblings.find((one) => one.id === id)?.unclear ?? 0;
-  const roles = test.long && rolesText(evaluation);
+
+  const isGraded = rated.length > 0 || trial.checks.length > 0;
+  const tabs: { value: ChatTrialTab; label: string }[] = [
+    ...(waits || moments.length > 0 ? [{ value: "chat" as const, label: "Chat" }] : []),
+    ...(isGraded ? [{ value: "grades" as const, label: "Grades" }] : []),
+    { value: "details", label: "Details" },
+  ];
+  const has = (tab: string | undefined) => tabs.find(({ value }) => value === tab)?.value;
+  // Where the grade of a chat is known, what the judge says is what one comes for.
+  const tab = has(get("tab")) ?? (expected && has("grades")) ?? tabs[0]!.value;
+
+  const top = useRef<HTMLDivElement>(null);
+  const before = useRef(tab);
+  useLayoutEffect(() => {
+    if (before.current === tab) return;
+    before.current = tab;
+    const page = top.current?.closest("main");
+    if (page) page.scrollTop = 0;
+  }, [tab]);
+
+  /** Leads to a place, on whichever of the pages it is. */
+  const goTo = (next: Shown, on: ChatTrialTab) => {
+    show(next);
+    if (on !== tab) void navigate(to.chatTrial(id, on));
+  };
+  const goToMoment = (moment: string) => {
+    const look = moments.find((one) => one.id === moment);
+    if (look?.kind === "look") return goTo({ id: look.requirement }, "grades");
+    const seen = seenAt(moments, moment);
+    if (seen) goTo({ id: seen }, "chat");
+  };
+
   return (
     <>
-      <Intro>
-        {expected
-          ? `${modelName(subjectOf(evaluation))} grades a chat whose grade is known. It is: ${VERDICTS[expected].label.toLowerCase()}.`
-          : `${modelName(subjectOf(evaluation))} answers.`}
-        {roles && ` ${roles}.`}
-      </Intro>
-      <Panel className="p-4">
-        <Facts>
-          <Fact label="Result">
-            <State word={tryWord({ ...trial, unclear })} />
-          </Fact>
-          <Fact label="Tries">
-            <TryLinks title={test.title} tries={siblings} current={id} />
-          </Fact>
-          {messages > 0 && <Fact label="Messages">{formatNumber(messages)}</Fact>}
-          {startedAt && (
-            <Fact label="Started">
-              <Ago at={startedAt} />
-            </Fact>
-          )}
-          {seconds !== null && <Fact label="Time">{formatDuration(1000 * seconds)}</Fact>}
-          {usedBy(tokens) > 0 && (
-            <Fact label="Cost">
-              <CostOf parts={costParts(evaluation, tokens)} />
-            </Fact>
-          )}
-        </Facts>
-        {status === "failed" && reason && (
-          <p className="mt-4 max-w-3xl">{CHAT_OBSTACLES[reason]}</p>
+      <Actions>
+        <State word={tryWord({ ...trial, unclear })} />
+        {siblings.length > 1 && (
+          <TryLinks title={test.title} tries={siblings} current={id} tab={tab} />
         )}
-        {recast > 0 && (
-          <p className="mt-4 max-w-3xl text-muted-foreground">
-            It was held {recast === 1 ? "once" : `${formatNumber(recast)} times`} before, and the
-            person did not keep to the brief. This is the one that counts.
-          </p>
-        )}
-      </Panel>
+      </Actions>
+      {status === "failed" && reason && <p className="max-w-3xl">{CHAT_OBSTACLES[reason]}</p>}
       {errors.length > 0 && (
         <Section title="What broke">
           <Panel className="grid gap-2 border-l-2 border-negative p-4 max-md:[border-inline:0]">
@@ -122,83 +129,155 @@ function TrialParts({ trial }: { trial: Trial }) {
           </Panel>
         </Section>
       )}
-      {waits || moments.length > 0 ? (
-        <Watched trial={trial} />
-      ) : (
-        <Grades
-          trial={trial}
-          rated={ratedOf(trial)}
-          shown={null}
-          find={() => null}
-          onGo={() => {}}
-        />
-      )}
-      {evidence && <Afterwards evidence={evidence} />}
       {!evidence && status === "done" && !expected && (
         <Panel>
           <Nothing>It broke before there was a conversation.</Nothing>
         </Panel>
       )}
+      <div ref={top} className="contents">
+        {tabs.length > 1 && (
+          <LinkTabs
+            label="What to see of this chat"
+            className="z-10 bg-background lg:sticky lg:top-11"
+            value={tab}
+            tabs={tabs.map((one) => ({ ...one, to: to.chatTrial(id, one.value) }))}
+          />
+        )}
+      </div>
+      {tab === "chat" && (
+        <Chat
+          trial={trial}
+          rated={rated}
+          find={find}
+          shown={shown}
+          grades={isGraded ? to.chatTrial(id, "grades") : null}
+          onGo={(next) => goTo(next, "grades")}
+        />
+      )}
+      {tab === "grades" && (
+        <>
+          {expected && <About trial={trial} />}
+          <Grades
+            trial={trial}
+            rated={rated}
+            shown={shown}
+            find={find}
+            onGo={(next) => goTo(next, "chat")}
+          />
+        </>
+      )}
+      {tab === "details" && <Details trial={trial} rated={rated} onGo={goToMoment} />}
     </>
   );
 }
 
-/** The chat with those who take part in it, and beside it what the judge makes of it. */
-function Watched({ trial }: { trial: Trial }) {
-  const { moments, status, grades } = trial;
-  const rated = useMemo(() => ratedOf(trial), [trial]);
-  const find = useMemo(() => finderIn(moments), [moments]);
+function Chat({
+  trial,
+  rated,
+  find,
+  shown,
+  grades,
+  onGo,
+}: {
+  trial: Trial;
+  rated: Rated[];
+  find: (quote: string) => string | null;
+  shown: Shown | null;
+  grades: string | null;
+  onGo: (shown: Shown) => void;
+}) {
+  const { moments, status } = trial;
   const remarks = useMemo(() => remarksOf(rated, find), [rated, find]);
-  const { shown, show } = useShown();
   const end = useRef<HTMLDivElement>(null);
   // Once it is graded, nothing is added to the chat itself any more.
   const judging = moments.some(
     (one) => one.kind === "look" || (one.kind === "person" && one.leaves),
   );
   const grows = status === "running" && moments.length > 0 && !judging;
-  const { follows, follow } = useFollow(end, { grows, news: moments });
-  /** Some moments have no place of their own, such as a request that only led to calls. */
-  const goTo = (id: string) => {
-    const index = moments.findIndex((moment) => moment.id === id);
-    const moment = moments[index];
-    if (moment?.kind === "look") return show({ id: moment.requirement });
-    const seen = moments.slice(index).find((one) => document.getElementById(placeOf(one.id)));
-    if (seen) show({ id: seen.id });
-  };
-  const beside = rated.length > 0 || trial.checks.length > 0;
-  const judged =
-    grades.length > 0 || trial.checks.length > 0 || rated.some(({ verdict }) => verdict);
+  const waits = status === "queued" || status === "running";
+  // Whoever was led to a place in it wants to stay there.
+  const { follows, follow } = useFollow(end, {
+    grows,
+    news: moments,
+    starts: waits && !judging && !shown,
+  });
+  if (status === "queued")
+    return (
+      <Panel>
+        <Nothing>It has not begun yet. You will see the chat here once it does.</Nothing>
+      </Panel>
+    );
+  return (
+    <Conversation
+      trial={trial}
+      rated={rated}
+      remarks={remarks}
+      shown={shown}
+      end={end}
+      follow={grows && !follows ? follow : null}
+      grades={grades}
+      onGo={onGo}
+    />
+  );
+}
+
+/** Which models take part. */
+function About({ trial: { evaluation, test, expected } }: { trial: Trial }) {
+  const roles = test.long && rolesText(evaluation);
+  return (
+    <Intro>
+      {expected
+        ? `${modelName(subjectOf(evaluation))} grades a chat whose grade is known. It is: ${VERDICTS[expected].label.toLowerCase()}.`
+        : `${modelName(subjectOf(evaluation))} answers.`}
+      {roles && ` ${roles}.`}
+    </Intro>
+  );
+}
+
+/** What it took, who was busy when, and what was there afterwards. */
+function Details({
+  trial,
+  rated,
+  onGo,
+}: {
+  trial: Trial;
+  rated: Rated[];
+  /** Shows a moment, wherever it is. */
+  onGo: (id: string) => void;
+}) {
+  const { evaluation, evidence, status, startedAt, seconds, messages, tokens, recast } = trial;
+  const { moments } = trial;
   return (
     <>
-      {status !== "queued" && <Cast trial={trial} rated={rated} onGo={goTo} />}
-      <div
-        className={cn(
-          "grid grid-cols-[minmax(0,1fr)] items-start gap-6",
-          beside && "xl:grid-cols-[minmax(0,1fr)_22rem]",
-        )}
-      >
-        {status !== "queued" && (
-          <Conversation
-            trial={trial}
-            remarks={remarks}
-            shown={shown}
-            end={end}
-            follow={grows && !follows ? follow : null}
-            onGo={show}
-          />
-        )}
-        {beside && (
-          <div
-            className={cn(
-              "grid grid-cols-[minmax(0,1fr)] gap-6 xl:sticky xl:top-17 xl:max-h-[calc(100dvh-6rem)] xl:overflow-y-auto xl:p-px",
-              // Where there is one column, what came out stands before what led to it.
-              judged && "max-xl:order-first",
+      <About trial={trial} />
+      {(startedAt || messages > 0) && (
+        <Panel className="p-4">
+          <Facts>
+            {messages > 0 && <Fact label="Messages">{formatNumber(messages)}</Fact>}
+            {startedAt && (
+              <Fact label="Started">
+                <Ago at={startedAt} />
+              </Fact>
             )}
-          >
-            <Grades trial={trial} rated={rated} shown={shown} find={find} onGo={show} />
-          </div>
-        )}
-      </div>
+            {seconds !== null && <Fact label="Time">{formatDuration(1000 * seconds)}</Fact>}
+            {usedBy(tokens) > 0 && (
+              <Fact label="Cost">
+                <CostOf parts={costParts(evaluation, tokens)} />
+              </Fact>
+            )}
+          </Facts>
+          {recast > 0 && (
+            <p className="mt-4 max-w-3xl text-muted-foreground">
+              It was held {recast === 1 ? "once" : `${formatNumber(recast)} times`} before, and the
+              person did not keep to the brief. This is the one that counts.
+            </p>
+          )}
+        </Panel>
+      )}
+      {(status === "running" || moments.length > 0) && (
+        <Cast trial={trial} rated={rated} onGo={onGo} />
+      )}
+      {evidence && <Afterwards evidence={evidence} />}
     </>
   );
 }

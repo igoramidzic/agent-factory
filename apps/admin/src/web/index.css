@@ -157,6 +157,16 @@
     }
   }
 
+  /* Something new comes in from the side of whoever sent it. */
+  --animate-arrive: arrive 280ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      translate: var(--arrive-from, 0) 0.625rem;
+    }
+  }
+
   /* Something is going on right now. */
   --animate-breathe: breathe 2.4s ease-in-out infinite;
 

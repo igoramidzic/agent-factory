@@ -74,6 +74,21 @@ export function blocksOf(moments: Moment[]): Block[] {
   return blocks;
 }
 
+/**
+ * Where in the chat a moment is seen. Some have no place of their own, such as a request that only
+ * led to calls: those are seen in what came next.
+ */
+export function seenAt(moments: Moment[], id: string): string | null {
+  const places = new Set(
+    blocksOf(moments).flatMap((block) =>
+      block.kind === "work" ? block.items.map((item) => item.id) : [block.id],
+    ),
+  );
+  const index = moments.findIndex((moment) => moment.id === id);
+  if (index < 0) return null;
+  return moments.slice(index).find((one) => places.has(one.id))?.id ?? null;
+}
+
 export type Role = "person" | "agent" | "judge";
 export interface Stretch {
   id: string;

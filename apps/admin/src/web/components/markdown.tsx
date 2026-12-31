@@ -21,8 +21,12 @@ const components: Components = {
   h2: Heading,
   h3: Heading,
   h4: Heading,
-  ul: ({ node: _node, ...props }) => <ul className="grid list-disc gap-0.5 pl-4" {...props} />,
-  ol: ({ node: _node, ...props }) => <ol className="grid list-decimal gap-0.5 pl-5" {...props} />,
+  ul: ({ node: _node, ...props }) => (
+    <ul className="grid list-disc grid-cols-[minmax(0,1fr)] gap-0.5 pl-4" {...props} />
+  ),
+  ol: ({ node: _node, ...props }) => (
+    <ol className="grid list-decimal grid-cols-[minmax(0,1fr)] gap-0.5 pl-5" {...props} />
+  ),
   blockquote: ({ node: _node, ...props }) => (
     <blockquote className="border-l-2 pl-3 text-muted-foreground" {...props} />
   ),

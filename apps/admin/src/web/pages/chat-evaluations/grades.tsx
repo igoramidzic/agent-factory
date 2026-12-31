@@ -132,11 +132,15 @@ function Requirement({
   const usual = known || !!shown || word.tone === "bad" || word.tone === "warn" || !!grade?.ruling;
   const open = chosen && (!shown || chosen.after === shown) ? chosen.open : usual;
   return (
-    <li id={placeOf(text)} className={cn("scroll-m-20", shown && "bg-muted/60")}>
+    <li id={placeOf(text)} className={cn("scroll-m-24", shown && "bg-muted/60")}>
       <Collapsible open={open} onOpenChange={(open) => setChosen({ open, after: shown })}>
         <CollapsibleTrigger className="w-full items-start justify-between gap-2 px-4 py-2.5 hover:bg-muted/40">
           <span className="grid gap-0.5">
-            <State word={{ ...word, text: undefined }}>
+            <State
+              key={word.label}
+              word={{ ...word, text: undefined }}
+              className="motion-safe:animate-reveal"
+            >
               <span className={cn(verdict === null && "text-muted-foreground")}>{text}</span>
             </State>
             <span className="pl-5.5 text-muted-foreground">

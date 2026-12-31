@@ -5,17 +5,21 @@ import {
   PaperclipIcon,
   WrenchIcon,
 } from "lucide-react";
-import { memo, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { memo, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Link } from "react-router";
 import { modelName } from "@af/core/model-name";
 import { Markdown } from "@/components/markdown";
-import { Panel, Section } from "@/components/page";
+import { TEXT_LINK } from "@/components/code";
+import { Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   blocksOf,
   doingNow,
+  doingOf,
   gistOf,
+  tallyOf,
   wordsIn,
   writerOf,
   type AnswerMoment,
@@ -27,11 +31,13 @@ import {
   type Role,
   type StepMoment,
 } from "@/lib/chat-story";
+import { tryWord } from "@/lib/chat-evaluations";
 import { count, formatDuration, formatRunning } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { cn } from "@/lib/utils";
 import { Code } from "./afterwards";
 import { Pulse, ROLES } from "./cast";
+import { useArrivals } from "./arrivals";
 import { placeOf, type Shown, type Trial } from "./trial-parts";
 
 /** What somebody can press under an answer. */
@@ -46,6 +52,14 @@ const OFFERS: Record<string, string> = {
 const AGENT = new Set<string>(["work", "writing", "answer"] satisfies Block["kind"][]);
 const turnOf = (block: Block): number =>
   block.kind === "work" ? block.items[0]!.turn : block.kind === "topic" ? 0 : block.turn;
+/** An answer takes the place of what was being written, so it does not come in a second time. */
+const keyOf = (block: Block) =>
+  block.kind === "writing" || block.kind === "answer" ? `reply ${block.turn}` : block.id;
+/** How something comes in. Null: it was there before. */
+const arriving = (order: number | null) => ({
+  className: order === null ? undefined : "motion-safe:animate-arrive",
+  style: order ? ({ animationDelay: `${70 * order}ms` } satisfies CSSProperties) : undefined,
+});
 
 /** All that was said and done, as somebody in the chat would see it, also while it goes on. */
 export function Conversation({
@@ -54,6 +68,8 @@ export function Conversation({
   shown,
   end,
   follow,
+  rated,
+  grades,
   onGo,
 }: {
   trial: Trial;
@@ -63,28 +79,44 @@ export function Conversation({
   end: RefObject<HTMLDivElement | null>;
   /** Null: the page shows the newest already, or nothing new comes. */
   follow: (() => void) | null;
+  rated: Rated[];
+  /** The address of what the judge and the test make of it. Null: there is nothing. */
+  grades: string | null;
   onGo: (shown: Shown) => void;
 }) {
   const { moments, told, status, evaluation, test } = trial;
   const blocks = useMemo(() => blocksOf(moments), [moments]);
-  const doing = status === "running" ? doingNow(moments) : null;
+  const orderOf = useArrivals(
+    blocks.flatMap((block) => [
+      keyOf(block),
+      ...(block.kind === "work" ? block.items.map(({ id }) => id) : []),
+    ]),
+  );
+  const now = status === "running" ? doingNow(moments) : null;
+  const doing = now?.who === "judge" ? { who: now.who, ...doingOf("judge", trial, rated) } : now;
   const under = (id: string) => <Remarks about={remarks.get(id) ?? []} onGo={onGo} />;
   return (
-    <Section
-      title="What was said and done"
-      description={
-        !told &&
-        moments.length > 0 &&
-        "Nobody kept the agent’s notes, the times and who wrote what when this chat was held. Newer ones have them."
-      }
-    >
+    <section className="mx-auto grid w-full max-w-4xl grid-cols-[minmax(0,1fr)] gap-3">
+      <h2 className="sr-only">What was said and done</h2>
+      {!told && moments.length > 0 && (
+        <p className="text-muted-foreground">
+          Nobody kept the agent’s notes, the times and who wrote what when this chat was held. Newer
+          ones have them.
+        </p>
+      )}
       <Panel className="relative">
         <ol className="grid grid-cols-[minmax(0,1fr)] gap-5 p-4 md:p-6">
           {blocks.map((block, index) => (
             <li
-              key={block.id}
+              key={keyOf(block)}
               id={placeOf(block.id)}
-              className="grid scroll-m-20 grid-cols-[minmax(0,1fr)] motion-safe:animate-reveal"
+              style={arriving(orderOf(keyOf(block))).style}
+              className={cn(
+                "grid scroll-m-24 grid-cols-[minmax(0,1fr)]",
+                block.kind === "person" && !block.leaves && "[--arrive-from:1rem]",
+                AGENT.has(block.kind) && "[--arrive-from:-1rem]",
+                arriving(orderOf(keyOf(block))).className,
+              )}
             >
               {block.kind === "topic" && <Topic {...block} topics={test.topics} />}
               {block.kind === "person" && (
@@ -101,14 +133,23 @@ export function Conversation({
                   />
                 </div>
               )}
-              {block.kind === "work" && <Work items={block.items} remarks={under} shown={shown} />}
+              {block.kind === "work" && (
+                <Work items={block.items} remarks={under} shown={shown} orderOf={orderOf} />
+              )}
               {block.kind === "writing" && (
-                <Markdown text={block.text} className="max-w-3xl opacity-80" />
+                // Each part fades in as it begins.
+                <Markdown
+                  text={block.text}
+                  className="max-w-3xl opacity-80 motion-safe:*:animate-reveal"
+                />
               )}
               {block.kind === "answer" && <Answer moment={block}>{under(block.id)}</Answer>}
             </li>
           ))}
-          {status === "running" && <Now doing={doing} />}
+          {status === "running" && (
+            <Now key={doing?.who} doing={doing} grades={doing?.who === "judge" ? grades : null} />
+          )}
+          {status === "done" && grades && <Outcome trial={trial} rated={rated} grades={grades} />}
         </ol>
         <div ref={end} />
         {follow && (
@@ -120,22 +161,59 @@ export function Conversation({
           </div>
         )}
       </Panel>
-    </Section>
+    </section>
   );
 }
 
-/** What goes on right now, where the next thing will stand. */
-function Now({ doing }: { doing: (Doing & { who: Role }) | null }) {
+const ToGrades = ({ grades }: { grades: string }) => (
+  <Link to={grades} className={TEXT_LINK}>
+    See the grades
+  </Link>
+);
+
+/** What goes on right now, on the side where the next thing will stand. */
+function Now({ doing, grades }: { doing: (Doing & { who: Role }) | null; grades: string | null }) {
   const now = useNow();
   return (
-    <li className="flex items-center gap-2 text-muted-foreground">
-      <Pulse />
-      <span>
+    <li
+      className={cn(
+        "flex flex-wrap items-center gap-2 text-muted-foreground motion-safe:animate-reveal",
+        doing?.who === "person" && "justify-self-end",
+      )}
+    >
+      {doing?.busy === false ? null : <Dots />}
+      <span key={doing?.text} className="motion-safe:animate-reveal">
         {doing ? `${ROLES[doing.who].name}: ${doing.text}` : "The app of this chat starts"}
         {doing?.since && (
           <span className="tabular-nums"> {formatRunning(Math.max(0, now - doing.since))}</span>
         )}
       </span>
+      {grades && <ToGrades grades={grades} />}
+    </li>
+  );
+}
+
+/** Somebody is about to say something. */
+const Dots = () => (
+  <span aria-hidden="true" className="flex shrink-0 gap-1 bg-muted px-2.5 py-2">
+    {[0, 1, 2].map((index) => (
+      <span
+        key={index}
+        className="size-1.5 animate-breathe rounded-full bg-foreground [animation-duration:1.2s] motion-reduce:animate-none"
+        style={{ animationDelay: `${200 * index}ms` }}
+      />
+    ))}
+  </span>
+);
+
+/** How it came out, at its end. */
+function Outcome({ trial, rated, grades }: { trial: Trial; rated: Rated[]; grades: string }) {
+  const unclear = rated.filter(({ verdict }) => verdict === "unclear").length;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-5 motion-safe:animate-reveal">
+      <State word={{ ...tryWord({ ...trial, unclear }), text: undefined }} />
+      {rated.length > 0 && <span className="text-muted-foreground">{tallyOf(rated)}</span>}
+      <ToGrades grades={grades} />
     </li>
   );
 }
@@ -257,7 +335,7 @@ const Remarks = ({ about, onGo }: { about: Rated[]; onGo: (shown: Shown) => void
   about.length > 0 && (
     <ul aria-label="What the judge says about it" className="grid gap-1 border-l-2 pl-3">
       {about.map(({ text, word }) => (
-        <li key={text}>
+        <li key={text} className="motion-safe:animate-reveal">
           <button
             type="button"
             className="cursor-pointer text-left outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
@@ -277,10 +355,12 @@ function Work({
   items,
   remarks,
   shown,
+  orderOf,
 }: {
   items: (StepMoment | CallMoment)[];
   remarks: (id: string) => ReactNode;
   shown: Shown | null;
+  orderOf: (id: string) => number | null;
 }) {
   const calls = items.filter(({ kind }) => kind === "call").length;
   return (
@@ -293,8 +373,10 @@ function Work({
         <div
           key={item.id}
           id={placeOf(item.id)}
+          style={arriving(orderOf(item.id)).style}
           className={cn(
-            "grid scroll-m-20 grid-cols-[minmax(0,1fr)] gap-1 motion-safe:animate-reveal",
+            "grid scroll-m-24 grid-cols-[minmax(0,1fr)] gap-1",
+            arriving(orderOf(item.id)).className,
             item.agent && "ml-5",
           )}
         >

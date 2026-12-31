@@ -32,6 +32,7 @@ export function codeUrl(
 export const HOSTS = { github: "GitHub", gitlab: "GitLab" } as const;
 
 export type RepositoryTab = "names" | "answers";
+export type ChatTrialTab = "chat" | "grades" | "details";
 
 /** A page whose filters can be in its address. */
 const list = (path: string) => (query?: Record<string, string | undefined>) => address(path, query);
@@ -82,7 +83,7 @@ export const to = {
   chatEvaluation: (id: string) => `/chats/evaluations/${id}`,
   /** One part of an evaluation: an area of the test chats, or `tools`. */
   chatArea: (id: string, area: string) => `/chats/evaluations/${id}/${area}`,
-  chatTrial: (id: string) => `/chats/evaluations/trial/${id}`,
+  chatTrial: (id: string, tab?: ChatTrialTab) => address(`/chats/evaluations/trial/${id}`, { tab }),
   chatReport: list("/chats/evaluations/report"),
   /** Of two evaluations, `of` beside `with`. */
   chatComparison: list("/chats/evaluations/compare"),

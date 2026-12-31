@@ -149,11 +149,11 @@ If a provider’s limit is reached or a key is refused, the evaluation stops and
 
 ### Watch a chat
 
-Every try of a test chat has a page that shows the chat itself, also while it goes on. While an evaluation runs, its page lists under **Right now** what is held at the moment. Choose one to watch it.
+Every try of a test chat has a page that shows the chat itself, also while it goes on. While an evaluation runs, its page lists under **Right now** what is held at the moment. Choose one to watch it. How it came out is beside its title, with links to the other tries.
 
-- **Who takes part** is at the top: the person, the agent and the judge, each with its model, what it does right now, what it cost, and when it was busy. Click a bar to see what happened then.
-- **What was said and done** is the chat as somebody in it would see it, with the agent's notes, each call of a tool with what it was given and what it answered, and the model that wrote each message. "In words of the test" is what the test chat itself lays down. **Follow the chat** keeps the newest in view until you scroll up.
-- **What the judge grades** fills once the chat is over, a requirement at a time. The judge looks again before something counts as not met, and you see that too. Click a quote to see where in the chat it was said. The judge's verdict also stands there, below what it is about.
+- **Chat** is the chat as somebody in it would see it, with the agent's notes, each call of a tool with what it was given and what it answered, and the model that wrote each message. "In words of the test" is what the test chat itself lays down. While it goes on, messages, notes and calls come in one after the other, and the page keeps the newest in view until you scroll up. **Follow the chat** takes you back to it. Once the chat is over, its end says how the judge gets on.
+- **Grades** has what the judge grades, a requirement at a time, and what the test saw by itself. The judge looks again before something counts as not met, and you see that too. Click a quote to see where in the chat it was said. The judge's verdict also stands there, below what it is about, and leads back to the grade.
+- **Details** has what it took, and who takes part: the person, the agent and the judge, each with its model, what it does right now, what it cost, and when it was busy. Click a bar to see what happened then. Below is what was there afterwards.
 
 What the judge gets to read is not changed by any of this. The page reads the table `moments`, which the evaluator fills while it holds a chat ([`moments.ts`](../packages/chat-cases/src/moments.ts) says what is in it). A chat from before that table was there is shown too, without the agent's notes, the times and who wrote what.
 

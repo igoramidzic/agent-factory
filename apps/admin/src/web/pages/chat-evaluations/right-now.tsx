@@ -26,7 +26,10 @@ export const RightNow = ({ live }: { live: Json<ChatLive>[] }) =>
                   <Pulse />
                   <span className="grid min-w-0 md:grid-cols-2 md:gap-4">
                     <span className="truncate font-medium">{title}</span>
-                    <span className="truncate text-muted-foreground">
+                    <span
+                      key={doing && doing.who + doing.text}
+                      className="truncate text-muted-foreground motion-safe:animate-reveal"
+                    >
                       {doing ? `${ROLES[doing.who].name}: ${doing.text}` : "Its app starts"}
                     </span>
                   </span>

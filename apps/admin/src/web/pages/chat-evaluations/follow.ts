@@ -5,17 +5,28 @@ import { placeOf, type Shown } from "./trial-parts";
 /** What scrolls the page. */
 const pageOf = (element: Element | null) => element?.closest("main") ?? null;
 const NEAR = 48;
+const isCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Keeps the end of something that grows in view, once somebody has gone there. It lets go as soon as
- * they scroll away.
+ * Keeps the end of something that grows in view. It lets go as soon as somebody scrolls away, and
+ * takes hold again when they return to the end.
  */
 export function useFollow(
   end: RefObject<HTMLElement | null>,
-  { grows, news }: { grows: boolean; news: unknown },
+  {
+    grows,
+    news,
+    starts,
+  }: {
+    grows: boolean;
+    news: unknown;
+    /** It begins at the end, and not where the page does. */
+    starts: boolean;
+  },
 ): { follows: boolean; follow: () => void } {
-  const [follows, setFollows] = useState(false);
-  const held = useRef(false);
+  const [follows, setFollows] = useState(starts);
+  const held = useRef(starts);
+  const begun = useRef(false);
   const hold = useCallback((next: boolean) => {
     held.current = next;
     setFollows(next);
@@ -26,7 +37,8 @@ export function useFollow(
       if (!page || !end.current) return;
       const below =
         end.current.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom;
-      page.scrollBy({ top: below + 24, behavior });
+      // Whatever becomes shorter would pull the page up, as if somebody had scrolled away.
+      if (below + 24 > 0) page.scrollBy({ top: below + 24, behavior });
     },
     [end],
   );
@@ -46,7 +58,16 @@ export function useFollow(
     return () => page.removeEventListener("scroll", scrolled);
   }, [end, grows, hold]);
   useLayoutEffect(() => {
-    if (held.current) toEnd("instant");
+    if (begun.current) {
+      if (held.current) toEnd(isCalm() ? "instant" : "smooth");
+      return;
+    }
+    // A page that opens goes to its top first.
+    const frame = requestAnimationFrame(() => {
+      begun.current = true;
+      if (held.current) toEnd("instant");
+    });
+    return () => cancelAnimationFrame(frame);
   }, [news, toEnd]);
   return {
     follows: follows && grows,
@@ -69,11 +90,10 @@ export function useShown(): { shown: Shown | null; show: (shown: Shown) => void 
       const place = document.getElementById(placeOf(shown.id));
       if (!place) return;
       const range = shown.quote ? rangeOf(place, shown.quote) : null;
-      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const at = range?.startContainer.parentElement ?? place;
       at.scrollIntoView({
         block: range ? "center" : "nearest",
-        behavior: calm ? "auto" : "smooth",
+        behavior: isCalm() ? "auto" : "smooth",
       });
       // Older browsers only scroll there.
       if (range && "highlights" in CSS) CSS.highlights.set(MARK, new Highlight(range));

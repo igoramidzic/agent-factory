@@ -6,6 +6,7 @@ import {
   gistOf,
   rangeOf,
   ratedOf,
+  seenAt,
   spanOf,
   stretchesOf,
   type LookMoment,
@@ -86,6 +87,13 @@ it("finds what the judge quotes, first in the answers", () => {
   expect(find("from 75 or more")).toBe("call read_file");
   expect(find("Something else")).toBeNull();
   expect(find("…")).toBeNull();
+});
+
+it("shows a moment without a place of its own in what came next", () => {
+  const moments = [person(), step({ id: "silent", text: "" }), call(), answer()];
+  expect(seenAt(moments, "silent")).toBe("call read_file");
+  expect(seenAt(moments, "answer 1")).toBe("answer 1");
+  expect(seenAt(moments, "gone")).toBeNull();
 });
 
 it("marks the words of a quote, whatever stands between them", () => {
