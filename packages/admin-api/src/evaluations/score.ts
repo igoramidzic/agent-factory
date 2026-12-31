@@ -98,10 +98,8 @@ function margin(pulls: number[]): number {
   return student(free) * Math.sqrt(((free + 1) / free) * sum(pulls.map((pull) => pull ** 2)));
 }
 
-/** Null: no bug was planted, so there was none to find. */
-export function scoreOf(outcomes: Outcome[]): Score | null {
-  if (!outcomes.some(({ planted }) => planted)) return null;
-  const parts = [...partsOf(outcomes).values()];
+/** The fraction of all of them, of 100, with its range. There has to be one that adds something. */
+export function rangeOf(parts: Part[]): Score {
   const all = sum(parts.map((part) => part.all));
   const value = sum(parts.map(({ won }) => won)) / all;
   const { value: middle, pulls } = fraction(parts);
@@ -112,6 +110,10 @@ export function scoreOf(outcomes: Outcome[]): Score | null {
     high: 100 * Math.min(1, Math.max(value, middle + off)),
   };
 }
+
+/** Null: no bug was planted, so there was none to find. */
+export const scoreOf = (outcomes: Outcome[]): Score | null =>
+  outcomes.some(({ planted }) => planted) ? rangeOf([...partsOf(outcomes).values()]) : null;
 
 /**
  * Compares two on the cases that both have. Whether a case is hard cancels out, so this tells more

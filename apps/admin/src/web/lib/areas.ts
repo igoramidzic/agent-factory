@@ -43,15 +43,15 @@ const AREAS: Record<Area, Words> = {
       command: "pnpm admin migrate",
     },
   },
-  checks: {
-    name: "the test chats",
+  evaluator: {
+    name: "the evaluator of the chats",
     missing: {
-      title: "No test chat was ever held with this database",
-      text: "The first run makes the tables. Start one here, or with this command.",
-      command: "pnpm chat-checks",
+      title: "The chats were never evaluated with this database",
+      text: "The first evaluation makes the tables. Start one here, or with this command.",
+      command: "pnpm chat-evaluator",
     },
     // Without anything that waits, it only sees to the tables.
-    update: "pnpm chat-checks --waiting",
+    update: "pnpm chat-evaluator --waiting",
   },
 };
 

@@ -12,19 +12,26 @@ import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 import { isThere, SECTIONS, type Entry as Place } from "@/lib/places";
 
+type Listed = Place & { group: string };
 /** Each with the names of what it is in. */
 const PAGES = [
   { label: "Overview", to: to.overview, group: "", icon: ICONS.home },
   ...SECTIONS.flatMap(({ area, ...section }) => {
-    const below = (entries: Place[], group: string): (Place & { group: string })[] =>
-      entries.flatMap((entry) => [
-        { ...entry, group },
-        ...below(entry.entries ?? [], `${group} › ${entry.label}`),
-      ]);
-    return [{ ...section, group: "" }, ...below(section.entries, section.label)].map((page) => ({
-      ...page,
-      icon: ICONS[area],
-    }));
+    const below = (entries: Place[], group: string, within?: Place): Listed[] =>
+      entries.flatMap((entry) => {
+        // Where a page is not there, those below it are not either.
+        const evaluator = entry.evaluator ?? within?.evaluator;
+        return [
+          { ...entry, group, evaluator },
+          ...below(entry.entries ?? [], `${group} › ${entry.label}`, { ...entry, evaluator }),
+        ];
+      });
+    return [{ ...section, group: "" } as Listed, ...below(section.entries, section.label)].map(
+      (page) => ({
+        ...page,
+        icon: ICONS[area],
+      }),
+    );
   }),
 ];
 const TYPING_MS = 150;

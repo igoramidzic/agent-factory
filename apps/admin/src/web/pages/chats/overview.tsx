@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import type { ChatSummary, CheckRunList, Usage } from "@af/admin-api";
+import type { ChatEvaluationList, ChatSummary, Usage } from "@af/admin-api";
 import { AttentionIn } from "@/components/attention";
 import { Bars } from "@/components/bars";
 import { TURNS } from "@/components/chat-bits";
@@ -13,7 +13,7 @@ import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { checksTitle, runWord } from "@/lib/checks";
+import { chatTitleOf, chatWord, shortWord } from "@/lib/chat-evaluations";
 import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { useOverview } from "@/lib/overview";
@@ -22,7 +22,7 @@ import { calendar, MONTH, timeOf } from "@/lib/periods";
 /** Whether chats answer, and how many people ask. */
 export function ChatsOverviewPage() {
   const { query } = useOverview();
-  const { checks } = useApp();
+  const { evaluator } = useApp();
   return (
     <Page title="Chats">
       <OfArea area="chats">
@@ -30,7 +30,7 @@ export function ChatsOverviewPage() {
         <Loaded query={query}>{({ chats: { data } }) => data && <Numbers chats={data} />}</Loaded>
         <LastWeeks />
       </OfArea>
-      {checks && <TestChats />}
+      {evaluator && <Evaluated />}
     </Page>
   );
 }
@@ -80,32 +80,43 @@ function LastWeeks() {
   );
 }
 
-/** Whether the newest run of the test chats found something broken. */
-function TestChats() {
-  const { data } = useApi<CheckRunList>("/checks", { skip: 0 }, { every: 30_000 });
-  const run = data?.active.at(-1) ?? data?.rows[0];
-  if (!run) return null;
+/** What the newest evaluation of the chats came to. */
+function Evaluated() {
+  const { data } = useApi<ChatEvaluationList>("/chat-evaluations", { skip: 0 }, { every: 30_000 });
+  const newest = [...(data?.active.toReversed() ?? []), ...(data?.rows ?? [])].find(
+    ({ kind }) => kind === "chats",
+  );
+  if (!newest) return null;
+  const { id, short, long, createdAt } = newest;
   return (
     <Section
-      title="Test chats"
+      title="Evaluator"
       actions={
-        <Link to={to.checks()} className={TEXT_LINK}>
-          All runs
+        <Link to={to.chatEvaluations()} className={TEXT_LINK}>
+          All evaluations
         </Link>
       }
     >
       <Panel className="p-4">
         <Facts>
-          <Fact label="Newest run">
-            <Link to={to.checkRun(run.id)} className={TEXT_LINK}>
-              {checksTitle(run)}
+          <Fact label="Newest evaluation">
+            <Link to={to.chatEvaluation(id)} className={TEXT_LINK}>
+              {chatTitleOf(newest)}
             </Link>
           </Fact>
-          <Fact label="Result">
-            <State word={runWord(run)} />
+          <Fact label="State">
+            <State word={chatWord(newest)} />
           </Fact>
+          {short && (
+            <Fact label="Short chats">
+              <State word={shortWord(short)} />
+            </Fact>
+          )}
+          {long?.score && (
+            <Fact label="Long chats done right">{Math.round(long.score.right.value)}%</Fact>
+          )}
           <Fact label="Started">
-            <Ago at={run.createdAt} />
+            <Ago at={createdAt} />
           </Fact>
         </Facts>
       </Panel>

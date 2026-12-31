@@ -14,7 +14,7 @@ import {
   turn,
   usage,
 } from "./answers";
-import { checkRow } from "./check-answers";
+import { evaluationRow, judgesRow } from "./chat-answers";
 import { Failure, lastDay, open, section, where } from "./open";
 
 describe("the page of the chats", () => {
@@ -24,26 +24,28 @@ describe("the page of the chats", () => {
     Object.assign(now.chats.data!.day, { ended: 50, failed: 4, people: 7 });
     const { user } = open("/chats", {
       "/overview": now,
-      "/checks": going([], checkRow()),
+      "/chat-evaluations": going([], judgesRow(), evaluationRow()),
       "/chats/failures": failures(),
     });
     expect((await screen.findByText("8% of all")).closest("div")!.textContent).toMatch(/Failed.*4/);
     expect(screen.getByText("2 more wait for a place")).toBeTruthy();
     expect(await screen.findByRole("group", { name: "Answers in the last 4 weeks" })).toBeTruthy();
-    const checks = within((await screen.findByText("Newest run")).closest("dl")!);
-    expect(checks.getByText("Everything works")).toBeTruthy();
-    expect(checks.getByRole("link", { name: "Before the change" }).getAttribute("href")).toBe(
-      "/chats/checks/r1",
+    // One that tried a judge says nothing about the chats.
+    const newest = within((await screen.findByText("Newest evaluation")).closest("dl")!);
+    expect(newest.getByText("Everything works")).toBeTruthy();
+    expect(newest.getByText("50%")).toBeTruthy();
+    expect(newest.getByRole("link", { name: "Before the change" }).getAttribute("href")).toBe(
+      "/chats/evaluations/r1",
     );
     await user.click(screen.getByRole("link", { name: "Failed in 24 hours" }));
     expect(where()).toBe("/chats/failures");
   });
 
-  it("says nothing of test chats where none can be held, or none was", async () => {
-    const { asked } = open("/chats", { "/app": { ...app, checks: false } });
+  it("says nothing of evaluations where there can be none", async () => {
+    const { asked } = open("/chats", { "/app": { ...app, evaluator: false } });
     expect(await screen.findByRole("group", { name: "Answers in the last 4 weeks" })).toBeTruthy();
-    expect(asked("/checks")).toEqual([]);
-    expect(screen.queryByRole("heading", { name: "Test chats" })).toBeNull();
+    expect(asked("/chat-evaluations")).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Evaluator" })).toBeNull();
   });
 });
 

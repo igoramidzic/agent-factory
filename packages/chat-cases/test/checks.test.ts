@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  called,
   avoids,
   changes,
   changesIssue,
@@ -103,6 +104,8 @@ describe("what is said", () => {
     expect(says("now").text).toBe("Says “now”");
     expect(says(/\b0\b|free/i).text).toBe("Says “0” or “free”");
     expect(says(/[0-9a-f]{7}/).text).toBe("Says what fits [0-9a-f]{7}");
+    const id = says(called("a commit ID", /[0-9a-f]{7}/));
+    expect(id.text).toBe("Says a commit ID");
   });
 
   it("must be missing from all answers", () => {

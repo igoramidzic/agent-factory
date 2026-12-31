@@ -129,7 +129,27 @@ export function ScoreBar({ score }: { score: Json<Score> | null }) {
 }
 
 /** The score of one evaluation, large and on its scale, with the range in which it could lie. */
-export function ScorePanel({ score }: { score: Json<Score> }) {
+export const ScorePanel = ({ score }: { score: Json<Score> }) => (
+  <RangePanel label="Score" unit=" of 100" score={score}>
+    {(low, high) =>
+      `100 means every planted bug found and no false alarm. On other pull requests like these, it would mostly lie between ${low} and ${high}.`
+    }
+  </RangePanel>
+);
+
+/** One number from 0 to 100 that an evaluation is about, and what it means. */
+export function RangePanel({
+  label,
+  unit,
+  score,
+  children: say,
+}: {
+  label: string;
+  /** What stands behind the number. */
+  unit: string;
+  score: Json<Score>;
+  children: (low: number, high: number) => string;
+}) {
   const [value, low, high] = [score.value, score.low, score.high].map(Math.round) as [
     number,
     number,
@@ -138,10 +158,10 @@ export function ScorePanel({ score }: { score: Json<Score> }) {
   return (
     <Panel className="flex flex-wrap items-center gap-x-10 gap-y-4 p-4 md:px-6 md:py-5">
       <dl>
-        <dt className="text-muted-foreground">Score</dt>
+        <dt className="text-muted-foreground">{label}</dt>
         <dd className="whitespace-nowrap tabular-nums">
-          <span className="text-5xl font-semibold tracking-tight">{value}</span>{" "}
-          <span className="text-xl text-muted-foreground">of 100</span>
+          <span className="text-5xl font-semibold tracking-tight">{value}</span>
+          <span className="text-xl text-muted-foreground">{unit}</span>
         </dd>
       </dl>
       <div className="grid min-w-60 flex-1 gap-3">
@@ -156,10 +176,7 @@ export function ScorePanel({ score }: { score: Json<Score> }) {
             />
           </div>
         </div>
-        <p className="max-w-3xl leading-relaxed text-muted-foreground">
-          100 means every planted bug found and no false alarm. On other pull requests like these,
-          it would mostly lie between {low} and {high}.
-        </p>
+        <p className="max-w-3xl leading-relaxed text-muted-foreground">{say(low, high)}</p>
       </div>
     </Panel>
   );

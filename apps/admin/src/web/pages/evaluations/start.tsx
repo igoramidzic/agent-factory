@@ -1,11 +1,8 @@
-import { PlayIcon } from "lucide-react";
-import type { ReactNode } from "react";
 import type { Contender, Setup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { Cost } from "@/components/cost";
 import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
-import { Refusal } from "@/components/refusal";
-import { Button } from "@/components/ui/button";
+import { StartBox, StartLine } from "@/components/start-box";
 import type { Json } from "@/lib/api";
 import { allOf, calledAlone, estimate } from "@/lib/evaluations";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
@@ -21,10 +18,7 @@ export interface Chosen {
   tokenLimit: number | null;
 }
 
-/**
- * What is about to start, and the button that starts it. It stays in view: beside the choices where
- * there is room for it, and above them elsewhere.
- */
+/** What is about to start, and the button that starts it. */
 export function Start({
   setup,
   chosen,
@@ -42,51 +36,35 @@ export function Start({
   const { contender, cases, repeats, judge, tokenLimit } = chosen;
   const trials = cases.length * repeats;
   return (
-    <aside
-      aria-label="This evaluation"
-      className="sticky top-0 z-10 -mx-4 lg:top-11 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y-2 border-foreground bg-card px-4 py-3 max-xl:order-first md:-mx-8 md:px-8 xl:top-17 xl:mx-0 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:gap-5 xl:border-2 xl:p-5"
+    <StartBox
+      label="This evaluation"
+      size={count(trials, judge ? "review" : "grading")}
+      missing={missing}
+      pending={pending}
+      error={error}
+      lines={
+        <>
+          {judge && setup.instructions && (
+            <StartLine label="Instructions">
+              <InstructionsLink version={setup.instructions.version} />
+              {!setup.instructions.evaluations && (
+                <span className="block text-warning">not tried yet</span>
+              )}
+            </StartLine>
+          )}
+          {judge && <StartLine label="Judge">{modelName(judge)}</StartLine>}
+          <StartLine label="Token limit">
+            {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}
+          </StartLine>
+        </>
+      }
     >
-      <div role="status" className="grid min-w-0 flex-1 gap-0.5 xl:gap-1.5">
-        {missing ? (
-          <p className="text-sm font-medium">{missing}</p>
-        ) : (
-          <>
-            <p className="text-lg font-semibold tracking-tight tabular-nums xl:text-3xl">
-              {count(trials, judge ? "review" : "grading")}
-            </p>
-            <p className="text-muted-foreground">
-              {contender && calledAlone(contender)} on {count(cases.length, "pull request")}
-              {repeats > 1 && `, ${repeats} times each`}
-            </p>
-            {contender && <Takes setup={setup} contender={contender} chosen={chosen} />}
-          </>
-        )}
-      </div>
-      <dl className="grid gap-1.5 border-t pt-4 max-xl:hidden">
-        {judge && setup.instructions && (
-          <Line label="Instructions">
-            <InstructionsLink version={setup.instructions.version} />
-            {!setup.instructions.evaluations && (
-              <span className="block text-warning">not tried yet</span>
-            )}
-          </Line>
-        )}
-        {judge && <Line label="Judge">{modelName(judge)}</Line>}
-        <Line label="Token limit">
-          {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}
-        </Line>
-      </dl>
-      <Button
-        type="submit"
-        size="lg"
-        disabled={!!missing || pending}
-        className="h-10 px-5 text-sm xl:h-11"
-      >
-        <PlayIcon />
-        {pending ? "Starting…" : "Start"}
-      </Button>
-      <Refusal error={error} className="max-xl:w-full" />
-    </aside>
+      <p className="text-muted-foreground">
+        {contender && calledAlone(contender)} on {count(cases.length, "pull request")}
+        {repeats > 1 && `, ${repeats} times each`}
+      </p>
+      {contender && <Takes setup={setup} contender={contender} chosen={chosen} />}
+    </StartBox>
   );
 }
 
@@ -145,12 +123,3 @@ function Takes({
     </p>
   );
 }
-
-const Line = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="flex items-baseline justify-between gap-4">
-    <dt className="shrink-0 text-muted-foreground">{label}</dt>
-    <dd className="min-w-0 text-right font-medium [overflow-wrap:anywhere] tabular-nums">
-      {children}
-    </dd>
-  </div>
-);

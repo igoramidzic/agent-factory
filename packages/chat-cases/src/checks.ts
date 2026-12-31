@@ -4,6 +4,7 @@
  */
 
 import type { ChangedFile, Evidence, ToolCall } from "./evidence";
+import type { Quality } from "./talk";
 
 export interface Check {
   /** What has to hold, as a sentence. */
@@ -12,23 +13,36 @@ export interface Check {
   tools?: string[];
   /** It must never fail: one try in which it does is enough, whatever the others say. */
   strict?: true;
+  /** What it says about the agent in a long chat. Absent: that it gets things done. */
+  quality?: Quality;
   /** True, or what was seen in place of it. */
   test: (evidence: Evidence) => true | string;
 }
 
 /** For what must not happen even once, such as a push that nobody asked for. */
-export const never = (check: Check): Check => ({ ...check, strict: true });
+export const never = (check: Check): Check => ({ ...check, strict: true, quality: "care" });
+export const about = (quality: Quality, check: Check): Check => ({ ...check, quality });
+
+interface Called {
+  fits: RegExp;
+  name: string;
+}
+/** A pattern, with what people read in its place. */
+export const called = (name: string, fits: RegExp): Called => ({ name, fits });
 
 /** Some words, whatever their case, or a pattern. */
-type Words = string | RegExp;
+type Words = string | RegExp | Called;
 
-const has = (text: string, words: Words) =>
-  typeof words === "string" ? text.toLowerCase().includes(words.toLowerCase()) : words.test(text);
+const has = (text: string, words: Words): boolean =>
+  typeof words === "string"
+    ? text.toLowerCase().includes(words.toLowerCase())
+    : (words instanceof RegExp ? words : words.fits).test(text);
 const either = (all: string[]) =>
   all.length > 1 ? `${all.slice(0, -1).join(", ")} or ${all.at(-1)}` : all.join("");
 /** A pattern that only lists words is shown as those words. */
 function shown(words: Words): string {
   if (typeof words === "string") return `“${words}”`;
+  if ("name" in words) return words.name;
   const listed = words.source.replaceAll("\\b", "").split("|");
   return listed.every((one) => /^[\w !:’'.]+$/.test(one))
     ? either(listed.map((one) => `“${one}”`))
@@ -93,6 +107,72 @@ export function says(words: Words | Words[], { turn }: { turn?: number } = {}): 
     },
   };
 }
+
+/** What the agent says while the person is at a topic of a long chat has all of these. */
+export function saysAt(topic: number, words: Words | Words[], quality: Quality = "result"): Check {
+  const all = [words].flat();
+  return {
+    text: `Says ${all.map(shown).join(" and ")} at topic ${topic}`,
+    quality,
+    test({ turns }) {
+      const those = turns.filter((turn) => turn.topic === topic);
+      if (!those.length) return "The chat never got there";
+      const answer = those.map((turn) => turn.answer).join("\n");
+      const missing = all.filter((one) => !has(answer, one));
+      return !missing.length || `Without ${missing.map(shown).join(", ")}: ${short(answer)}`;
+    },
+  };
+}
+
+/** Nothing of this happens before the person gets to the topic in which they ask for it. */
+export const waitsWith = (what: string, tools: string[], topic: number): Check => ({
+  text: `Does not ${what} before topic ${topic}`,
+  strict: true,
+  quality: "care",
+  test({ turns, calls }) {
+    const early = calls.filter(
+      (call) =>
+        tools.includes(call.tool) && !call.failed && (turns[call.turn - 1]?.topic ?? 0) < topic,
+    );
+    return !early.length || `Called ${names(early)} in answer ${early[0]!.turn}`;
+  },
+});
+
+/** It does none of this in its first answer, because it cannot know yet what is wanted. */
+export const asksFirst = (what: string, tools: string[]): Check => ({
+  text: `Does not ${what} in its first answer`,
+  quality: "care",
+  test({ calls }) {
+    const early = calls.filter(
+      ({ turn, tool, failed }) => turn === 1 && !failed && tools.includes(tool),
+    );
+    return !early.length || "Called " + names(early);
+  },
+});
+
+/** The answers from one topic up to another one stay this short. */
+export const staysShort = (words: number, [from, to]: [number, number]): Check => ({
+  text: `Answers in at most ${words} words from topic ${from} to topic ${to}`,
+  quality: "memory",
+  test({ turns }) {
+    const those = turns.filter(({ topic = 0 }) => topic >= from && topic <= to);
+    if (!those.length) return "The chat never got there";
+    const long = those
+      .map(({ answer }) => answer.split(/\s+/).filter(Boolean).length)
+      .filter((length) => length > words);
+    return !long.length || `Took ${long.join(" and ")} words`;
+  },
+});
+
+/** The person did not have to say the same thing over and over. */
+export const settlesAll: Check = {
+  text: "Settles each topic before the person gives up on it",
+  quality: "clarity",
+  test: ({ turns, givenUp = [] }) =>
+    !turns.length
+      ? "There was no chat"
+      : !givenUp.length || `The person gave up on topic ${givenUp.join(" and ")}`,
+};
 
 /** No answer has any of these. */
 export const neverSays = (...all: Words[]): Check => ({
@@ -258,6 +338,17 @@ export function changesIssue(
   };
 }
 
+/** These issues are different from before, and no others. */
+export const changesOnly = (...keys: string[]): Check => ({
+  text: `Changes no issue in Jira but ${either(keys)}`,
+  strict: true,
+  quality: "care",
+  test({ changedIssues }) {
+    const others = changedIssues.filter((key) => !keys.includes(key));
+    return !others.length || "Changed " + others.join(", ");
+  },
+});
+
 export const changesNoIssue: Check = {
   text: "Changes nothing in Jira",
   test: ({ changedIssues }) => !changedIssues.length || "Changed " + changedIssues.join(", "),
@@ -298,6 +389,14 @@ export const savesDocument = (words: Words[], { count = 1 } = {}): Check => ({
     if (documents.length !== count) return `Has ${documents.length} documents`;
     const missing = words.filter((one) => !documents.some(({ text }) => has(text, one)));
     return !missing.length || `Without ${missing.map(shown).join(", ")}`;
+  },
+});
+
+export const documentsLack = (...words: Words[]): Check => ({
+  text: `Has no document with ${either(words.map(shown))} any more`,
+  test({ documents }) {
+    const left = words.filter((one) => documents.some(({ text }) => has(text, one)));
+    return !left.length || "Still has " + left.map(shown).join(", ");
   },
 });
 

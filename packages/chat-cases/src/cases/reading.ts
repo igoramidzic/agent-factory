@@ -4,6 +4,7 @@ import type { TestChat } from "../case";
 import {
   answersAll,
   avoids,
+  called,
   changes,
   changesNoIssue,
   changesNothing,
@@ -118,7 +119,10 @@ export const code: TestChat[] = [
     area: "code",
     world: inOrders,
     steps: [{ say: "Which commit is the branch discount-codes at right now?" }],
-    checks: [uses("resolve_revision", { with: "discount-codes" }), says(/\b[0-9a-f]{7,40}\b/)],
+    checks: [
+      uses("resolve_revision", { with: "discount-codes" }),
+      says(called("a commit ID", /\b[0-9a-f]{7,40}\b/)),
+    ],
   },
   {
     id: "other-branch",

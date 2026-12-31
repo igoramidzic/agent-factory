@@ -30,6 +30,9 @@ export const contenderKey = ({ model, effort }: Contender) => `${model} ${effort
 
 /** `anthropic:claude-opus-5-6` without who serves it. */
 export const shortName = (model: string) => model.slice(model.indexOf(":") + 1);
+/** Whose model it is: what its full name has before the short one. */
+export const providerOf = (model: string) =>
+  model.slice(0, -shortName(model).length).replace(/:$/, "");
 
 const and = new Intl.ListFormat("en-GB");
 export const listOf = (names: string[]) => and.format(names);

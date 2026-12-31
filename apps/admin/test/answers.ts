@@ -43,12 +43,12 @@ export const app: AppInfo = {
     index: "codebase_index",
     reviews: "auto_review",
     chats: "public",
-    checks: "chat_checks",
+    evaluator: "chat_evaluator",
   },
   gitlabUrl: "https://git.example.test",
   deployed: false,
   startsRuns: false,
-  checks: true,
+  evaluator: true,
 };
 
 export const run = (more: Partial<Json<IndexRun>> = {}): Json<IndexRun> => ({

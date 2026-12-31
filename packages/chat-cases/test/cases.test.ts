@@ -31,6 +31,11 @@ describe("the test chats", () => {
     expect(idle.map(({ id }) => id)).toEqual([]);
   });
 
+  it("say what has to hold in words, not as a pattern", () => {
+    const texts = TEST_CHATS.flatMap(({ checks }) => checks.map(({ text }) => text));
+    expect(texts.filter((text) => text.includes("what fits"))).toEqual([]);
+  });
+
   it("only speak of repositories and requests that are there", () => {
     const paths = REPOSITORIES.map(({ path }) => path);
     const numbers = MERGE_REQUESTS.map(({ number }) => number);

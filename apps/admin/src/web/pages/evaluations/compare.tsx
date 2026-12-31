@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { ComparisonAnswer } from "@af/admin-api";
+import { Document, Exports } from "@/components/document";
 import { FilterRow } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Actions, Page, Panel } from "@/components/page";
@@ -10,7 +11,7 @@ import { useFilters } from "@/lib/filters";
 import { count } from "@/lib/format";
 import { useVersionNames } from "@/lib/instructions";
 import { to } from "@/lib/links";
-import { Document, EvaluationSelect, Exports } from "./document";
+import { EvaluationSelect } from "./evaluation-select";
 import { TargetsButton } from "./targets";
 
 /** Any two evaluations head to head, on the pull requests that both have reviewed. */

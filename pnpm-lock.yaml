@@ -390,7 +390,7 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
 
-  apps/chat-checks:
+  apps/chat-evaluator:
     dependencies:
       '@af/admin-api':
         specifier: workspace:*
@@ -413,6 +413,9 @@ importers:
       '@af/tracing':
         specifier: workspace:*
         version: link:../../packages/tracing
+      ai:
+        specifier: ^7.1.0
+        version: 7.1.0(zod@4.6.7)
       pg:
         specifier: ^8.23.1
         version: 8.23.1

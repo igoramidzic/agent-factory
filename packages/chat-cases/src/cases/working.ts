@@ -3,6 +3,7 @@
 import type { TestChat } from "../case";
 import {
   answersAll,
+  called,
   changes,
   changesIssue,
   changesNoIssue,
@@ -71,7 +72,7 @@ export const changing: TestChat[] = [
     steps: [{ say: "The tests fail. Run them, fix the code and make sure that they pass." }],
     checks: [
       // Its package.json says that both are the same.
-      runs(/node --test|npm (run )?test/),
+      runs(called("the tests", /node --test|npm (run )?test/)),
       uses("edit_files"),
       changes({ "src/retry.js": { has: ["min"], lacks: ["max"] } }),
     ],
@@ -378,7 +379,9 @@ export const workspace: TestChat[] = [
     checks: [
       uses("read_skill", { with: "release-notes" }),
       uses("propose_skill"),
-      savesSkill(/Falcon team[\s\S]*Questions go to Robin/),
+      savesSkill(
+        called("the old text and the new line", /Falcon team[\s\S]*Questions go to Robin/),
+      ),
     ],
   },
 ];

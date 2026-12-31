@@ -9,13 +9,13 @@ const USUAL: AppInfo = {
     index: "codebase_index",
     reviews: "auto_review",
     chats: "public",
-    checks: "chat_checks",
+    evaluator: "chat_evaluator",
   },
   gitlabUrl: "https://gitlab.com",
   // So that it offers nothing that a deployment does not have.
   deployed: true,
   startsRuns: false,
-  checks: false,
+  evaluator: false,
 };
 const Context = createContext(USUAL);
 

@@ -266,13 +266,15 @@ export function markdownOf({ title, about, decisions, summary, details }: Report
   );
 }
 
-/** `auto-review-gemini-4-low-30-dec-2026` */
-export const fileOf = (...parts: string[]) =>
-  ["auto review", ...parts]
+/** `chats-gemini-4-30-dec-2026` */
+export const slugOf = (...parts: string[]) =>
+  parts
     .join(" ")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+/** `auto-review-gemini-4-low-30-dec-2026` */
+export const fileOf = (...parts: string[]) => slugOf("auto review", ...parts);
 
 /** What a contender and what it was told are called in a file name. */
 export const partsOf = (one: Json<Reported>, nameOf: NameOf) => [

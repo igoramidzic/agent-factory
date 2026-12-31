@@ -21,6 +21,8 @@ export interface Turn {
   /** The answer shows a button for this. */
   offers: ("publish" | "connect" | "repository" | "proposal" | "plan")[];
   seconds: number;
+  /** In a long chat, the topic of the person that it was about, from 1. */
+  topic?: number;
 }
 
 export interface ChangedFile {
@@ -32,6 +34,8 @@ export interface ChangedFile {
 
 export interface Evidence {
   turns: Turn[];
+  /** The person of a long chat went on although the agent had not settled these topics. */
+  givenUp?: number[];
   calls: ToolCall[];
   /** Commands of the shell, with the code that each ended with. */
   commands: { command: string; exitCode: number | null }[];

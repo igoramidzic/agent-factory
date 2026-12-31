@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import type {
@@ -14,8 +13,10 @@ import { Field } from "@/components/field";
 import { Segments } from "@/components/filters";
 import { LimitInput, limitOf, limitText } from "@/components/limit-input";
 import { Loaded } from "@/components/loaded";
+import { MoreOptions } from "@/components/more-options";
 import { OptionCards } from "@/components/option-cards";
-import { Page, Panel, Section } from "@/components/page";
+import { Page, Section } from "@/components/page";
+import { WITH_START } from "@/components/start-box";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
 import { quickOf, titleOf } from "@/lib/evaluations";
@@ -164,7 +165,7 @@ function Form({
 
   return (
     <form
-      className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]"
+      className={WITH_START}
       onSubmit={(event) => {
         event.preventDefault();
         if (!contender || missing || tokenLimit === undefined || create.isPending) return;
@@ -200,53 +201,41 @@ function Form({
         <Section title="How thoroughly?">
           <Extent cases={possible} chosen={cases} onChange={setCases} />
         </Section>
-        <details
-          className="group"
-          open={start.repeats > 1 || start.tokenLimit !== null || undefined}
-        >
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRightIcon
-              aria-hidden="true"
-              className="size-4 text-muted-foreground transition-transform group-open:rotate-90"
-            />
-            More options
-          </summary>
-          <Panel className="mt-3 grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
-            <Field
+        <MoreOptions open={start.repeats > 1 || start.tokenLimit !== null}>
+          <Field
+            label="Tries for each pull request"
+            hint="With more of them, less is left to chance."
+          >
+            <Segments
               label="Tries for each pull request"
-              hint="With more of them, less is left to chance."
-            >
-              <Segments
-                label="Tries for each pull request"
-                options={TRIES}
-                value={String(repeats)}
-                onChange={(value) => setRepeats(Number(value))}
-              />
-            </Field>
-            <Field
-              label="Token limit"
-              htmlFor={`${id}-limit`}
-              hint="It stops there, and can go on later."
-            >
-              <LimitInput id={`${id}-limit`} value={limit} onChange={setLimit} />
-            </Field>
-            <Field
-              label="Name"
-              htmlFor={`${id}-name`}
-              hint="Without one it is called after its model."
-            >
-              <Input
-                id={`${id}-name`}
-                maxLength={120}
-                autoComplete="off"
-                className="bg-card"
-                placeholder={contender ? titleOf({ name: "", ...contender }) : undefined}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-          </Panel>
-        </details>
+              options={TRIES}
+              value={String(repeats)}
+              onChange={(value) => setRepeats(Number(value))}
+            />
+          </Field>
+          <Field
+            label="Token limit"
+            htmlFor={`${id}-limit`}
+            hint="It stops there, and can go on later."
+          >
+            <LimitInput id={`${id}-limit`} value={limit} onChange={setLimit} />
+          </Field>
+          <Field
+            label="Name"
+            htmlFor={`${id}-name`}
+            hint="Without one it is called after its model."
+          >
+            <Input
+              id={`${id}-name`}
+              maxLength={120}
+              autoComplete="off"
+              className="bg-card"
+              placeholder={contender ? titleOf({ name: "", ...contender }) : undefined}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+        </MoreOptions>
       </div>
       <Start
         setup={setup}

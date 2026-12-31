@@ -8,14 +8,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { isSignedOut, isSilence } from "@/lib/api";
 import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
+import { to } from "@/lib/links";
 import { ActivityPage } from "@/pages/chats/activity";
 import { ChatFailuresPage } from "@/pages/chats/failures";
 import { ChatsOverviewPage } from "@/pages/chats/overview";
 import { UsagePage } from "@/pages/chats/usage";
-import { ChecksPage } from "@/pages/checks/checks";
-import { NewChecksPage } from "@/pages/checks/new";
-import { CheckRunPage } from "@/pages/checks/run";
-import { CheckTrialPage } from "@/pages/checks/trial";
+import { ChatComparePage } from "@/pages/chat-evaluations/compare";
+import { ChatEvaluationPage } from "@/pages/chat-evaluations/evaluation";
+import { ChatEvaluationsPage } from "@/pages/chat-evaluations/evaluations";
+import { ChatGradingPage } from "@/pages/chat-evaluations/grading";
+import { NewChatEvaluationPage } from "@/pages/chat-evaluations/new";
+import { ChatReportPage } from "@/pages/chat-evaluations/report";
+import { TestChatsPage } from "@/pages/chat-evaluations/tests";
+import { ChatTrialPage } from "@/pages/chat-evaluations/trial";
 import { ComparePage } from "@/pages/evaluations/compare";
 import { EvaluationPage } from "@/pages/evaluations/evaluation";
 import { EvaluationsPage } from "@/pages/evaluations/evaluations";
@@ -113,10 +118,19 @@ export function App() {
               <Route path="chats/activity" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="chats/failures" element={<ChatFailuresPage />} />
-              <Route path="chats/checks" element={<ChecksPage />} />
-              <Route path="chats/checks/new" element={<NewChecksPage />} />
-              <Route path="chats/checks/trial/:id" element={<CheckTrialPage />} />
-              <Route path="chats/checks/:id" element={<CheckRunPage />} />
+              <Route path="chats/evaluations" element={<ChatEvaluationsPage />} />
+              <Route path="chats/evaluations/report" element={<ChatReportPage />} />
+              <Route path="chats/evaluations/compare" element={<ChatComparePage />} />
+              <Route path="chats/evaluations/tests" element={<TestChatsPage />} />
+              <Route path="chats/evaluations/grading" element={<ChatGradingPage />} />
+              <Route path="chats/evaluations/new" element={<NewChatEvaluationPage />} />
+              <Route path="chats/evaluations/trial/:id" element={<ChatTrialPage />} />
+              <Route path="chats/evaluations/:id" element={<ChatEvaluationPage />} />
+              {/* What was tested there before the evaluator is not in it. */}
+              <Route
+                path="chats/checks/*"
+                element={<Navigate replace to={to.chatEvaluations()} />}
+              />
               <Route path="*" element={<Missing />} />
             </Route>
           </Routes>

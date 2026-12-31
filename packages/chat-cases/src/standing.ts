@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { TestChat } from "./case";
+import type { Pair } from "./labelled";
+import { ALWAYS } from "./talk";
 
 /** How one try of a test chat went. */
 export interface Try {
@@ -32,9 +34,20 @@ export function standingOf(tries: readonly Try[], most: number): Standing {
   return tries.length - passed > most - needed ? "broken" : "open";
 }
 
+/** Tries that a short test chat gets in all when it is to be held so often and misses. */
+export const mostTries = (tries: number) => Math.max(3, tries);
+
+const hash = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 12);
+
 /** Tells apart what a test chat asked for at one time and another. */
-export const versionOf = ({ world, steps, checks }: TestChat): string =>
-  createHash("sha256")
-    .update(JSON.stringify([world, steps, checks.map(({ text, strict }) => [text, strict])]))
-    .digest("hex")
-    .slice(0, 12);
+export const versionOf = ({ world, steps, checks, talk }: TestChat): string =>
+  hash([
+    world,
+    steps,
+    checks.map(({ text, strict }) => [text, strict]),
+    ...(talk ? [talk, ALWAYS] : []),
+  ]);
+/** The same for a pair of graded chats. */
+export const versionOfPair = ({ requirement, talk, good, bad }: Pair): string =>
+  hash([requirement, talk, good, bad]);

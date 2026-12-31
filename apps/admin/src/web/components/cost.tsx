@@ -5,13 +5,13 @@ import { formatDollars, formatShort } from "@/lib/format";
 import { costOf } from "@/lib/prices";
 
 /** What an evaluation costs at list prices. On hover it says what is for the reviewer and the judge. */
-export function Cost({
+export const Cost = ({
   kind,
   model,
   judge,
   tokens,
   judgeTokens,
-  lost = 0,
+  lost,
 }: {
   kind: EvaluationKind;
   model: string;
@@ -21,11 +21,26 @@ export function Cost({
   judgeTokens: Tokens;
   /** Tokens of tries that came to nothing. Nobody keeps which model read or wrote them. */
   lost?: number;
+}) => (
+  <CostOf
+    parts={[
+      { label: kind === "judges" ? "Judge" : "Reviewer", model, tokens },
+      ...(judge ? [{ label: "Judge", model: judge, tokens: judgeTokens }] : []),
+    ]}
+    lost={lost}
+  />
+);
+
+/** What several models cost together. On hover it says how much each of them does. */
+export function CostOf({
+  parts: used,
+  lost = 0,
+}: {
+  parts: { label: string; model: string; tokens: Tokens }[];
+  /** Tokens of tries that came to nothing. */
+  lost?: number | undefined;
 }) {
-  const parts = [
-    { label: kind === "judges" ? "Judge" : "Reviewer", model, cost: costOf(model, tokens) },
-    ...(judge ? [{ label: "Judge", model: judge, cost: costOf(judge, judgeTokens) }] : []),
-  ];
+  const parts = used.map((part) => ({ ...part, cost: costOf(part.model, part.tokens) }));
   const known = parts.flatMap(({ cost }) => cost ?? []);
   const total = known.reduce((sum, cost) => sum + cost, 0);
   return (

@@ -18,7 +18,7 @@ import { gitlabBrowser } from "@af/scm-gitlab";
 import fastify, { LogController, type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { dataRefusal, refusal } from "./guard";
-import type { ChatChecks } from "./chat-checks";
+import type { ChatEvaluator } from "./chat-evaluations";
 import type { Evaluations } from "./evaluations";
 import type { Job } from "./job";
 import type { Settings } from "./settings";
@@ -28,7 +28,7 @@ export interface AppParts {
   database: Database;
   job: Job;
   evaluations: Evaluations;
-  checks: ChatChecks;
+  evaluator: ChatEvaluator;
 }
 
 export function createApp({
@@ -36,7 +36,7 @@ export function createApp({
   database,
   job,
   evaluations,
-  checks,
+  evaluator,
 }: AppParts): FastifyInstance {
   const app = fastify({
     logger: { level: settings.LOG_LEVEL },
@@ -76,7 +76,7 @@ export function createApp({
         choices: choicesOf(job),
         models: () => evaluations.models(),
         worker: evaluations,
-        checks: { models: () => checks.models(), worker: checks },
+        evaluator: { models: () => evaluator.models(), worker: evaluator },
       });
       addRuns(api, { database, job, isOver });
     },

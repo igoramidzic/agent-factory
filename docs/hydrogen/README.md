@@ -176,7 +176,7 @@ After [task 66](#66-import-the-newest-version). Comparing models for auto review
 3. Then start one evaluation for each model that could be deployed, with the usual judge and **Full**, and under **More options** three tries. They run one after the other. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit for each. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
 4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
 5. Open **Compare** for two of them, and **Report** for the one that you would deploy. Send the PDFs to whoever decides.
-6. Before people get a new version of the chats, follow [these steps](../chat-checks.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
+6. Before people get a new version of the chats, follow [these steps](../chat-evaluator.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
 
 ## Optional features
 

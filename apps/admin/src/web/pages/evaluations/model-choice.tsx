@@ -2,16 +2,14 @@ import { useId } from "react";
 import type { Contender, Setup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { Model } from "@/components/chat-bits";
+import { ModelCards } from "@/components/model-cards";
 import { cardGrid, OptionCard } from "@/components/option-cards";
 import type { Json } from "@/lib/api";
-import { shortName } from "@/lib/evaluations";
+import { providerOf } from "@/lib/evaluations";
 
 type Effort = NonNullable<Contender["effort"]>;
 
 const capital = (word: string) => word[0]!.toUpperCase() + word.slice(1);
-/** Whose model it is: what its full name has before the short one. */
-const providerOf = (model: string) => model.slice(0, -shortName(model).length).replace(/:$/, "");
-
 /** How much a model thinks unless somebody says otherwise: as much as the one that is used now. */
 const usualEffort = ({ inUse, efforts }: Json<Setup>): Effort =>
   inUse?.effort ?? efforts[Math.floor((efforts.length - 1) / 2)]!;
@@ -76,7 +74,7 @@ export function ModelChoice({
 }
 
 /** Who grades what the model finds, as cards like theirs. */
-export function JudgeChoice({
+export const JudgeChoice = ({
   label,
   setup,
   judge,
@@ -87,23 +85,12 @@ export function JudgeChoice({
   setup: Json<Setup>;
   judge: string;
   onChange: (judge: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div role="radiogroup" aria-label={label} className={cardGrid(setup.models.length)}>
-      {setup.models.map((model) => (
-        <OptionCard
-          key={model}
-          type="radio"
-          name={id}
-          label={<Model model={model} />}
-          text={[providerOf(model), model === setup.judge && "the usual judge"]
-            .filter(Boolean)
-            .join(", ")}
-          checked={model === judge}
-          onChange={() => onChange(model)}
-        />
-      ))}
-    </div>
-  );
-}
+}) => (
+  <ModelCards
+    label={label}
+    models={setup.models}
+    chosen={judge}
+    note={(model) => model === setup.judge && "the usual judge"}
+    onChange={onChange}
+  />
+);

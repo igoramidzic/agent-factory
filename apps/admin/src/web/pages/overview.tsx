@@ -85,7 +85,7 @@ function AreaCard<T>({
   look,
   children,
 }: {
-  area: Exclude<Area, "checks">;
+  area: Exclude<Area, "evaluator">;
   look: Look<T>;
   children: (data: T) => ReactNode;
 }) {

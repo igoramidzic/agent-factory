@@ -1,6 +1,7 @@
 import { ColumnsIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { ReportAnswer } from "@af/admin-api";
+import { Document, Exports } from "@/components/document";
 import { FilterRow } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Actions, Page, Panel } from "@/components/page";
@@ -10,7 +11,7 @@ import { useFilters } from "@/lib/filters";
 import { useVersionNames } from "@/lib/instructions";
 import { to } from "@/lib/links";
 import { documentOf, fileNameOf } from "@/lib/report";
-import { Document, EvaluationSelect, Exports } from "./document";
+import { EvaluationSelect } from "./evaluation-select";
 
 /** What one evaluation says to whoever decides. */
 export function ReportPage() {

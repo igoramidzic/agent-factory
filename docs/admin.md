@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [test how well a model reviews](auto-review-evaluator.md), and on your machine [see whether everything in a chat works](chat-checks.md).
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [test how well a model reviews](auto-review-evaluator.md), and on your machine [see whether everything in a chat works and how well long chats go](chat-evaluator.md).
 
 It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
@@ -10,7 +10,7 @@ It reads their tables in PostgreSQL. None of the three has to run for that. You 
 pnpm admin:web
 ```
 
-It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run, an evaluation or test chats that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
+It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run or the evaluations that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
 
 It needs `pnpm install` and the database of Agent Factory. Like the other services it takes `DATABASE_URL`, or the `AF_DB_*` settings, from the environment and from `.env`. The bottom of its navigation names the database. To look at another one:
 
@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), [evaluations of auto review](auto-review-evaluator.md) and [test chats](chat-checks.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), evaluations [of auto review](auto-review-evaluator.md) and [of the chats](chat-evaluator.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -27,7 +27,7 @@ The app writes three things to the database: [which repositories are chosen](#ch
 | `AF_ADMIN_URL`                | None             | The address that people open, if it is not one of this machine                                 |
 | `AF_CODEBASE_INDEX_DB_SCHEMA` | `codebase_index` | Where the index has its tables, if they are not in the usual schema                            |
 | `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`    | The same for auto review                                                                       |
-| `AF_CHAT_CHECKS_DB_SCHEMA`    | `chat_checks`    | The same for test chats                                                                        |
+| `AF_CHAT_EVALUATOR_DB_SCHEMA` | `chat_evaluator` | The same for the evaluator of the chats                                                        |
 | `AF_SCM_GITLAB_URL`           | gitlab.com       | The address of your GitLab, for links to its code                                              |
 
 ## In a deployment
@@ -90,13 +90,13 @@ The navigation has three parts, and only those that you go to open by themselves
 
 Chats are private. These pages show who, when and how it went, the ID of a chat that failed, and nothing else of them.
 
-| Page       | What it is for                                                                                                                                                                                                                             |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Overview   | The last day in short, the answers of the last four weeks, and the newest run of test chats                                                                                                                                                |
-| Activity   | Chats that work or wait right now, and the latest answers                                                                                                                                                                                  |
-| Usage      | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown |
-| Failures   | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                               |
-| Test chats | [Whether everything in a chat works](chat-checks.md): the tools, GitLab, Jira, the index, pushing and permissions, with one model or several. Starts them. Only on your machine                                                            |
+| Page      | What it is for                                                                                                                                                                                                                                 |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview  | The last day in short, the answers of the last four weeks, and the newest evaluation                                                                                                                                                           |
+| Activity  | Chats that work or wait right now, and the latest answers                                                                                                                                                                                      |
+| Usage     | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown     |
+| Failures  | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                                   |
+| Evaluator | [Tests of a model](chat-evaluator.md) in chats whose outcome is known: whether everything works, and how well long chats go. Starts them. Below it are the report, the comparison of two, the test chats and the grading. Only on your machine |
 
 ### Numbers over time
 

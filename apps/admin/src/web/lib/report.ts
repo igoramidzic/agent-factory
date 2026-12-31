@@ -326,7 +326,7 @@ const limitsOf = ({ covered }: Data): ReportPart[] => {
     {
       list: [
         "The bugs were planted, or put back into code where they had been fixed. A good result here is no proof for your own code.",
-        "It is about auto review alone. The chats have tests of their own.",
+        "It is about auto review alone. The chats have an evaluator of their own.",
         "It does not say whether people find the comments helpful.",
         ...(left.length
           ? [`This evaluation had none of these pull requests: ${listOf(left).toLowerCase()}.`]

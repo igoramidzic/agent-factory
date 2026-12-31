@@ -84,7 +84,12 @@ export function OptionCards<T extends string>({
 }) {
   const id = useId();
   return (
-    <div role="radiogroup" aria-label={label} className={cardGrid(options.length)}>
+    <div
+      role="radiogroup"
+      aria-label={label}
+      // Four are two rows of two.
+      className={cardGrid(options.length === 4 ? 2 : options.length)}
+    >
       {options.map(({ value, label, text }) => (
         <OptionCard
           key={value}

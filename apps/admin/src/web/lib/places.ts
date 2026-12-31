@@ -1,4 +1,4 @@
-/** The pages as a tree: three parts, the pages of each, and those of the evaluator. */
+/** The pages as a tree: three parts, the pages of each, and those of the two evaluators. */
 
 import type { Area, AppInfo } from "@af/admin-api";
 import { to } from "@/lib/links";
@@ -8,13 +8,13 @@ export interface Entry {
   to: string;
   /** Pages of one thing that belong to it, besides its own. */
   also?: RegExp;
-  /** Only where test chats can be held. */
-  checks?: true;
+  /** Only where the chats can be evaluated. */
+  evaluator?: true;
   entries?: Entry[];
 }
 
 export interface Section extends Entry {
-  area: Exclude<Area, "checks">;
+  area: Exclude<Area, "evaluator">;
   entries: Entry[];
 }
 
@@ -75,13 +75,25 @@ export const SECTIONS: Section[] = [
       { label: "Activity", to: to.activity() },
       { label: "Usage", to: to.usage },
       { label: "Failures", to: to.chatFailures },
-      { label: "Test chats", to: to.checks(), also: /^\/chats\/checks\//, checks: true },
+      {
+        label: "Evaluator",
+        to: to.chatEvaluations(),
+        also: /^\/chats\/evaluations\//,
+        evaluator: true,
+        entries: [
+          { label: "Report", to: to.chatReport() },
+          { label: "Compare", to: to.chatComparison() },
+          { label: "Test chats", to: to.testChats() },
+          { label: "Grading", to: to.chatGrading() },
+        ],
+      },
     ],
   },
 ];
 
 /** Whether a page is there where this app runs. */
-export const isThere = ({ checks }: Entry, app: Pick<AppInfo, "checks">) => !checks || app.checks;
+export const isThere = ({ evaluator }: Entry, app: Pick<AppInfo, "evaluator">) =>
+  !evaluator || app.evaluator;
 
 /** Whether an address is a page's own, or that of something that belongs to it. */
 export const holds = ({ to, also }: Entry, pathname: string) =>

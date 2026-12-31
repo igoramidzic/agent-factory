@@ -77,8 +77,13 @@ export const to = {
   activity: list("/chats/activity"),
   usage: "/chats/usage",
   chatFailures: "/chats/failures",
-  checks: list("/chats/checks"),
-  newChecks: list("/chats/checks/new"),
-  checkRun: (id: string) => `/chats/checks/${id}`,
-  checkTrial: (id: string) => `/chats/checks/trial/${id}`,
+  chatEvaluations: list("/chats/evaluations"),
+  newChatEvaluation: list("/chats/evaluations/new"),
+  chatEvaluation: (id: string) => `/chats/evaluations/${id}`,
+  chatTrial: (id: string) => `/chats/evaluations/trial/${id}`,
+  chatReport: list("/chats/evaluations/report"),
+  /** Of two evaluations, `of` beside `with`. */
+  chatComparison: list("/chats/evaluations/compare"),
+  testChats: list("/chats/evaluations/tests"),
+  chatGrading: list("/chats/evaluations/grading"),
 };

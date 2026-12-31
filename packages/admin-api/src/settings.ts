@@ -17,7 +17,7 @@ export const adminSettings = envSchema
   })
   .extend({
     AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review"),
-    AF_CHAT_CHECKS_DB_SCHEMA: z.string().default("chat_checks"),
+    AF_CHAT_EVALUATOR_DB_SCHEMA: z.string().default("chat_evaluator"),
   });
 
 export type AdminSettings = z.infer<typeof adminSettings>;

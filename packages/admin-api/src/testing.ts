@@ -22,9 +22,9 @@ const TABLES: Record<Area, { schema?: string; folder?: string }> = {
     folder: fileURLToPath(new URL("../../../apps/auto-review/migrations", import.meta.url)),
   },
   chats: {},
-  checks: {
-    schema: "chat_checks",
-    folder: fileURLToPath(new URL("../../../apps/chat-checks/migrations", import.meta.url)),
+  evaluator: {
+    schema: "chat_evaluator",
+    folder: fileURLToPath(new URL("../../../apps/chat-evaluator/migrations", import.meta.url)),
   },
 };
 
@@ -36,7 +36,7 @@ export async function databaseWith(...areas: Area[]) {
     index: open("index"),
     reviews: open("reviews"),
     chats: open("chats"),
-    checks: open("checks"),
+    evaluator: open("evaluator"),
   };
   for (const area of areas) await migrate(pools[area], TABLES[area].folder);
   const close = async () => {
