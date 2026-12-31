@@ -25,7 +25,7 @@ Then choose the model, who grades its findings and how thoroughly to test, and s
 
 The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue, each marked as **Reviewer** or **Judge**. Both can be stopped there.
 
-Below those are the past ones. Switch between **All**, **Reviewers** and **Judges**. The two kinds are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
+Below those are the past ones. They show **All**, or only **Reviewers** or **Judges**. The two kinds are not measured alike: a reviewer has a score, and a judge the share of known grades that it gave as well.
 
 **On your machine** the admin app runs them in a process of its own, 32 at once, or as many as `AF_AUTO_REVIEW_EVALUATIONS` says, up to 100. It needs nothing but access to the models in `.env`. When the app ends, what is left waits until you choose **Go on**.
 
@@ -147,7 +147,7 @@ A second model, the judge, compares each finding with what is known. It is not t
 
 A judge can be sure and wrong. **Grading → Random sample** picks twenty of its grades by chance. Say for each whether it is right, before you rely on a report. The report then shows how often people agreed with it.
 
-A score is only as good as its judge, so try the judge first. **Try a judge** in a new evaluation lets a model grade findings whose grade is known. Some report a planted bug in other words, and more of them only sound right. The page shows both shares apart, and each mistake.
+A score is only as good as its judge, so try the judge first. **Try a judge** in a new evaluation lets a model grade findings whose grade is known. Some report a planted bug in other words, and more of them only sound right. Its page shows both shares apart, how many findings it graded right in each pull request, and how often it was wrong in which way. **See mistakes** leads to the findings themselves, a line each. Open one to read why the judge graded it so, and why that is wrong.
 
 ## The test pull requests
 

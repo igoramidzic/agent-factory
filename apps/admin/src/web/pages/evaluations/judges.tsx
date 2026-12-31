@@ -1,18 +1,19 @@
 import { Link } from "react-router";
-import type { JudgeResult, Misjudged } from "@af/admin-api";
+import type { JudgeResult, Misjudged, Share } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
-import { LINK } from "@/components/code";
+import { ROW_LINK } from "@/components/code";
 import { ShareOf } from "@/components/evaluation-bits";
 import { Nothing, Panel, Section } from "@/components/page";
-import { Prose } from "@/components/prose";
-import { Explained, State } from "@/components/state";
+import { Stat, Stats } from "@/components/stat";
+import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
-import { Written } from "@/components/written";
+import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
-import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
+import { grouped, mistakeOf } from "@/lib/evaluations";
+import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { VERDICT_WORDS } from "@/lib/words";
+import { ALL_MISTAKES, MISTAKES } from "@/lib/words";
 
 /** How often each judge was right about findings whose grade was known. */
 export function JudgeTable({
@@ -85,61 +86,79 @@ export function JudgeTable({
   );
 }
 
-/** The findings on which the judge was wrong, with what both sides say. */
-export function MisjudgedList({ misjudged }: { misjudged: Json<Misjudged>[] }) {
+/** How well it graded, at a glance. */
+export function JudgeNumbers({ judged }: { judged: Json<JudgeResult> }) {
+  const { right, wrong, unclear, done, unfinished, tokens, seconds } = judged;
+  const all = { count: right.count + wrong.count, of: right.of + wrong.of };
+  const share = (label: string, { count, of }: Json<Share>) => (
+    <Stat
+      label={label}
+      value={of ? formatShare(count, of) : "–"}
+      hint={of > 0 && `${formatNumber(count)} of ${formatNumber(of)}`}
+    />
+  );
+  return (
+    <Stats>
+      {share("Grades right", all)}
+      {share("Real bugs recognised", right)}
+      {share("False alarms seen through", wrong)}
+      <Stat
+        label="Not sure"
+        value={formatNumber(unclear)}
+        hint={`of ${count(all.of, "finding")}`}
+      />
+      <Stat
+        label="Tokens"
+        value={formatShort(tokens.input + tokens.output)}
+        hint={`and ${formatDuration(seconds * 1000)} in all`}
+      />
+      <Stat
+        label="No result"
+        value={formatNumber(unfinished)}
+        hint={`of ${count(done, "grading")}`}
+      />
+    </Stats>
+  );
+}
+
+/** How often the judge was wrong in which way. Each leads to those findings. */
+export function MistakeKinds({ id, misjudged }: { id: string; misjudged: Json<Misjudged>[] }) {
+  const kinds = grouped(misjudged, mistakeOf);
   return (
     <Section
-      title={
-        misjudged.length
-          ? `Where it was wrong: ${count(misjudged.length, "time")}`
-          : "Where it was wrong"
+      title="Where it was wrong"
+      actions={
+        misjudged.length > 0 && (
+          <Button variant="outline" asChild>
+            <Link to={to.mistakes(id)}>See {count(misjudged.length, "mistake")}</Link>
+          </Button>
+        )
       }
     >
       <Panel>
         {misjudged.length ? (
           <ul className="divide-y">
-            {misjudged.map((finding) => (
-              <li key={finding.id} className="grid gap-2 px-4 py-4">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="text-muted-foreground">It said</span>
-                  <State word={VERDICT_WORDS[finding.verdict]} />
-                </div>
-                <h3 className="font-medium [overflow-wrap:anywhere]">
-                  <Prose>{finding.title}</Prose>
-                </h3>
-                <p className="text-muted-foreground">
-                  <Written>{`${finding.path}:${finding.line}`}</Written> in{" "}
-                  <Link to={to.trial(finding.trial)} className={LINK}>
-                    <Written>{finding.caseId}</Written>
-                  </Link>
-                </p>
-                <p className="max-w-3xl leading-relaxed [overflow-wrap:anywhere]">
-                  <Prose>{finding.problem}</Prose>
-                </p>
-                <dl className="grid max-w-3xl gap-2 border-l-2 pl-3 leading-relaxed">
-                  <div>
-                    <dt className="text-muted-foreground">What is known</dt>
-                    <dd>
-                      {finding.bug ? (
-                        <>
-                          It reports the bug <Written>{finding.bug}</Written>.
-                        </>
-                      ) : (
-                        <>
-                          It is wrong. <Prose>{finding.because ?? ""}</Prose>
-                        </>
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">What the judge said</dt>
-                    <dd>
-                      <Prose>{finding.said}</Prose>
-                    </dd>
-                  </div>
-                </dl>
-              </li>
-            ))}
+            {ALL_MISTAKES.flatMap((kind) => {
+              const mine = kinds.get(kind);
+              return mine
+                ? [
+                    <li
+                      key={kind}
+                      className="relative flex items-baseline gap-4 px-4 py-2.5 hover:bg-foreground/[0.03]"
+                    >
+                      <span className="w-8 shrink-0 text-right text-sm font-semibold tabular-nums">
+                        {formatNumber(mine.length)}
+                      </span>
+                      <div className="min-w-0">
+                        <Link to={to.mistakes(id, kind)} className={cn("font-medium", ROW_LINK)}>
+                          {MISTAKES[kind].label}
+                        </Link>
+                        <p className="text-muted-foreground">{MISTAKES[kind].text}</p>
+                      </div>
+                    </li>,
+                  ]
+                : [];
+            })}
           </ul>
         ) : (
           <Nothing>It gave every finding the grade that was known.</Nothing>

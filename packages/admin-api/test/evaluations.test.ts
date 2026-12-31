@@ -40,7 +40,7 @@ async function setup(parts: Partial<AdminParts> = {}, tables = true) {
     pool,
     ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
-    list: (kind = "reviews") => admin.get<EvaluationList>(`/evaluations?kind=${kind}`),
+    list: (kind = "all") => admin.get<EvaluationList>(`/evaluations?kind=${kind}`),
     detail: (id: string) => admin.get<EvaluationDetail>(`/evaluations/${id}`),
     runner: () => admin.get<Runner>("/evaluations/runner"),
     trials: async () =>
@@ -234,7 +234,7 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     // Nothing is there, which is no mistake before the first one.
     expect(await admin.get("/evaluations")).toEqual({
       active: [],
-      kind: "reviews",
+      kind: "all",
       rows: [],
       totals: { reviews: 0, judges: 0 },
     });
@@ -345,6 +345,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       planted: FIRST.bugs.length,
       found: 1,
       verdicts: { found: 1, real: 0, false: 1, unclear: 1 },
+      agreed: null,
     });
     expect(evaluation.cells.slice(-1)).toMatchObject([{ status: "waiting", planted: 0 }]);
   });
@@ -370,6 +371,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     const bug = FIRST.bugs[0]!.id;
     const right = { known: { bug, because: null }, verdict: "found" as const, bugs: [bug] };
     const wrong = { known: { bug: null, because: "It is fine." }, verdict: "false" as const };
+    const other = { bug: SECOND.bugs[0]!.id, because: null };
     const { id } = await evaluationWith(
       pool,
       [
@@ -379,9 +381,9 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
           test: SECOND,
           tokens: [500, 100, 50],
           others: [
-            { ...right, verdict: "unclear", bugs: [], title: "Unsure" },
+            { known: other, verdict: "unclear", title: "Unsure" },
             // It says that it is right, though about another bug.
-            { ...right, bugs: ["another"], title: "Mixed up" },
+            { known: other, verdict: "found", bugs: ["another"], title: "Mixed up" },
           ],
         },
       ],
@@ -405,6 +407,12 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       ["Something", "real"],
       ["Unsure", "unclear"],
     ]);
+    // The bug is named as the pull request had it. What is wrong reports none.
+    for (const { bug, bugTitle } of evaluation.misjudged)
+      expect(bugTitle).toBe(bug && SECOND.bugs[0]!.title);
+    const agreed = evaluation.cells.map(({ agreed }) => agreed!);
+    expect(agreed.reduce((sum, { count }) => sum + count, 0)).toBe(1);
+    expect(agreed.reduce((sum, { of }) => sum + of, 0)).toBe(4);
     expect((await list("judges")).rows[0]).toMatchObject({
       model: "small",
       effort: null,
@@ -539,10 +547,10 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       expect(totals).toEqual({ reviews: 2, judges: 1 });
       return [kind, ...names(rows)];
     };
-    expect(await of("")).toEqual(["reviews", "R2", "R1"]);
+    expect(await of("")).toEqual(["all", "R2", "J1", "R1"]);
+    expect(await of("?kind=reviews")).toEqual(["reviews", "R2", "R1"]);
     expect(await of("?kind=reviews&skip=1")).toEqual(["reviews", "R1"]);
     expect(await of("?kind=judges")).toEqual(["judges", "J1"]);
-    expect(await of("?kind=all")).toEqual(["all", "R2", "J1", "R1"]);
     expect(await of("?kind=all&skip=2")).toEqual(["all", "R1"]);
     // Past the last page the counts are still right.
     expect(await of("?kind=judges&skip=20")).toEqual(["judges"]);

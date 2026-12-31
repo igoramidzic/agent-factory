@@ -157,6 +157,20 @@ describe("a quick selection", () => {
   });
 });
 
+describe("a mistake of a judge", () => {
+  it.each([
+    ["twice", "false", "missed"],
+    ["twice", "found", "mixed"],
+    ["twice", "real", "mixed"],
+    [null, "found", "believed"],
+    [null, "real", "believed"],
+    ["twice", "unclear", "unsure"],
+    [null, "unclear", "unsure"],
+  ] as const)("about %s that it called %s is %s", (bug, verdict, kind) => {
+    expect(evaluations.mistakeOf({ bug, verdict })).toBe(kind);
+  });
+});
+
 describe("what an evaluation will take", () => {
   const usual = [
     { ...SONNET, caseId: "a", tokens: 40_000, seconds: 30 },

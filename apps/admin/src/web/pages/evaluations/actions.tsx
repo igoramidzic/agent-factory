@@ -156,8 +156,7 @@ function Delete({ evaluation: { id, kind } }: { evaluation: Detail }) {
   const navigate = useNavigate();
   const remove = useChange(
     () => post(`/evaluations/${id}/delete`),
-    // Back to the list that it was in.
-    () => void navigate(to.evaluations({ kind: kind === "judges" ? kind : undefined })),
+    () => void navigate(to.evaluations()),
   );
   return (
     <>

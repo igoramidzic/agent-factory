@@ -25,7 +25,7 @@ import { Continue, EvaluationActions } from "./actions";
 import { ByGroup } from "./by-group";
 import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
-import { JudgeTable, MisjudgedList } from "./judges";
+import { JudgeNumbers, MistakeKinds } from "./judges";
 import { Matrix } from "./matrix";
 
 type Detail = Json<EvaluationDetail>;
@@ -89,10 +89,21 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
       {(state !== "finished" || trials.failed > 0) && <Status evaluation={evaluation} />}
       {kind === "judges" ? (
         <>
-          <Section title="How reliable it is">
-            <JudgeTable judges={judged ? [judged] : []} />
-          </Section>
-          {trials.done > 0 && <MisjudgedList misjudged={misjudged} />}
+          {judged && trials.done > 0 && (
+            <>
+              <JudgeNumbers judged={judged} />
+              <MistakeKinds id={evaluation.id} misjudged={misjudged} />
+            </>
+          )}
+          {cases.length > 0 && (
+            <Matrix
+              title="Every pull request"
+              description="How many findings on each it graded right. Choose one to see them."
+              cases={cases}
+              cells={cells}
+              judging
+            />
+          )}
         </>
       ) : result && trials.done ? (
         <>

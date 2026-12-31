@@ -136,6 +136,7 @@ export const cell = (caseId: string, more: Partial<Json<TrialCell>> = {}): Json<
   planted: 2,
   found: 1,
   verdicts: { found: 1, real: 0, false: 0, unclear: 0 },
+  agreed: null,
   ...more,
 });
 
@@ -165,18 +166,13 @@ export const evaluationRow = (more: Partial<Json<EvaluationRow>> = {}): Json<Eva
   ...more,
 });
 
-/** What still goes on, and those that are over. All of these are of one kind. */
+/** What still goes on, and those that are over. */
 export const evaluationList = (
   active: Json<EvaluationRow>[],
   ...rows: Json<EvaluationRow>[]
 ): Json<EvaluationList> => {
-  const kind = rows[0]?.kind ?? "reviews";
-  return {
-    active,
-    kind,
-    rows,
-    totals: { reviews: 0, judges: 0, [kind]: rows.length },
-  };
+  const judges = rows.filter(({ kind }) => kind === "judges").length;
+  return { active, kind: "all", rows, totals: { reviews: rows.length - judges, judges } };
 };
 
 /** Two pull requests, and one of them has no bug. */
@@ -224,6 +220,7 @@ export const misjudged = (more: Partial<Json<Misjudged>> = {}): Json<Misjudged> 
   path: "src/total.ts",
   line: 8,
   bug: null,
+  bugTitle: null,
   because: "The tax is only added once.",
   verdict: "real",
   bugs: [],

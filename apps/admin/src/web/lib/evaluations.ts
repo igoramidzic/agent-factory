@@ -4,6 +4,7 @@ import type {
   Contender,
   Difference,
   EvaluationRow,
+  Misjudged,
   ModelResult,
   PastScore,
   Setup,
@@ -68,6 +69,14 @@ export const sizeOf = ({
     count(cases, "pull request"),
     ...(repeats > 1 ? [`${repeats} tries each`] : []),
   ].join(", ");
+
+/**
+ * How a judge can be wrong. `missed`: it called a real bug a false alarm. `believed`: it took a false
+ * alarm for right. `mixed`: it saw that a finding is right, and not which bug it reports.
+ */
+export type Mistake = "missed" | "believed" | "mixed" | "unsure";
+export const mistakeOf = ({ bug, verdict }: Pick<Misjudged, "bug" | "verdict">): Mistake =>
+  verdict === "unclear" ? "unsure" : !bug ? "believed" : verdict === "false" ? "missed" : "mixed";
 
 /** What a model read and wrote for one review. */
 export const tokensOf = ({ tokens }: Pick<Result, "tokens">) => tokens.input + tokens.output;

@@ -6,8 +6,15 @@ import { z } from "zod";
 import type { Tokens } from "../chats";
 import type { Database, Query } from "../database";
 import { NotFound, Refused } from "../http";
-import { judgedIn, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
-import { resultIn, type Handled, type ModelResult } from "./results";
+import {
+  agreedIn,
+  judgedIn,
+  knownIn,
+  misjudgedOf,
+  type JudgeResult,
+  type Misjudged,
+} from "./judges";
+import { resultIn, type Handled, type ModelResult, type Share } from "./results";
 import { grouped } from "./score";
 import {
   allTokens,
@@ -93,6 +100,8 @@ export interface TrialCell {
   planted: number;
   found: number;
   verdicts: Record<Verdict, number>;
+  /** Of the grades that were known, those that a judge gave as well. Null when the model reviews. */
+  agreed: Share | null;
 }
 
 export interface EvaluationDetail extends Evaluation {
@@ -256,6 +265,7 @@ export async function describeEvaluation(
     const { evaluation, trials } = await evaluationIn(db, one);
     const judging = evaluation.kind === "judges";
     const known = judging ? await knownIn(db, trials) : [];
+    const agreed = agreedIn(known);
     return {
       ...evaluation,
       result: judging ? null : resultIn(trials),
@@ -270,8 +280,9 @@ export async function describeEvaluation(
         verdicts,
         planted: tested?.bugs.length ?? 0,
         found: found.length,
+        agreed: agreed.get(id) ?? null,
       })),
-      misjudged: misjudgedOf(known),
+      misjudged: misjudgedOf(known, trials),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),
     };
   });

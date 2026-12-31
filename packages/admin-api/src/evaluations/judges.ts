@@ -26,6 +26,8 @@ export interface Misjudged {
   line: number;
   /** The bug that it reports. Null: it is wrong, for this reason. */
   bug: string | null;
+  /** What that bug is. Null also when the pull request does not say so. */
+  bugTitle: string | null;
   because: string | null;
   verdict: Verdict;
   bugs: string[];
@@ -50,7 +52,7 @@ export interface JudgeResult extends Record<TrialStatus, number> {
 }
 
 /** One finding that a judge was given in a trial, with the grade that was known. */
-export interface Known extends Omit<Misjudged, "verdict" | "said"> {
+export interface Known extends Omit<Misjudged, "verdict" | "said" | "bugTitle"> {
   /** Both null: it came to no result. */
   verdict: Verdict | null;
   said: string | null;
@@ -58,9 +60,22 @@ export interface Known extends Omit<Misjudged, "verdict" | "said"> {
 }
 
 /** Those that it graded, and otherwise than is known. */
-export const misjudgedOf = (known: Known[]): Misjudged[] =>
-  known.flatMap(({ agrees, verdict, said, ...finding }) =>
-    agrees || !verdict ? [] : [{ ...finding, verdict, said: said ?? "" }],
+export function misjudgedOf(known: Known[], trials: Trial[]): Misjudged[] {
+  const bugs = new Map(trials.map(({ id, tested }) => [id, tested?.bugs ?? []]));
+  return known.flatMap(({ agrees, verdict, said, ...finding }) => {
+    if (agrees || !verdict) return [];
+    const bug = bugs.get(finding.trial)?.find(({ id }) => id === finding.bug);
+    return [{ ...finding, bugTitle: bug?.title ?? null, verdict, said: said ?? "" }];
+  });
+}
+
+/** How many of the grades that were known it gave as well, by trial. */
+export const agreedIn = (known: Known[]): Map<string, Share> =>
+  new Map(
+    [...grouped(known, ({ trial }) => trial)].map(([trial, findings]) => [
+      trial,
+      { count: findings.filter(({ agrees }) => agrees).length, of: findings.length },
+    ]),
   );
 
 export async function knownIn(db: Query, trials: Trial[]): Promise<Known[]> {

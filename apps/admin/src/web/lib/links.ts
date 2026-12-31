@@ -59,6 +59,8 @@ export const to = {
   evaluations: list("/reviews/evaluations"),
   newEvaluation: list("/reviews/evaluations/new"),
   evaluation: (id: string) => `/reviews/evaluations/${id}`,
+  /** Where a judge was wrong, all of it or one kind of mistake. */
+  mistakes: (id: string, kind?: string) => address(`/reviews/evaluations/${id}/mistakes`, { kind }),
   trial: (id: string) => `/reviews/evaluations/trial/${id}`,
   report: list("/reviews/evaluations/report"),
   /** Of two evaluations, `of` beside `with`. */

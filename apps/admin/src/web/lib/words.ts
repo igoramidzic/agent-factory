@@ -57,6 +57,7 @@ import type {
   TurnOutcome,
   Verdict,
 } from "@af/admin-api";
+import type { Mistake } from "./evaluations";
 
 export type Tone = "good" | "bad" | "warn" | "busy" | "quiet";
 
@@ -465,6 +466,31 @@ export const VERDICT_WORDS: Record<Verdict, Word> = {
     text: "The judge could not tell, so it does not count. A person can settle it.",
   },
 };
+
+/** How a judge was wrong, the worst first. */
+export const MISTAKES: Record<Mistake, { label: string; short: string; text: string }> = {
+  missed: {
+    label: "Took a real bug for a false alarm",
+    short: "Real bug missed",
+    text: "This makes a good reviewer look worse.",
+  },
+  believed: {
+    label: "Took a false alarm for right",
+    short: "False alarm believed",
+    text: "This makes a careless reviewer look better.",
+  },
+  mixed: {
+    label: "Did not see which bug it is",
+    short: "Wrong bug",
+    text: "It saw that the finding is right, but not that it reports this planted bug.",
+  },
+  unsure: {
+    label: "Could not tell",
+    short: "Not sure",
+    text: "A person would have to look at these.",
+  },
+};
+export const ALL_MISTAKES = Object.keys(MISTAKES) as Mistake[];
 
 /** What a test pull request stands for. */
 export const CASE_GROUPS: Record<CaseGroup, { label: string; text: string }> = {

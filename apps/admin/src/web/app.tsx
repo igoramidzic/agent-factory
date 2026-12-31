@@ -22,6 +22,7 @@ import { EvaluationsPage } from "@/pages/evaluations/evaluations";
 import { GradingPage } from "@/pages/evaluations/grading";
 import { InstructionsPage } from "@/pages/evaluations/instructions";
 import { InstructionsVersionPage } from "@/pages/evaluations/instructions-version";
+import { MistakesPage } from "@/pages/evaluations/mistakes";
 import { ModelsPage } from "@/pages/evaluations/models";
 import { NewEvaluationPage } from "@/pages/evaluations/new";
 import { ReportPage } from "@/pages/evaluations/report";
@@ -106,6 +107,7 @@ export function App() {
               <Route path="reviews/evaluations/test" element={<TestPage />} />
               <Route path="reviews/evaluations/trial/:id" element={<TrialPage />} />
               <Route path="reviews/evaluations/:id" element={<EvaluationPage />} />
+              <Route path="reviews/evaluations/:id/mistakes" element={<MistakesPage />} />
               <Route path="reviews/experiments/*" element={<Moved />} />
               <Route path="chats" element={<ChatsOverviewPage />} />
               <Route path="chats/activity" element={<ActivityPage />} />

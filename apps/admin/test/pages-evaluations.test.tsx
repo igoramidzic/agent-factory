@@ -134,7 +134,7 @@ describe("the evaluations", () => {
     });
     await screen.findByRole("heading", { name: /^Queue/ });
     expect(screen.queryByRole("heading", { name: "Running now" })).toBeNull();
-    expect(screen.getByText("No evaluation of a reviewer has ended yet.")).toBeTruthy();
+    expect(screen.getByText("None has ended yet.")).toBeTruthy();
     await user.click(button("Stop"));
     expect(await screen.findByText("The database is gone.")).toBeTruthy();
     expect(asked("/evaluations/q1/stop")).toHaveLength(1);
@@ -170,69 +170,60 @@ describe("the evaluations", () => {
       },
     });
     await screen.findByRole("link", { name: "A first look" });
-    expect(asked("/evaluations")[0]!.query).toEqual({ kind: "reviews", skip: "20" });
+    expect(asked("/evaluations")[0]!.query).toEqual({ kind: "all", skip: "20" });
     expect(screen.getByText("21–40 of 45")).toBeTruthy();
   });
 
-  it("are of a reviewer or of a judge, and each kind has a list with its own measure", async () => {
+  it("are shown all together, each with its kind and its own measure", async () => {
     const judge = { kind: "judges", ...HAIKU, effort: null, judge: null, score: 94.6 } as const;
-    const totals = { reviews: 45, judges: 1 };
+    visit("/reviews/evaluations", {
+      "/evaluations": {
+        ...evaluationList(
+          [],
+          evaluationRow(),
+          evaluationRow({ id: "j1", name: "Can it grade?", ...judge }),
+        ),
+        totals: { reviews: 30, judges: 15 },
+      },
+    });
+    await screen.findByRole("columnheader", { name: "Result" });
+    const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map(said);
+    const [reviewer, , score, grader] = cells("A first look");
+    expect(reviewer).toMatch(/^A first lookReviewer/);
+    expect([score, grader]).toEqual(["Score 75", "Claude Opus 5.6"]);
+    const [judged, , right, nobody] = cells("Can it grade?");
+    expect(judged).toMatch(/^Can it grade\?Judge.*Grades right: 95%$/);
+    expect([right, nobody]).toEqual(["Grades right 95%", ""]);
+    expect(screen.getByText("1–20 of 45")).toBeTruthy();
+  });
+
+  it("can be narrowed down to one kind, with a column for what it is measured by", async () => {
+    const judge = { kind: "judges", ...HAIKU, effort: null, judge: null } as const;
     const { user, asked } = visit("/reviews/evaluations?page=2", {
       "/evaluations": ({ query }) => ({
         ...(query.kind === "judges"
           ? evaluationList([], evaluationRow({ id: "j1", name: "Can it grade?", ...judge }))
           : evaluationList([], evaluationRow())),
-        totals,
+        kind: query.kind as "all" | "reviews" | "judges",
+        totals: { reviews: 45, judges: 1 },
       }),
     });
     await screen.findByRole("link", { name: "A first look" });
     const columns = () => screen.getAllByRole("columnheader").map(({ textContent }) => textContent);
-    expect(columns()).toEqual(["Evaluation", "State", "Score", "Judge", "Tokens", "Started"]);
     const kinds = within(screen.getByRole("group", { name: "What the models were tried as" }));
     expect(kinds.getAllByRole("button").map(said)).toEqual(["All46", "Reviewers45", "Judges1"]);
-    expect(kinds.getByRole("button", { pressed: true }).textContent).toContain("Reviewers");
+    expect(kinds.getByRole("button", { pressed: true }).textContent).toContain("All");
+    await user.click(kinds.getByRole("button", { name: /^Reviewers/ }));
+    await screen.findByRole("columnheader", { name: "Score" });
+    expect(columns()).toEqual(["Evaluation", "State", "Score", "Judge", "Tokens", "Started"]);
+    // It stands in the address, and begins at the first page.
+    expect(where()).toBe("/reviews/evaluations?kind=reviews");
+    expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "reviews", skip: "0" });
     await user.click(kinds.getByRole("button", { name: /^Judges/ }));
     await screen.findByRole("link", { name: "Can it grade?" });
     expect(columns()).toEqual(["Evaluation", "State", "Grades right", "Tokens", "Started"]);
-    expect(said(rowOf("Can it grade?"))).toContain("Grades right: 95%");
-    expect(said(rowOf("Can it grade?"))).not.toContain("graded by");
-    // It stands in the address, and begins at the first page.
-    expect(where()).toBe("/reviews/evaluations?kind=judges");
-    expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "judges", skip: "0" });
-  });
-
-  it("can be shown all together, each with its kind and its own measure", async () => {
-    const { user, asked } = visit("/reviews/evaluations", {
-      "/evaluations": ({ query }) => ({
-        ...evaluationList(
-          [],
-          evaluationRow(),
-          evaluationRow({
-            id: "j1",
-            name: "Can it grade?",
-            kind: "judges",
-            ...HAIKU,
-            effort: null,
-            judge: null,
-            score: 94.6,
-          }),
-        ),
-        kind: query.kind as "all" | "reviews",
-        totals: { reviews: 30, judges: 15 },
-      }),
-    });
-    await user.click(await screen.findByRole("button", { name: /^All/ }));
-    await screen.findByRole("columnheader", { name: "Result" });
-    expect(where()).toBe("/reviews/evaluations?kind=all");
-    expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "all", skip: "0" });
-    const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map(said);
-    const [reviewer, , score, grader] = cells("A first look");
-    expect(reviewer).toMatch(/^A first lookReviewer/);
-    expect([score, grader]).toEqual(["Score 75", "Claude Opus 5.6"]);
-    const [judge, , right, nobody] = cells("Can it grade?");
-    expect(judge).toMatch(/^Can it grade\?Judge.*Grades right: 95%$/);
-    expect([right, nobody]).toEqual(["Grades right 95%", ""]);
-    expect(screen.getByText("1–20 of 45")).toBeTruthy();
+    // All of them are judges, so none says so.
+    expect(said(rowOf("Can it grade?"))).toMatch(/^Can it grade\?Claude Haiku/);
   });
 
   it("say on each that still runs which kind it is", async () => {
@@ -609,53 +600,112 @@ describe("an evaluation", () => {
     await waitFor(() => expect(where()).toBe("/reviews/evaluations"));
   });
 
-  it("with a judge leads back to the judges once it is deleted", async () => {
-    const { user } = show(
-      evaluationDetail({ kind: "judges", result: null, judged: judgeResult(OPUS.model) }),
-      { "POST /evaluations/e1/delete": {}, "/evaluations": evaluationList([]) },
-    );
-    await user.click(await screen.findByRole("button", { name: "Delete this evaluation" }));
-    await user.click(screen.getByRole("button", { name: "Delete it" }));
-    await waitFor(() => expect(where()).toBe("/reviews/evaluations?kind=judges"));
-  });
+  const judging = (more: Parameters<typeof evaluationDetail>[0] = {}) =>
+    evaluationDetail({
+      name: "",
+      kind: "judges",
+      ...HAIKU,
+      effort: null,
+      judge: null,
+      result: null,
+      cells: [
+        cell("shop/a", { agreed: { count: 11, of: 12 } }),
+        cell("shop/b", { agreed: { count: 3, of: 3 } }),
+      ],
+      judgeTokens: { input: 0, cached: 0, output: 0 },
+      judged: judgeResult(HAIKU.model, { unfinished: 3 }),
+      misjudged: [
+        misjudged(),
+        misjudged({ id: "m2", title: "It is late", bug: "twice", verdict: "unclear" }),
+        misjudged({
+          id: "m3",
+          title: "Taxed twice",
+          bug: "twice",
+          bugTitle: "The tax counts twice",
+          verdict: "false",
+        }),
+      ],
+      ...more,
+    });
 
-  it("with a judge tells how reliable it is, and where it was wrong", async () => {
-    show(
-      evaluationDetail({
-        name: "",
-        kind: "judges",
-        ...HAIKU,
-        effort: null,
-        judge: null,
-        result: null,
-        cells: [],
-        judgeTokens: { input: 0, cached: 0, output: 0 },
-        judged: judgeResult(HAIKU.model, { unfinished: 3 }),
-        misjudged: [misjudged(), misjudged({ id: "m2", bug: "twice", verdict: "unclear" })],
-      }),
-    );
+  it("with a judge tells how well it graded, and how often it was wrong in which way", async () => {
+    show(judging());
     const title = await screen.findByRole("heading", { name: "Claude Haiku 5.5" });
     expect(said(title.parentElement!)).toBe("Claude Haiku 5.5Judge");
-    const [, judge] = section("How reliable it is").getAllByRole("row").map(said);
-    expect(judge).toMatch(/100% 23 of 23.*97% 31 of 32.*1.*330K.*1 min 30 s$/);
-    // Without a word on these, its shares would look like bad judgement alone.
-    expect(judge).toContain("no result in 3 of 10 gradings");
-    const wrong = section("Where it was wrong: 2 times").getAllByRole("listitem").map(said);
-    expect(wrong[0]).toMatch(
-      /It saidRight, not planted.*It is wrong\. The tax is only added once\./,
-    );
-    expect(wrong[1]).toMatch(/saidNot sure.*It reports the bug twice\./);
-    expect(screen.queryByRole("heading", { name: "Every review" })).toBeNull();
+    const numbers = screen.getAllByRole("term").slice(0, 6);
+    expect(numbers.map((term) => said(term.parentElement!))).toEqual([
+      "Grades right98%54 of 55",
+      "Real bugs recognised100%23 of 23",
+      "False alarms seen through97%31 of 32",
+      "Not sure1of 55 findings",
+      "Tokens330Kand 1 min 30 s in all",
+      "No result3of 10 gradings",
+    ]);
+    const wrong = section("Where it was wrong");
+    expect(wrong.getAllByRole("listitem").map(said)).toEqual([
+      expect.stringMatching(/^1Took a real bug for a false alarm/),
+      expect.stringMatching(/^1Took a false alarm for right/),
+      expect.stringMatching(/^1Could not tell/),
+    ]);
+    // The findings themselves are on a page of their own.
+    expect(screen.queryByText("It adds the tax twice.")).toBeNull();
+    const links = wrong.getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["See 3 mistakes", `${at}/mistakes`],
+      ["Took a real bug for a false alarm", `${at}/mistakes?kind=missed`],
+      ["Took a false alarm for right", `${at}/mistakes?kind=believed`],
+      ["Could not tell", `${at}/mistakes?kind=unsure`],
+    ]);
+    const requests = section("Every pull request");
+    expect(
+      requests
+        .getAllByRole("link", { name: /^Try/ })
+        .map((link) => link.getAttribute("aria-label")),
+    ).toEqual(["Try 1: graded 11 of 12 findings right", "Try 1: graded 3 of 3 findings right"]);
     // It graded what others wrote, so there is no report on it and nothing to compare.
     expect(
       within(screen.getByRole("main")).queryByRole("link", { name: /^(Report|Compare)$/ }),
     ).toBeNull();
   });
 
-  it("with a judge that made no mistake says that", async () => {
-    show(evaluationDetail({ kind: "judges", result: null, judged: judgeResult(OPUS.model) }));
+  it("with a judge has its mistakes on a page, a line each until one is opened", async () => {
+    const { user } = visit(`${at}/mistakes`, { "/evaluations/e1": judging() });
+    const main = within(await screen.findByRole("main"));
+    const lines = () => main.getAllByRole("button", { expanded: false }).map(said);
+    await waitFor(() => expect(lines()).toHaveLength(3));
+    expect(lines()[0]).toBe(
+      "total is wrongChange shop/aThe judge said: Right, not plantedThe right grade: False alarm",
+    );
+    expect(screen.queryByText("It adds the tax twice.")).toBeNull();
+    await user.click(main.getByRole("button", { name: /^total is wrong/ }));
+    expect(screen.getByText("It adds the tax twice.")).toBeTruthy();
+    expect(screen.getByText("The tax is only added once.")).toBeTruthy();
+    expect(main.getByRole("link", { name: /^All that it graded/ }).getAttribute("href")).toBe(
+      "/reviews/evaluations/trial/t9",
+    );
+    const kinds = within(screen.getByRole("group", { name: "How it was wrong" }));
+    expect(kinds.getAllByRole("button").map(said)).toEqual([
+      "All3",
+      "Real bug missed1",
+      "False alarm believed1",
+      "Not sure1",
+    ]);
+    await user.click(kinds.getByRole("button", { name: /^Real bug missed/ }));
+    expect(where()).toBe(`${at}/mistakes?kind=missed`);
+    expect(lines()).toHaveLength(1);
+    await user.click(main.getByRole("button", { name: /^Taxed twice/ }));
+    expect(said(main.getByText("Why that is wrong").parentElement!)).toContain(
+      "It reports a planted bug: The tax counts twice",
+    );
+    const way = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+    expect(way.getByRole("link", { name: "Claude Haiku 5.5" }).getAttribute("href")).toBe(at);
+  });
+
+  it.each([at, `${at}/mistakes`])("with a judge that made no mistake says so: %s", async (page) => {
+    visit(page, { "/evaluations/e1": judging({ misjudged: [] }) });
     expect(await screen.findByText("It gave every finding the grade that was known.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "How reliable it is" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^See/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: "How it was wrong" })).toBeNull();
   });
 
   it("may be gone", async () => {

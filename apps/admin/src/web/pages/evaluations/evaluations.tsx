@@ -40,7 +40,7 @@ export function EvaluationsPage() {
   const filters = useFilters();
   const { data: runner } = useRunner();
   const possible = runner?.state !== "off" && runner?.state !== "new";
-  const chosen = SHOWN.find((kind) => kind === filters.get("kind")) ?? "reviews";
+  const chosen = SHOWN.find((kind) => kind === filters.get("kind")) ?? "all";
   const query = useApi<EvaluationList>(
     "/evaluations",
     { kind: chosen, skip: (filters.page - 1) * LIST },
@@ -91,7 +91,6 @@ export function EvaluationsPage() {
                       label: kind === "all" ? "All" : EVALUATION_KINDS[kind].all,
                       count: counts[kind],
                     }))}
-                    standard="reviews"
                   />
                 }
               >

@@ -22,17 +22,20 @@ import { reasonWords } from "@/lib/words";
 
 type Trial = Json<TrialCell>;
 
-/** Each pull request. Each square is one try, and leads to what the model said. */
+/** Each pull request. Each square is one try, and leads to what the model said or graded. */
 export function Matrix({
   title,
   description,
   cases,
   cells,
+  judging = false,
 }: {
   title: string;
   description?: string;
   cases: Json<EvaluationCase>[];
   cells: Trial[];
+  /** The model graded findings that were there, and found none itself. */
+  judging?: boolean;
 }) {
   const several = new Set(cases.map(({ codebase }) => codebase)).size > 1;
   const tries = grouped(cells, ({ caseId }) => caseId);
@@ -54,11 +57,11 @@ export function Matrix({
                 />
               ))}
             </span>
-            No to all bugs found
+            {judging ? "None to all right" : "No to all bugs found"}
           </li>
           <li className="flex items-center gap-1.5">
             <OctagonXIcon aria-hidden="true" className="size-3.5 text-negative" />
-            False alarms
+            {judging ? "Mistakes" : "False alarms"}
           </li>
         </ul>
       }
@@ -122,11 +125,12 @@ const ICONS: Partial<Record<Trial["status"], { icon: LucideIcon; className: stri
   failed: { icon: CircleAlertIcon, className: "text-warning" },
 };
 
-function sentenceOf({ status, reason, found, verdicts }: Trial, bugs: number): string {
+function sentenceOf({ status, reason, found, verdicts, agreed }: Trial, bugs: number): string {
   if (status === "waiting") return "waits for its turn";
   if (status === "running") return "is running";
   if (status === "failed") return `failed. ${reason ? reasonWords(reason).label : ""}`;
   if (reason) return `came to no result. ${reasonWords(reason).label}`;
+  if (agreed) return `graded ${agreed.count} of ${count(agreed.of, "finding")} right`;
   return [
     bugs ? `found ${found} of ${count(bugs, "bug")}` : "there is no bug to find",
     verdicts.false ? count(verdicts.false, "false alarm") : "no false alarm",
@@ -134,7 +138,10 @@ function sentenceOf({ status, reason, found, verdicts }: Trial, bugs: number): s
 }
 
 function Try({ trial, bugs }: { trial: Trial; bugs: number }) {
-  const { id, status, reason, found, verdicts, repeat } = trial;
+  const { id, status, reason, verdicts, repeat, agreed } = trial;
+  // For a judge it is the findings that it graded right, and those that it did not.
+  const { count: found, of } = agreed ?? { count: trial.found, of: bugs };
+  const wrong = agreed ? of - found : verdicts.false;
   const sentence = `Try ${repeat}: ${sentenceOf(trial, bugs)}`;
   const other = ICONS[status];
   return (
@@ -144,24 +151,22 @@ function Try({ trial, bugs }: { trial: Trial; bugs: number }) {
       title={sentence}
       className={cn(
         "relative z-10 flex h-6 min-w-9 items-center justify-center gap-1 px-1.5 text-[0.8125rem] tabular-nums ring-1 ring-foreground/15 outline-none ring-inset hover:ring-2 hover:ring-foreground/60 focus-visible:ring-2 focus-visible:ring-ring",
-        status === "done" && !reason && shadeOf({ count: found, of: bugs }),
+        status === "done" && !reason && shadeOf({ count: found, of }),
       )}
     >
       {other ? (
         <other.icon aria-hidden="true" className={cn("size-3.5", other.className)} />
       ) : reason ? (
         <CircleAlertIcon aria-hidden="true" className="size-3.5 text-warning" />
-      ) : bugs ? (
-        `${found}/${bugs}`
+      ) : of ? (
+        `${found}/${of}`
       ) : (
-        !verdicts.false && (
-          <CheckIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-        )
+        !wrong && <CheckIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
       )}
-      {status === "done" && verdicts.false > 0 && (
+      {status === "done" && !reason && wrong > 0 && (
         <span className="-my-px -mr-1 flex h-5 items-center gap-0.5 bg-card px-1 text-negative">
           <OctagonXIcon aria-hidden="true" className="size-3" />
-          {verdicts.false}
+          {wrong}
         </span>
       )}
     </Link>
