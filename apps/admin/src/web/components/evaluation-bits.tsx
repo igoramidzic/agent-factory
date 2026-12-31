@@ -128,6 +128,43 @@ export function ScoreBar({ score }: { score: Json<Score> | null }) {
   );
 }
 
+/** The score of one evaluation, large and on its scale, with the range in which it could lie. */
+export function ScorePanel({ score }: { score: Json<Score> }) {
+  const [value, low, high] = [score.value, score.low, score.high].map(Math.round) as [
+    number,
+    number,
+    number,
+  ];
+  return (
+    <Panel className="flex flex-wrap items-center gap-x-10 gap-y-4 p-4 md:px-6 md:py-5">
+      <dl>
+        <dt className="text-muted-foreground">Score</dt>
+        <dd className="whitespace-nowrap tabular-nums">
+          <span className="text-5xl font-semibold tracking-tight">{value}</span>{" "}
+          <span className="text-xl text-muted-foreground">of 100</span>
+        </dd>
+      </dl>
+      <div className="grid min-w-60 flex-1 gap-3">
+        <div aria-hidden="true" className="grid gap-1.5">
+          <div className="h-4 bg-muted">
+            <div className="h-full bg-chart-1" style={{ width: `${value}%` }} />
+          </div>
+          <div className="relative h-2">
+            <div
+              className="absolute h-full border-x border-t border-muted-foreground"
+              style={{ left: `${low}%`, right: `${100 - high}%` }}
+            />
+          </div>
+        </div>
+        <p className="max-w-3xl leading-relaxed text-muted-foreground">
+          100 means every planted bug found and no false alarm. On other pull requests like these,
+          it would mostly lie between {low} and {high}.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 /** "28 of 33", and how much that is. */
 export const ShareOf = ({ share: { count, of } }: { share: Share }) =>
   of ? (

@@ -1,13 +1,13 @@
 /** What a document about evaluations says, as plain lines with plain spaces. */
 
-import type { ReportDocument, ReportPart } from "../src/web/lib/document";
+import { figuresTable, type ReportDocument, type ReportPart } from "../src/web/lib/document";
 
 /** A line for each sentence, list item and row. */
 const linesOf = (parts: ReportPart[]) =>
   parts.flatMap((part) => {
     if ("text" in part) return [part.text];
     if ("list" in part) return part.list;
-    const { columns, rows } = part.table;
+    const { columns, rows } = "figures" in part ? figuresTable(part.figures) : part.table;
     return [
       columns.map(({ label }) => label),
       ...rows.map((cells) => cells.map((cell) => (typeof cell === "string" ? cell : cell.text))),

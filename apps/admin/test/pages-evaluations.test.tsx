@@ -95,7 +95,7 @@ describe("the evaluations", () => {
     const name = "Claude Sonnet 5.6 (high)";
     expect(running.getByRole("link").textContent).toBe(name);
     expect(running.getByText(/^10 pull requests, 3 tries each/)).toBeTruthy();
-    expect(said(running.getByText(/^Score so far/))).toBe("Score so far: 81");
+    expect(said(running.getByText(/^Score so far/))).toBe("Score so far: 81 of 100");
     const bar = running.getByRole("progressbar", { name: `How far ${name} is` });
     expect([bar.ariaValueNow, bar.ariaValueMax]).toEqual(["13", "20"]);
     expect(running.getByText("65%")).toBeTruthy();
@@ -110,7 +110,7 @@ describe("the evaluations", () => {
     expect(within(finished).queryByRole("progressbar")).toBeNull();
     expect(said(finished)).toContain("Finished");
     expect(said(finished)).toContain("Claude Sonnet 5.6 (low), 10 pull requests");
-    expect(said(finished)).toContain("Score: 75, graded by Claude Opus 5.6");
+    expect(said(finished)).toContain("Score: 75 of 100, graded by Claude Opus 5.6");
     // Ever larger changes give no score, so it says what the model can handle.
     expect(said(rowOf("How big?"))).toContain("Score: 4,000 lines or more");
     expect(said(rowOf("Nothing yet"))).toContain("Score: –");
@@ -188,12 +188,12 @@ describe("the evaluations", () => {
     });
     await screen.findByRole("columnheader", { name: "Result" });
     const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map(said);
-    const [reviewer, , score, grader] = cells("A first look");
+    const [reviewer, score, , grader] = cells("A first look");
     expect(reviewer).toMatch(/^A first lookReviewer/);
-    expect([score, grader]).toEqual(["Score 75", "Claude Opus 5.6"]);
-    const [judged, , right, nobody] = cells("Can it grade?");
+    expect([score, grader]).toEqual(["75 of 100Score", "Claude Opus 5.6"]);
+    const [judged, right, , nobody] = cells("Can it grade?");
     expect(judged).toMatch(/^Can it grade\?Judge.*Grades right: 95%$/);
-    expect([right, nobody]).toEqual(["Grades right 95%", ""]);
+    expect([right, nobody]).toEqual(["95% Grades right", ""]);
     expect(screen.getByText("1–20 of 45")).toBeTruthy();
   });
 
@@ -215,13 +215,13 @@ describe("the evaluations", () => {
     expect(kinds.getByRole("button", { pressed: true }).textContent).toContain("All");
     await user.click(kinds.getByRole("button", { name: /^Reviewers/ }));
     await screen.findByRole("columnheader", { name: "Score" });
-    expect(columns()).toEqual(["Evaluation", "State", "Score", "Judge", "Tokens", "Started"]);
+    expect(columns()).toEqual(["Evaluation", "Score", "State", "Judge", "Tokens", "Started"]);
     // It stands in the address, and begins at the first page.
     expect(where()).toBe("/reviews/evaluations?kind=reviews");
     expect(asked("/evaluations").at(-1)!.query).toEqual({ kind: "reviews", skip: "0" });
     await user.click(kinds.getByRole("button", { name: /^Judges/ }));
     await screen.findByRole("link", { name: "Can it grade?" });
-    expect(columns()).toEqual(["Evaluation", "State", "Grades right", "Tokens", "Started"]);
+    expect(columns()).toEqual(["Evaluation", "Grades right", "State", "Tokens", "Started"]);
     // All of them are judges, so none says so.
     expect(said(rowOf("Can it grade?"))).toMatch(/^Can it grade\?Claude Haiku/);
   });
@@ -321,13 +321,16 @@ describe("an evaluation", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     const numbers = screen.getAllByRole("term").slice(0, 6);
     expect(numbers.map((term) => said(term.parentElement!))).toEqual([
-      "Score8070 to 90 on others like these",
+      "Score80 of 100",
       "Bugs found80%12 of 15",
-      "False alarms0.2in a review",
+      "False alarms2wrong findings in 10 reviews",
       "Tokens32Kand 24 s for a review",
       "Cost$1.80estimated, for all of it",
       "No result1of 10 reviews",
     ]);
+    expect(
+      screen.getByText(/On other pull requests like these, it would mostly lie between 70 and 90/),
+    ).toBeTruthy();
     // It stands alone, so nothing compares it, and no table names it.
     expect(screen.queryByRole("heading", { name: "How they compare" })).toBeNull();
     const bugs = section("Which bugs it finds");
@@ -358,8 +361,9 @@ describe("an evaluation", () => {
 
   it("has no score where there was no bug to find", async () => {
     show(evaluationDetail({ result: result(SONNET, { score: null, bugs: { count: 0, of: 0 } }) }));
-    const [score] = await screen.findAllByRole("term");
-    expect(said(score!.parentElement!)).toBe("Score–No bug to find");
+    const [bugs] = await screen.findAllByRole("term");
+    expect(said(bugs!.parentElement!)).toBe("Bugs found–No bug to find, so no score");
+    expect(screen.queryByText("Score")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Which bugs it finds" })).toBeNull();
   });
 
@@ -471,7 +475,7 @@ describe("an evaluation", () => {
     const [head, numbers] = section("By kind of pull request").getAllByRole("row").map(said);
     expect(head).toBe("StandardLarge");
     expect(numbers).toMatch(
-      /^80%12 of 150\.2 false alarms32K tokensNo bugs1 pull request3 false alarms210K tokens2 without a result$/,
+      /^80%12 of 152 false alarms in 10 reviews32K tokens a reviewNo bugs1 pull request30 false alarms in 10 reviews210K tokens a review2 without a result$/,
     );
   });
 
@@ -1654,10 +1658,11 @@ describe("the report", () => {
       said(section(question).getByText(/./, { selector: "h3 + p" }));
     expect(decision("How well does it review?")).toBe("It finds 91% of the bugs");
     expect(decision("Can the grades be trusted?")).toBe("People agreed with 9 of 10 grades");
-    expect(section("The numbers").getAllByRole("row").map(said).slice(0, 3)).toEqual([
-      "Result",
-      "Score80 (70 to 90)",
-      "Bugs found91% (41 of 45)",
+    const terms = section("The numbers").getAllByRole("term").slice(0, 3);
+    expect(terms.map((term) => said(term.parentElement!))).toEqual([
+      "Score80 of 10070 to 90 on others like these",
+      "Bugs found91%41 of 45",
+      "False alarms6wrong findings in 30 reviews",
     ]);
     expect(section("The most serious bugs that it missed").getAllByRole("row").map(said)).toEqual([
       "SeverityBugPull requestFound in another evaluation",

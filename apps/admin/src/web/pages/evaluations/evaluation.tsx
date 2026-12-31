@@ -4,11 +4,11 @@ import { Link, useParams } from "react-router";
 import type { EvaluationDetail, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import {
-  formatRate,
   InstructionsLink,
   KindLabel,
   Progress,
   RunnerNotice,
+  ScorePanel,
 } from "@/components/evaluation-bits";
 import { Cost } from "@/components/cost";
 import { Fact, Facts } from "@/components/facts";
@@ -109,6 +109,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         </>
       ) : result && trials.done ? (
         <>
+          {result.score && <ScorePanel score={result.score} />}
           {result.reviews > 0 && (
             <Numbers result={result} cost={<RunCost evaluation={evaluation} />} />
           )}
@@ -190,26 +191,26 @@ function RunCost({ evaluation }: { evaluation: Detail }) {
   );
 }
 
-/** How well it did, at a glance. */
+/** What its score is made of, and what it took. */
 function Numbers({ result, cost }: { result: Json<ModelResult>; cost: ReactNode }) {
-  const { score, bugs, falseAlarms, reviews, unfinished, seconds } = result;
+  const { bugs, falseAlarms, reviews, unfinished, seconds } = result;
   return (
     <Stats>
       <Stat
-        label="Score"
-        value={score ? Math.round(score.value) : "–"}
-        hint={
-          score
-            ? `${Math.round(score.low)} to ${Math.round(score.high)} on others like these`
-            : "No bug to find"
-        }
-      />
-      <Stat
         label="Bugs found"
         value={bugs.of ? formatShare(bugs.count, bugs.of) : "–"}
-        hint={bugs.of > 0 && `${formatNumber(bugs.count)} of ${formatNumber(bugs.of)}`}
+        hint={
+          bugs.of
+            ? `${formatNumber(bugs.count)} of ${formatNumber(bugs.of)}`
+            : "No bug to find, so no score"
+        }
       />
-      <Stat label="False alarms" value={formatRate(falseAlarms)} hint="in a review" />
+      {/* An average of less than one is hard to picture, so this is how many there are. */}
+      <Stat
+        label="False alarms"
+        value={formatNumber(Math.round(falseAlarms * reviews))}
+        hint={`wrong findings in ${count(reviews, "review")}`}
+      />
       <Stat
         label="Tokens"
         value={formatShort(tokensOf(result))}

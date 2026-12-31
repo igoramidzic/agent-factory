@@ -33,7 +33,17 @@ export interface ReportTable {
   columns: { label: string; number?: boolean }[];
   rows: ReportCell[][];
 }
-export type ReportPart = { text: string } | { list: string[] } | { table: ReportTable };
+/** One number that stands by itself, with its name above it. */
+export interface Figure {
+  label: string;
+  value: string;
+  /** What the number is made of. */
+  hint?: string;
+  /** From 0 to 1, for a bar below it. */
+  share?: number;
+}
+export type ReportPart =
+  { text: string } | { list: string[] } | { table: ReportTable } | { figures: Figure[] };
 export interface ReportSection {
   title: string;
   /** What it comes down to, for whoever does not open it. It is only on the page. */
@@ -106,6 +116,13 @@ export const shareOf = ({ count, of }: Share) =>
   of ? `${percent((100 * count) / of)} (${formatNumber(count)} of ${formatNumber(of)})` : "–";
 export const barOf = (share: Share, text = shareOf(share)): ReportCell =>
   share.of ? { text, share: share.count / share.of } : text;
+/** The same share as a number by itself. `what` it is a share of, where the name does not say so. */
+export const figureOf = (label: string, { count, of }: Share, what = ""): Figure => ({
+  label,
+  value: percent((100 * count) / of),
+  hint: `${formatNumber(count)} of ${formatNumber(of)}${what && ` ${what}`}`,
+  share: count / of,
+});
 export const failedOf = ({ unfinished, reviews }: Pick<Result, "unfinished" | "reviews">) =>
   reviews ? MEASURES.failed.format((100 * unfinished) / reviews) : "–";
 
@@ -210,7 +227,14 @@ const plainly = (text: string) => text.replaceAll("<", "&lt;").replaceAll("\n", 
 const cellText = (cell: ReportCell) =>
   plainly(typeof cell === "string" ? cell : cell.text).replaceAll("|", "\\|");
 
+/** In a file, which has no tiles, each figure is a line of a table. */
+export const figuresTable = (figures: Figure[]): ReportTable => ({
+  columns: [{ label: "" }, { label: "Result", number: true }],
+  rows: figures.map(({ label, value, hint }) => [label, hint ? `${value} (${hint})` : value]),
+});
+
 function markdownPart(part: ReportPart): string {
+  if ("figures" in part) return markdownPart({ table: figuresTable(part.figures) });
   if ("text" in part) return plainly(part.text);
   if ("list" in part) return part.list.map((line) => `- ${plainly(line)}`).join("\n");
   const { columns, rows } = part.table;

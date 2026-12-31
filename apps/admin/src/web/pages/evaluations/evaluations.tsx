@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { EvaluationKind, EvaluationList, EvaluationRow } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { ROW_LINK } from "@/components/code";
+import { ShareBar } from "@/components/bars";
 import { KindLabel, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -189,10 +190,8 @@ const Past = ({ kind, evaluations }: { kind: Shown; evaluations: Evaluation[] })
     <Head>
       <Row>
         <Column>Evaluation</Column>
+        <Column className="max-md:hidden">{kind === "all" ? "Result" : MEASURE[kind]}</Column>
         <Column>State</Column>
-        <Column className={cn(NUMBER, "max-md:hidden")}>
-          {kind === "all" ? "Result" : MEASURE[kind]}
-        </Column>
         {kind !== "judges" && <Column className="max-md:hidden">Judge</Column>}
         <Column className={cn(NUMBER, "max-lg:hidden")}>Tokens</Column>
         <Column className="max-sm:hidden">Started</Column>
@@ -218,16 +217,13 @@ const Past = ({ kind, evaluations }: { kind: Shown; evaluations: Evaluation[] })
               {row.judge && `, graded by ${modelName(row.judge)}`}
             </p>
           </Cell>
+          <Cell className="max-md:hidden">
+            {/* In one column the two measures would look alike. */}
+            <Result evaluation={row} named={kind === "all"} />
+          </Cell>
           <Cell>
             <State word={evaluationWord(row)} />
             {row.state !== "finished" && <Done evaluation={row} />}
-          </Cell>
-          <Cell className={cn(NUMBER, "max-md:hidden")}>
-            {/* In one column the two measures would look alike. */}
-            {kind === "all" && row.score !== null && (
-              <span className="text-muted-foreground">{MEASURE[row.kind]} </span>
-            )}
-            <ScoreOf evaluation={row} />
           </Cell>
           {kind !== "judges" && (
             <Cell className="max-md:hidden">{row.judge && modelName(row.judge)}</Cell>
@@ -254,11 +250,30 @@ function Done({ evaluation: { trials, state } }: { evaluation: Evaluation }) {
   );
 }
 
+/** What came out of a past one, large enough to compare it with those around it. */
+function Result({ evaluation, named }: { evaluation: Evaluation; named: boolean }) {
+  const { kind, score } = evaluation;
+  if (score === null) return <ScoreOf evaluation={evaluation} />;
+  return (
+    <div className="grid w-40 gap-1.5">
+      <p className="flex items-baseline gap-1 whitespace-nowrap text-muted-foreground tabular-nums">
+        <span className="text-xl leading-6 font-semibold tracking-tight text-foreground">
+          {Math.round(score)}
+          {kind === "judges" && "%"}
+        </span>{" "}
+        {kind === "reviews" && "of 100"}
+        {named && <span className="ml-auto">{MEASURE[kind]}</span>}
+      </p>
+      <ShareBar share={score / 100} />
+    </div>
+  );
+}
+
 /** Where only the size of a change was tried there is no score, and that is what it says instead. */
 const ScoreOf = ({ evaluation: { kind, score, handles } }: { evaluation: Evaluation }) => (
   <span className="whitespace-nowrap text-foreground tabular-nums">
     {score !== null ? (
-      `${Math.round(score)}${kind === "judges" ? "%" : ""}`
+      `${Math.round(score)}${kind === "judges" ? "%" : " of 100"}`
     ) : handles ? (
       handledIn(handles)
     ) : (

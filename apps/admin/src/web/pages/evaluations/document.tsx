@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { EvaluationRef } from "@af/admin-api";
 import { TEXT_LINK } from "@/components/code";
+import { ShareBar } from "@/components/bars";
 import { Panel } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { TONES } from "@/components/state";
@@ -24,6 +25,7 @@ import {
   markdownOf,
   versionOf,
   type Decision,
+  type Figure,
   type ReportCell,
   type ReportDocument,
   type ReportPart,
@@ -279,6 +281,7 @@ const Parts = ({ parts, link }: Pick<ReportSection, "parts" | "link">) => (
 );
 
 function Part({ part }: { part: ReportPart }): ReactNode {
+  if ("figures" in part) return <Figures figures={part.figures} />;
   if ("table" in part) return <Numbers table={part.table} />;
   if ("list" in part)
     return (
@@ -315,6 +318,30 @@ function Said({ cell }: { cell: ReportCell }) {
   );
 }
 
+/** Each name is right above its number, so no eye has to cross the page. */
+const Figures = ({ figures }: { figures: Figure[] }) => (
+  <Panel className="overflow-hidden print:mx-0 print:break-inside-avoid print:ring-0 print:[border:1px_solid_var(--border)]">
+    <dl className="grid grid-cols-2 lg:grid-cols-3 print:grid-cols-3">
+      {figures.map(({ label, value, hint, share }) => (
+        // The lines are around each, so that the last row can have fewer.
+        <div
+          key={label}
+          className="flex flex-col gap-0.5 px-4 py-3 shadow-[0_0_0_0.5px_var(--border)]"
+        >
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="text-xl font-semibold tracking-tight tabular-nums">{value}</dd>
+          {hint && <dd className="text-muted-foreground">{hint}</dd>}
+          {share !== undefined && (
+            <dd className="mt-auto pt-2">
+              <ShareBar share={share} />
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  </Panel>
+);
+
 /** On paper, a table with no more rows than this is not split over two pages. */
 const SHORT = 8;
 
@@ -323,6 +350,8 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
     <Panel
       className={cn(
         "print:mx-0 print:ring-0 print:[border-block:1px_solid_var(--border)]",
+        // As wide as what is in it. Spread over the page, a name and its numbers would be far apart.
+        "md:w-fit md:max-w-full print:w-auto",
         rows.length <= SHORT && "print:break-inside-avoid",
       )}
     >
@@ -330,7 +359,10 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
         <Head>
           <Row>
             {columns.map(({ label, number }, index) => (
-              <Column key={index} className={cn("whitespace-normal", number && NUMBER)}>
+              <Column
+                key={index}
+                className={cn("whitespace-normal md:px-4 print:px-2", number && NUMBER)}
+              >
                 {label}
               </Column>
             ))}
@@ -343,7 +375,7 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
                 <Cell
                   key={index}
                   className={cn(
-                    "wrap-break-word",
+                    "wrap-break-word md:px-4 print:px-2",
                     // Where there is little room, names go on below, and numbers do not.
                     // Most names of models have room in one line.
                     "has-[code]:min-w-44 print:[&_code]:whitespace-normal",

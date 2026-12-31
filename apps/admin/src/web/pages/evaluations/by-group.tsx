@@ -1,5 +1,5 @@
 import type { GroupResult, ModelResult } from "@af/admin-api";
-import { formatRate, shadeOf } from "@/components/evaluation-bits";
+import { shadeOf } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
 import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
@@ -17,7 +17,7 @@ export function ByGroup({ result }: { result: Json<ModelResult> }) {
   return (
     <Section
       title="By kind of pull request"
-      description="Bugs found, false alarms and tokens for a review."
+      description="Bugs found, false alarms, and tokens for a review."
     >
       <Panel>
         <Table className="border-separate border-spacing-0">
@@ -46,7 +46,7 @@ export function ByGroup({ result }: { result: Json<ModelResult> }) {
 }
 
 function Group({ result }: { result: Json<GroupResult> }) {
-  const { bugs, falseAlarms, cases, unfinished } = result;
+  const { bugs, falseAlarms, reviews, cases, unfinished } = result;
   return (
     <div className="grid min-w-32 text-center tabular-nums">
       <span className={cn("grid px-2 py-1.5", shadeOf(bugs))}>
@@ -56,8 +56,10 @@ function Group({ result }: { result: Json<GroupResult> }) {
         </span>
       </span>
       <span className="grid px-2 py-1 text-[0.75rem] text-muted-foreground">
-        <span>{formatRate(falseAlarms)} false alarms</span>
-        <span>{formatShort(tokensOf(result))} tokens</span>
+        <span>
+          {count(Math.round(falseAlarms * reviews), "false alarm")} in {count(reviews, "review")}
+        </span>
+        <span>{formatShort(tokensOf(result))} tokens a review</span>
         {unfinished > 0 && <span className="text-warning">{unfinished} without a result</span>}
       </span>
     </div>

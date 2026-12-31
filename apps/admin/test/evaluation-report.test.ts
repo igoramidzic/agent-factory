@@ -33,7 +33,7 @@ describe("how well a model reviews", () => {
       question: "How well does it review?",
       answer: "It finds 91% of the bugs",
       text: [
-        "It raises 2 false alarms in 10 reviews.",
+        "It raises 6 false alarms in 30 reviews.",
         "Its score is 80 of 100. On other pull requests like these, it would mostly lie between 70 and 90.",
       ],
     });
@@ -80,16 +80,15 @@ describe("how well a model reviews", () => {
     );
   });
 
-  it("has each number in a line", () => {
+  it("has each number by itself, which is a line in a file", () => {
     expect(section("The numbers")).toEqual([
       " | Result",
-      "Score | 80 (70 to 90)",
+      "Score | 80 of 100 (70 to 90 on others like these)",
       "Bugs found | 91% (41 of 45)",
-      "False alarms in 10 reviews | 2",
-      "Pull requests without a bug, and no false alarm | 100% (2 of 2)",
-      "Reviews that failed | 0%",
-      "Tokens for a review | 32K",
-      "Time for a review | 24 s",
+      "False alarms | 6 (wrong findings in 30 reviews)",
+      "No false alarm where there is no bug | 100% (2 of 2 pull requests)",
+      "Reviews that failed | 0% (0 of 30)",
+      "Tokens and time for a review | 32K (tokens, in 24 s)",
     ]);
   });
 });
@@ -349,9 +348,13 @@ describe("the file", () => {
         ...sections.map(({ title }) => `### ${title}`),
       ]),
     ]);
-    expect(text).toContain("\n**It finds 91% of the bugs.** It raises 2 false alarms");
+    expect(text).toContain("\n**It finds 91% of the bugs.** It raises 6 false alarms");
     expect(text).toContain(
-      ["|   | Result |", "| --- | ---: |", "| Score | 80 (70 to 90) |"].join("\n"),
+      [
+        "|   | Result |",
+        "| --- | ---: |",
+        "| Score | 80 of 100 (70 to 90 on others like these) |",
+      ].join("\n"),
     );
     expect(text.endsWith("|\n")).toBe(true);
     // It is about what auto review can do. Nobody asked for names or prices.

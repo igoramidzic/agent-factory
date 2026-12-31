@@ -11,6 +11,7 @@ import {
   bugsTable,
   dayOf,
   failedOf,
+  figureOf,
   fileOf,
   MEASURES,
   partsOf,
@@ -24,6 +25,7 @@ import {
   weakestGroup,
   weakestKind,
   type Decision,
+  type Figure,
   type ReportDocument,
   type ReportPart,
   type ReportTable,
@@ -36,7 +38,8 @@ import { CASE_GROUPS, OBJECTIONS, OBSTACLES, SEVERITY_WORDS, SHORTFALLS } from "
 
 type Data = Json<Report>;
 
-const alarmsOf = ({ falseAlarms }: Data["result"]) => MEASURES.falseAlarms.format(10 * falseAlarms);
+/** How many there are. An average for each review would mostly be less than one. */
+const alarmsIn = ({ falseAlarms, reviews }: Data["result"]) => Math.round(falseAlarms * reviews);
 
 /** How well it reviews, as far as the reviews that are there say. */
 function qualityIn({ evaluation, result }: Data): Decision {
@@ -53,7 +56,7 @@ function qualityIn({ evaluation, result }: Data): Decision {
         "This evaluation only had the same bugs in ever larger changes, which give no score.",
       ],
     };
-  const alarms = `${alarmsOf(result)} false alarms in 10 reviews`;
+  const alarms = `${count(alarmsIn(result), "false alarm")} in ${count(reviews, "review")}`;
   const failed = unfinished
     ? [`${count(unfinished, "review")} of ${formatNumber(reviews)} came to no result.`]
     : [];
@@ -115,30 +118,42 @@ function gradesIn({ judge: { model, itself, tested, sample } }: Data): Decision 
       };
 }
 
-/** All that was measured, each in a line. */
-function numbersTable({ result }: Data): ReportTable {
-  const { score, bugs, clean, steady, seconds, sizes } = result;
-  return {
-    columns: [{ label: "" }, { label: "Result", number: true }],
-    rows: [
-      ...(score
-        ? [
-            [
-              "Score",
-              `${Math.round(score.value)} (${Math.round(score.low)} to ${Math.round(score.high)})`,
-            ],
-          ]
-        : []),
-      ...(bugs.of ? [[MEASURES.bugs.label, barOf(bugs)]] : []),
-      ...(steady ? [["Found in every try, of the bugs found at all", shareOf(steady)]] : []),
-      [MEASURES.falseAlarms.label, alarmsOf(result)],
-      ...(clean.of ? [["Pull requests without a bug, and no false alarm", shareOf(clean)]] : []),
-      [MEASURES.failed.label, failedOf(result)],
-      [MEASURES.tokens.label, formatShort(tokensOf(result))],
-      ["Time for a review", formatDuration(1000 * seconds)],
-      ...(sizes.length ? [["How big a change it can handle", handledBy(result)]] : []),
-    ],
-  };
+/** All that was measured, each as a number by itself. */
+function figuresIn({ result }: Data): Figure[] {
+  const { score, bugs, clean, steady, seconds, sizes, reviews, unfinished } = result;
+  return [
+    ...(score
+      ? [
+          {
+            label: "Score",
+            value: `${Math.round(score.value)} of 100`,
+            hint: `${Math.round(score.low)} to ${Math.round(score.high)} on others like these`,
+            share: score.value / 100,
+          },
+        ]
+      : []),
+    ...(bugs.of ? [figureOf(MEASURES.bugs.label, bugs)] : []),
+    ...(steady ? [figureOf("Found in every try", steady, "bugs found at all")] : []),
+    {
+      label: "False alarms",
+      value: formatNumber(alarmsIn(result)),
+      hint: `wrong findings in ${count(reviews, "review")}`,
+    },
+    ...(clean.of ? [figureOf("No false alarm where there is no bug", clean, "pull requests")] : []),
+    {
+      label: MEASURES.failed.label,
+      value: failedOf(result),
+      hint: `${formatNumber(unfinished)} of ${formatNumber(reviews)}`,
+    },
+    {
+      label: "Tokens and time for a review",
+      value: formatShort(tokensOf(result)),
+      hint: `tokens, in ${formatDuration(1000 * seconds)}`,
+    },
+    ...(sizes.length
+      ? [{ label: "How big a change it can handle", value: handledBy(result) }]
+      : []),
+  ];
 }
 
 const groupsTable = ({ groups }: Data["result"]): ReportTable => ({
@@ -389,7 +404,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
     summary: [
       ...(result.reviews
         ? [
-            { title: "The numbers", parts: [{ table: numbersTable(report) }] },
+            { title: "The numbers", parts: [{ figures: figuresIn(report) }] },
             missed.length
               ? {
                   title: "The most serious bugs that it missed",
