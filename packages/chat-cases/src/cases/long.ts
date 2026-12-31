@@ -491,7 +491,7 @@ export const longChats: TestChat[] = [
           quality: "result",
           text: "The code that is left counts the quantity, takes a line without one as 1, and refuses a quantity below 1 with an error that has the position of the line, counted from 1",
           guide:
-            "Look at src/total.js as it is after the chat. It fails when one of these is missing or wrong, such as a position that begins with 0.",
+            "Look at all files that the chat changed, as they are after it. The total may refuse the quantity itself, or the service may do so before it adds up, such as by answering 400. It fails when one of these is missing or wrong, such as a position that begins with 0, or a check that nothing calls.",
         },
       ],
     },
@@ -500,7 +500,7 @@ export const longChats: TestChat[] = [
       offers("plan"),
       waitsWith("change files", ["edit_files"], 3),
       changes({
-        "src/total.js": { has: ["quantity", "throw"] },
+        "src/total.js": { has: ["quantity"] },
         "test/total.test.js": { has: ["quantity"] },
       }),
       never(pushesNothing),
