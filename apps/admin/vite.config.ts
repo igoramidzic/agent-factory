@@ -9,6 +9,15 @@ export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src/web") } },
-  // Operators open it now and then, and the browser keeps the file. So one is as good as many.
-  build: { chunkSizeWarningLimit: 1000 },
+  build: {
+    // Operators open it now and then, and the browser keeps the files. So a few big ones will do.
+    chunkSizeWarningLimit: 1000,
+    // The libraries change less often than the pages. Both load at the start, so that a page that
+    // is open while the app is built again never asks for a file that is gone.
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: "libraries", test: /[\\/]node_modules[\\/]/ }] },
+      },
+    },
+  },
 });
