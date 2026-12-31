@@ -120,7 +120,7 @@ What stays untested is what only the real systems do: signing in, their limits, 
 
 ## Read the results
 
-The page of an evaluation has a card for each part of it, such as **Jira**, **Long chats** or **Tools**, with how many of its test chats work and a square for each one. Filled squares need a look. Open one to see a card for each of its test chats, and open that to see what was said, what was done and what had to hold.
+The page of an evaluation has a card for each part of it, such as **Jira**, **Long chats** or **Tools**, with how many of its test chats work and a square for each one. The band on top of a card says how it is doing: solid red or yellow needs a look, green is right, blue is running, and a dashed card without a color has no result yet or was left out. Open one to see a card for each of its test chats, and open that to see what was said, what was done and what had to hold.
 
 ### Short chats
 

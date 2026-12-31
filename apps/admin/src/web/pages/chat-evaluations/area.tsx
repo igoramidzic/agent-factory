@@ -4,7 +4,6 @@ import { RangePanel } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
-import { State } from "@/components/state";
 import type { Json } from "@/lib/api";
 import { chatTitleOf, rowWord } from "@/lib/chat-evaluations";
 import { count, formatNumber, formatShare } from "@/lib/format";
@@ -80,8 +79,7 @@ function ChatCard({ row }: { row: ChatRow }) {
     tries.findLast(({ status }) => status !== "queued") ??
     tries[0]!;
   return (
-    <Card to={to.chatTrial(shown.id)} title={title}>
-      <State word={rowWord(row)} />
+    <Card to={to.chatTrial(shown.id)} title={title} word={rowWord(row)}>
       {newly && <p className="font-medium">Worked in the evaluation before</p>}
       {problem && (
         <p className="line-clamp-3 text-muted-foreground [overflow-wrap:anywhere]">{problem}</p>

@@ -17,13 +17,12 @@ import type {
   ChatTool,
 } from "@af/admin-api";
 import { Section } from "@/components/page";
-import { State } from "@/components/state";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { areaWord, toolsWord } from "@/lib/chat-evaluations";
 import { grouped } from "@/lib/evaluations";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import type { Word } from "@/lib/words";
+import type { Tone, Word } from "@/lib/words";
 
 export const useEvaluation = (id: string) =>
   useApi<WatchedChatEvaluation>(
@@ -41,18 +40,44 @@ export function useAreaName() {
 
 export const CARDS = "grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
-/** Something with a page of its own. All of it leads there. */
+/**
+ * How each state fills what it marks. What needs a look is solid, what is right or goes on is tinted,
+ * and what has no result yet is empty, so that they differ without their colors too.
+ */
+const FILLS: Record<Tone, string> = {
+  good: "bg-positive/15 text-positive",
+  bad: "bg-negative text-background",
+  warn: "bg-warning text-background",
+  busy: "bg-info/15 text-info",
+  quiet: "text-muted-foreground",
+};
+const EDGES: Record<Tone, string> = {
+  good: "border-foreground/10",
+  bad: "border-negative",
+  warn: "border-warning",
+  busy: "border-info",
+  quiet: "border-dashed border-foreground/25",
+};
+
+/** Something with a page of its own. All of it leads there. How it is doing is the band on top. */
 export const Card = ({
   to,
   title,
+  word: { icon: Icon, label, tone },
   children,
 }: {
   to: string;
   title: string;
-  children: ReactNode;
+  word: Word;
+  children?: ReactNode;
 }) => (
-  <li className="relative grid grid-cols-[minmax(0,1fr)] content-start gap-2 bg-card p-4 ring-1 ring-foreground/10 hover:ring-foreground/30">
-    <h3 className="font-medium [overflow-wrap:anywhere]">
+  <li
+    className={cn(
+      "relative flex flex-col border bg-card pb-4 hover:ring-1 hover:ring-foreground/40",
+      EDGES[tone],
+    )}
+  >
+    <h3 className="px-4 pt-4 font-medium [overflow-wrap:anywhere]">
       <Link
         to={to}
         className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
@@ -60,7 +85,24 @@ export const Card = ({
         {title}
       </Link>
     </h3>
-    {children}
+    {/* Read after the title, which says what it is about. */}
+    <p
+      className={cn(
+        "order-first flex items-start gap-2 px-4 py-2 font-medium",
+        FILLS[tone],
+        tone === "quiet" && "border-b border-dashed border-foreground/25",
+      )}
+    >
+      <Icon
+        aria-hidden="true"
+        className={cn(
+          "mt-0.5 size-4 shrink-0",
+          tone === "busy" && "animate-breathe motion-reduce:animate-none",
+        )}
+      />
+      <span className="min-w-0">{label}</span>
+    </p>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 px-4 pt-2 empty:hidden">{children}</div>
   </li>
 );
 
@@ -81,13 +123,9 @@ export function Areas({ evaluation }: { evaluation: Json<ChatEvaluationDetail> }
   );
 }
 
-/** It can be longer than a line. */
-const Sum = ({ word }: { word: Word }) => <State word={word}>{word.label}</State>;
-
 const AreaCard = ({ to, title, rows }: { to: string; title: string; rows: ChatRow[] }) => (
-  <Card to={to} title={title}>
-    <Sum word={areaWord(rows)} />
-    <span aria-hidden="true" className="flex flex-wrap gap-1 pt-1">
+  <Card to={to} title={title} word={areaWord(rows)}>
+    <span aria-hidden="true" className="flex flex-wrap gap-1">
       {rows.map((row) => (
         <Square key={row.id} row={row} />
       ))}
@@ -95,12 +133,11 @@ const AreaCard = ({ to, title, rows }: { to: string; title: string; rows: ChatRo
   </Card>
 );
 
-/** What needs a look is filled, so that it stands out without its color. */
 const SQUARES: Record<ChatRow["state"], { icon?: LucideIcon; look: string }> = {
-  works: { icon: CheckIcon, look: "text-positive ring-1 ring-foreground/15 ring-inset" },
-  broken: { icon: XIcon, look: "bg-negative text-background" },
-  unsteady: { icon: WavesIcon, look: "bg-warning text-background" },
-  unknown: { icon: CircleHelpIcon, look: "bg-warning text-background" },
+  works: { icon: CheckIcon, look: FILLS.good },
+  broken: { icon: XIcon, look: FILLS.bad },
+  unsteady: { icon: WavesIcon, look: FILLS.warn },
+  unknown: { icon: CircleHelpIcon, look: FILLS.warn },
   open: { look: "border border-dashed border-foreground/25" },
   skipped: { icon: MinusIcon, look: "text-muted-foreground ring-1 ring-foreground/15 ring-inset" },
 };
@@ -111,7 +148,10 @@ function Square({ row }: { row: ChatRow }) {
   const { icon: Icon, look } = running
     ? {
         icon: ActivityIcon,
-        look: "animate-breathe text-info ring-1 ring-info ring-inset motion-reduce:animate-none",
+        look: cn(
+          FILLS.busy,
+          "animate-breathe ring-1 ring-info ring-inset motion-reduce:animate-none",
+        ),
       }
     : SQUARES[row.state];
   return (
@@ -124,9 +164,5 @@ function Square({ row }: { row: ChatRow }) {
 function ToolsCard({ to, tools }: { to: string; tools: ChatTool[] }) {
   const mine = tools.filter(({ state }) => state !== "left");
   if (!mine.length) return null;
-  return (
-    <Card to={to} title="Tools">
-      <Sum word={toolsWord(mine)} />
-    </Card>
-  );
+  return <Card to={to} title="Tools" word={toolsWord(mine)} />;
 }
