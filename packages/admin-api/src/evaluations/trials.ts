@@ -108,12 +108,14 @@ export const TOLD = `jsonb_build_object(${versions("reviewer")},${versions("judg
 
 /**
  * Whether the tables for this are there. Auto review makes them when it starts. `older`: they are from
- * when evaluations were called experiments, and what is in them only shows once they are up to date.
+ * when evaluations were called experiments or had several models, and what is in them only shows once
+ * they are up to date.
  */
 export async function trialTables(db: Query): Promise<"there" | "older" | "missing"> {
   const { rows } = await db.query<{ there: boolean; older: boolean; hidden: boolean }>(
-    `SELECT to_regclass('evaluations') IS NOT NULL AS there,
-       to_regclass('experiments') IS NOT NULL AS older,
+    `SELECT EXISTS (SELECT FROM pg_attribute
+         WHERE attrelid=to_regclass('evaluations') AND attname='model') AS there,
+       coalesce(to_regclass('evaluations'),to_regclass('experiments')) IS NOT NULL AS older,
        EXISTS (SELECT FROM pg_namespace WHERE nspname=current_setting('search_path')
          AND NOT has_schema_privilege(oid,'USAGE')) AS hidden`,
   );
@@ -126,7 +128,8 @@ export async function trialTables(db: Query): Promise<"there" | "older" | "missi
 /** For whoever only reads them. An empty page would look as if older evaluations were lost. */
 export async function hasTrials(db: Query): Promise<boolean> {
   const tables = await trialTables(db);
-  if (tables === "older") throw new AreaError("reviews", "outdated", "experiments is there");
+  if (tables === "older")
+    throw new AreaError("reviews", "outdated", "evaluations is of an older version");
   return tables === "there";
 }
 

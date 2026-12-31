@@ -37,7 +37,7 @@ export interface InstructionLine extends DiffLine {
 }
 
 /** An evaluation, as far as it takes to tell it from others. */
-export interface EvaluationRef {
+export interface EvaluationRef extends Contender {
   id: string;
   name: string;
   kind: EvaluationKind;
@@ -45,7 +45,7 @@ export interface EvaluationRef {
   createdAt: Date;
   /** None of its trials is left. */
   finished: boolean;
-  models: Contender[];
+  judge: string | null;
 }
 
 /** People call a version by the day on which it was new. That depends on where they are. */
@@ -84,13 +84,11 @@ interface Kept extends KnownVersion {
   parts: Instruction[] | null;
 }
 
-const REFERENCE = `jsonb_build_object('id',e.id,'name',e.name,'kind',e.kind,
+const REFERENCE = `jsonb_build_object('id',e.id,'name',e.name,'kind',e.kind,'model',e.model,
+  'effort',e.effort,'judge',e.judge,
   'createdAt',e.created_at,'finished',NOT EXISTS (SELECT FROM trials t WHERE t.evaluation_id=e.id
     AND t.status IN ('queued','running')),
-  'instructions',(SELECT ${TOLD} FROM trials t WHERE t.evaluation_id=e.id),
-  'models',(SELECT coalesce(jsonb_agg(jsonb_build_object('model',m.model,'effort',m.effort)
-    ORDER BY m.first),'[]') FROM (SELECT t.model,t.effort,min(t.position) AS first FROM trials t
-    WHERE t.evaluation_id=e.id GROUP BY 1,2) m))`;
+  'instructions',(SELECT ${TOLD} FROM trials t WHERE t.evaluation_id=e.id))`;
 /** A time is a text inside of JSON. */
 const refOf = (ref: EvaluationRef): EvaluationRef => ({
   ...ref,

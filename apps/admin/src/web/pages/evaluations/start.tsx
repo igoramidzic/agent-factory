@@ -6,15 +6,16 @@ import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
-import { estimate } from "@/lib/evaluations";
+import { calledAlone, estimate } from "@/lib/evaluations";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
 
 /** What is chosen in the form. */
 export interface Chosen {
-  models: Contender[];
+  /** Null: nobody has chosen one yet. */
+  contender: Contender | null;
   cases: string[];
   repeats: number;
-  /** Null: the models are tried as judges themselves. */
+  /** Null: the model is tried as a judge itself. */
   judge: string | null;
   tokenLimit: number | null;
 }
@@ -37,8 +38,8 @@ export function Start({
   pending: boolean;
   error: Error | null;
 }) {
-  const { models, cases, repeats, judge, tokenLimit } = chosen;
-  const trials = models.length * cases.length * repeats;
+  const { contender, cases, repeats, judge, tokenLimit } = chosen;
+  const trials = cases.length * repeats;
   return (
     <aside
       aria-label="This evaluation"
@@ -53,10 +54,10 @@ export function Start({
               {count(trials, judge ? "review" : "grading")}
             </p>
             <p className="text-muted-foreground">
-              {count(models.length, "model")} on {count(cases.length, "pull request")}
+              {contender && calledAlone(contender)} on {count(cases.length, "pull request")}
               {repeats > 1 && `, ${repeats} times each`}
             </p>
-            <Takes setup={setup} chosen={chosen} />
+            {contender && <Takes setup={setup} contender={contender} chosen={chosen} />}
           </>
         )}
       </div>
@@ -89,12 +90,20 @@ export function Start({
 }
 
 /** What it will take, as far as earlier trials tell. */
-function Takes({ setup, chosen }: { setup: Json<Setup>; chosen: Chosen }) {
+function Takes({
+  setup,
+  contender,
+  chosen,
+}: {
+  setup: Json<Setup>;
+  contender: Contender;
+  chosen: Chosen;
+}) {
   const { data: runner } = useRunner();
-  const { models, cases, repeats, tokenLimit } = chosen;
-  const all = models.length * cases.length * repeats;
+  const { cases, repeats, tokenLimit } = chosen;
+  const all = cases.length * repeats;
   const { tokens, milliseconds, unknown } = estimate(setup.usual, {
-    models,
+    contender,
     cases,
     repeats,
     atOnce: runner?.atOnce ?? 1,

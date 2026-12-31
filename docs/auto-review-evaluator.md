@@ -1,27 +1,26 @@
 # Auto review evaluator
 
-The evaluator shows which model reviews best, and how big a change it can handle. In an evaluation, several models review the same test pull requests, just as [auto review](auto-review.md) would. What is wrong in each of these is known, so what the models find can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**. It also [says whether a new version may be released](#decide-on-a-release).
+The evaluator shows how well a model reviews, and how big a change it can handle. In an evaluation, one model reviews test pull requests, just as [auto review](auto-review.md) would, and another one judges what it finds. What is wrong in each of these pull requests is known, so the findings can be graded. You start evaluations and read them in the [admin app](admin.md), under **Auto review → Evaluator**. Afterwards you can [compare any two](#compare-two), such as two models, or the instructions before and after a change.
 
-They never touch a real request. Nothing is written to a code host, and the models only get code that was written for this, and this repository as it was in December 2026.
+They never touch a real request. Nothing is written to a code host, and the model only gets code that was written for this, and this repository as it was in December 2026.
 
 ## Start one
 
 Open **New evaluation** and say what you want to know:
 
-| Question            | What runs                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Check one model** | One model reviews. It begins with the one that reviews now                                                    |
-| **Compare models**  | Several models review the same pull requests. The same model with another effort counts as another one        |
-| **Try judges**      | Models [grade findings](#how-findings-are-graded) whose grade is known. It shows which of them can be trusted |
+| Question             | What runs                                                                                                            |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Check a reviewer** | A model reviews. It begins with the one that reviews now                                                             |
+| **Try a judge**      | A model [grades findings](#how-findings-are-graded) whose grade is known. It shows whether its grades can be trusted |
 
-Then choose the models, who grades their findings and how thoroughly to test, and start it. The rest is under **More options**, and has a good default:
+Then choose the model, who grades its findings and how thoroughly to test, and start it. For a second model, start another evaluation with the same choices: **Start one like it** on the page of the first one has them filled in. The rest is under **More options**, and has a good default:
 
 | Choice         | What to know                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Models         | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, and `AF_AUTHOR_MODEL`                                                                                                                                                                                                                                                                                                             |
-| Judge          | The model that [grades what they find](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                                                                                                                                                                                                                  |
+| Model          | Those of `AF_AVAILABLE_MODELS`, the one that reviews now, and `AF_AUTHOR_MODEL`                                                                                                                                                                                                                                                                                                             |
+| Judge          | The model that [grades what the other one finds](#how-findings-are-graded). Keep the same one, because scores by different judges cannot be compared                                                                                                                                                                                                                                        |
 | How thoroughly | **Quick** takes some of [each group](#the-test-pull-requests), for a first impression. **Full** takes all that make up the score, for a decision. With **My own choice** you pick them. The large ones take three to five times the tokens of the standard ones. **The same bugs in ever larger changes** shows [how big a change a model can handle](#how-big-a-change-a-model-can-handle) |
-| Tries          | A model does not say the same twice. With one try on all pull requests, two models have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                                   |
+| Tries          | A model does not say the same twice. With one try on all pull requests, two evaluations have to be about 15 points apart before you can rely on the difference. With three, about 8 are enough                                                                                                                                                                                              |
 | Token limit    | Nothing more starts once the evaluation has used this many. What runs already still ends, so with many at once it can use clearly more. It can go on later                                                                                                                                                                                                                                  |
 
 The page says how many reviews that makes, and what they will take as far as earlier ones tell. Evaluations run in the order in which they were started. The list shows what runs now on top, and below it those in the queue. Both can be stopped there.
@@ -42,22 +41,26 @@ While a provider says that it is too busy, half as many run, and then more again
 
 ## Read the results
 
-| On the page          | What it says                                                                                                                                                                                                                                   |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Score                | Up to 100. Missing a bug and raising a false alarm lower it alike. The bar is the range in which the score would lie on other pull requests of this kind, 19 times out of 20                                                                   |
-| Behind the best      | On the pull requests that both have reviewed. **Too close to tell** means that chance could explain the difference. Then the model that uses fewer tokens is the better choice                                                                 |
-| False alarms         | Wrong findings in a review, on average. People stop reading a reviewer that is often wrong, so look at this number by itself, too                                                                                                              |
-| Tokens and time      | What the model took for a review. What the judge used is not in it                                                                                                                                                                             |
-| Which bugs they find | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
-| Every review         | What a model said, next to what is known. Correct a grade there if it is wrong                                                                                                                                                                 |
+| On the page         | What it says                                                                                                                                                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Score               | Up to 100. Missing a bug and raising a false alarm lower it alike. Beside it is the range in which the score would lie on other pull requests of this kind, 19 times out of 20                                                                 |
+| No result           | How many reviews [came to none](#reviews-without-a-result) because of the model                                                                                                                                                                |
+| False alarms        | Wrong findings in a review, on average. People stop reading a reviewer that is often wrong, so look at this number by itself, too                                                                                                              |
+| Tokens and time     | What the model took for a review. What the judge used is not in it                                                                                                                                                                             |
+| Which bugs it finds | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
+| Every review        | What the model said, next to what is known. Correct a grade there if it is wrong                                                                                                                                                               |
 
 **By kind of pull request** shows the same for standard, large and infrastructure changes and those to a large repository, because a model can be good at one and poor at another.
 
-An evaluation on nothing but pull requests without a bug has no score. Its models are ordered by how often they raise no false alarm.
+An evaluation on nothing but pull requests without a bug has no score. Go by its false alarms.
+
+**Report** has all this in words, for whoever decides. It begins with two answers: how well the model reviews, and whether its grades can be trusted. Below them are the numbers and the gravest bugs that it missed. All else is closed until you open it, with a word on what it comes down to. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them.
 
 **Models** takes all evaluations together. It ranks the models, and shows how the score of each one changed. When a pull request, the judge or what the reviewer is told changes, older reviews leave the ranking. They stay in the chart, where a line joins only scores that can be compared.
 
-Not every review ends with a result:
+### Reviews without a result
+
+Not every review ends with one:
 
 - **The model came to none.** It took more than 20 minutes or too many steps, declined, or sent something that cannot be used. This counts as a review that found nothing.
 - **Its provider failed,** or was so slow that the time ran out. The review is tried up to four times. If that does not help, it is left out, because it says nothing about the model.
@@ -65,13 +68,37 @@ Not every review ends with a result:
 
 Some providers let another model answer when one declines. The results name that model.
 
-Where [Braintrust](braintrust.md) is set up, each model of an evaluation is an experiment there, and each review a trace in which you can see what it did.
+Where [Braintrust](braintrust.md) is set up, each evaluation is an experiment there, and each review a trace in which you can see what it did.
 
-## Decide on a release
+## Compare two
 
-**Report** begins with two answers: whether what auto review is told now can replace what it was told before, and which model to use. Below them are the numbers of each model and the gravest bugs that were missed. All else is closed until you open it, with a word on what it comes down to: more results, whether the numbers can be trusted, and the background. Send the report on as a PDF, or as Markdown for a ticket. Both have everything in them. An evaluation that only had [the same bugs in ever larger changes](#how-big-a-change-a-model-can-handle) gives no score, so its report shows how big a change each model can handle.
+**Compare** puts any two evaluations side by side. Choose it on the page of an evaluation or on its report, and then the other one. Until you choose, it takes the one with the most in common, and the newest of these. Whichever you choose first, the newer one is held against the older one.
 
-It compares two evaluations of the same models by the same judge. The newer one is ready when it meets every target:
+Only the pull requests that both have reviewed count, in the same version. So the two need not have had the same choice: one with **Quick** goes with one with **Full**. The list says how many each has in common with the first one, and the page how many it left out. Each pull request is compared by itself, so it does not matter which of them are hard.
+
+What the page answers depends on what is not the same in the two:
+
+| What differs            | What it says                                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The model or its effort | Which one reviews better. If that is **too close to tell**, chance could explain the difference, and the one with fewer tokens is the better choice |
+| The instructions        | [Whether the new ones can replace the old ones](#decide-on-new-instructions)                                                                        |
+| Both                    | Which one reviews better, but not whether the model or the instructions made the difference. Change one at a time to know                           |
+| Neither                 | How much chance does                                                                                                                                |
+
+Below that are the numbers of both, and the bugs that only one of them found.
+
+It gives no verdict, and says why, when:
+
+- the two were judged by other models, or the judge was told something else
+- they have fewer than five pull requests in common
+- one of the two still runs, or the instructions changed while it ran
+- something other than the model kept too many reviews from a result
+
+The numbers still show then.
+
+### Decide on new instructions
+
+New instructions can replace the old ones when they meet every target:
 
 | Target              | At first             |
 | ------------------- | -------------------- |
@@ -82,15 +109,15 @@ It compares two evaluations of the same models by the same judge. The newer one 
 
 **Targets** on that page changes them, for everyone. A target that is missed by so little that chance could have done it is named apart. More tries settle it.
 
-One thing blocks a release whatever the targets say: a bug of high severity that the version in use finds in each of three tries, and the new one in none. With fewer tries the report names it, and does not block.
+One thing is a no whatever the targets say: a bug of high severity that the old instructions find in each of three tries, and the new ones in none. With fewer tries the page names it, and does not decide by it.
 
-So for a release, run all pull requests with three tries, once before the change and once after it.
+So before a release, run all pull requests with three tries, once before the change and once after it, with the model and the judge that you deploy.
 
 ## Which instructions an evaluation tried
 
 A version is all that a model is told and given: its prompts, its tools and its limits. Whenever one of these changes, there is a new version, and nobody has to name it. It is called by the day on which it was new, and by a short ID that is the same everywhere.
 
-**Instructions** lists the versions of the reviewer and those of the judge. It says which one is in use, and which evaluations tried it. The page of a version shows the whole text, and what is different from any other one. Each evaluation and each report names the versions that it ran with.
+**Instructions** lists the versions of the reviewer and those of the judge. It says which one is in use, and which evaluations tried it. The page of a version shows the whole text, and what is different from any other one. Each evaluation, report and comparison names the versions that it ran with.
 
 Texts are kept since the end of December 2026. Of older versions there is only the ID.
 
@@ -118,7 +145,7 @@ A second model, the judge, compares each finding with what is known. It is not t
 
 A judge can be sure and wrong. **Grading → Random sample** picks twenty of its grades by chance. Say for each whether it is right, before you rely on a report. The report then shows how often people agreed with it.
 
-A score is only as good as its judge, so try the judge first. **Try judges** in a new evaluation lets models grade findings whose grade is known. Some report a planted bug in other words, and more of them only sound right. The page shows both shares apart, and each mistake.
+A score is only as good as its judge, so try the judge first. **Try a judge** in a new evaluation lets a model grade findings whose grade is known. Some report a planted bug in other words, and more of them only sound right. The page shows both shares apart, and each mistake.
 
 ## The test pull requests
 
@@ -185,4 +212,4 @@ A pull request that you change is a new one to the ranking, so its older reviews
 | Some pull requests by agents claim changes that are not there, and people accept those far less often ([Message-code inconsistency](https://arxiv.org/abs/2601.04886))                                                                     | Some planted bugs are promises that are not kept            |
 | Models find far fewer bugs in large changes ([CodeReviewBench](https://arxiv.org/pdf/2611.26942))                                                                                                                                          | Sizes are tried by themselves, with the same bugs in each   |
 
-After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. **Report** then says whether it helped.
+After a change to what the [reviewer](../apps/auto-review/src/reviewer.ts) or the [judge](../apps/auto-review/src/evaluations/judge.ts) is told, run the same evaluation as before. **Compare** then says whether it helped.

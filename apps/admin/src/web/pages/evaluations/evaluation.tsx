@@ -1,17 +1,31 @@
-import { FileTextIcon } from "lucide-react";
+import { ColumnsIcon, FileTextIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
-import type { EvaluationDetail } from "@af/admin-api";
+import type { EvaluationDetail, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { InstructionsLink, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
+import {
+  formatRate,
+  InstructionsLink,
+  Progress,
+  RunnerNotice,
+  useRunner,
+} from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
+import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { conclusionOf, countsOf, leftOf, modelsOf, sizeOf, titleOf } from "@/lib/evaluations";
-import { formatMinutes, formatNumber, formatShort } from "@/lib/format";
+import { countsOf, leftOf, sizeOf, titleOf, tokensOf } from "@/lib/evaluations";
+import {
+  count,
+  formatDuration,
+  formatMinutes,
+  formatNumber,
+  formatShare,
+  formatShort,
+} from "@/lib/format";
 import { to } from "@/lib/links";
 import { evaluationWord } from "@/lib/words";
 import { Continue, EvaluationActions } from "./actions";
@@ -20,12 +34,8 @@ import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
 import { JudgeTable, MisjudgedList } from "./judges";
 import { Matrix } from "./matrix";
-import { Ranking } from "./ranking";
-import { TokensAndScore } from "./tokens-and-score";
 
 type Detail = Json<EvaluationDetail>;
-
-const titled = (evaluation: Detail) => titleOf({ ...evaluation, models: modelsOf(evaluation) });
 
 export function EvaluationPage() {
   const { id = "" } = useParams();
@@ -35,7 +45,7 @@ export function EvaluationPage() {
     { every: (last) => (last?.state === "running" ? LIVE_MS : 6 * LIVE_MS), keep: false },
   );
   return (
-    <Page title={query.data ? titled(query.data) : "An evaluation"}>
+    <Page title={query.data ? titleOf(query.data) : "An evaluation"}>
       <Loaded query={query} single>
         {(evaluation) => <Evaluation evaluation={evaluation} />}
       </Loaded>
@@ -45,10 +55,9 @@ export function EvaluationPage() {
 
 function Evaluation({ evaluation }: { evaluation: Detail }) {
   const { kind, judge, startedBy, createdAt, state, trials, used, judgeTokens } = evaluation;
-  const { results, cases, cells, judges, misjudged, instructions } = evaluation;
+  const { result, cases, cells, judged, misjudged, instructions } = evaluation;
   const repeats = Math.max(1, ...cells.map(({ repeat }) => repeat));
   const byJudge = judgeTokens.input + judgeTokens.output;
-  const conclusion = conclusionOf(results);
   const sizes = cases.filter(({ size }) => size !== null);
   const usual = cases.filter(({ size }) => size === null);
   const of = (tests: typeof cases) => {
@@ -58,53 +67,43 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
   return (
     <>
       <Intro>
-        {sizeOf({ models: modelsOf(evaluation), cases: cases.length, repeats })}. Started{" "}
-        <Ago at={createdAt} />
+        {sizeOf({ ...evaluation, cases: cases.length, repeats })}. Started <Ago at={createdAt} />
         {startedBy && ` by ${startedBy}`}
       </Intro>
       <Actions>
         {kind === "reviews" && trials.done > 0 && (
-          <Button asChild>
-            <Link to={to.report({ of: evaluation.id })}>
-              <FileTextIcon />
-              Report
-            </Link>
-          </Button>
+          <>
+            <Button asChild>
+              <Link to={to.report({ of: evaluation.id })}>
+                <FileTextIcon />
+                Report
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link to={to.compare({ of: evaluation.id })}>
+                <ColumnsIcon />
+                Compare
+              </Link>
+            </Button>
+          </>
         )}
         <EvaluationActions evaluation={evaluation} />
       </Actions>
       {state !== "finished" && <RunnerNotice />}
       {(state !== "finished" || trials.failed > 0) && <Status evaluation={evaluation} />}
-      {conclusion && (
-        <Panel className="p-4">
-          <p className="max-w-3xl text-sm">
-            {state === "running" && <span className="text-muted-foreground">So far: </span>}
-            {conclusion}
-          </p>
-        </Panel>
-      )}
       {kind === "judges" ? (
         <>
-          <Section title="How reliable they are">
-            <JudgeTable judges={judges} />
+          <Section title="How reliable it is">
+            <JudgeTable judges={judged ? [judged] : []} />
           </Section>
           {trials.done > 0 && <MisjudgedList misjudged={misjudged} />}
         </>
-      ) : trials.done ? (
+      ) : result && trials.done ? (
         <>
-          {usual.length > 0 && (
-            <Section title="How they compare">
-              <Ranking results={results} />
-            </Section>
-          )}
-          <ByGroup results={results} />
-          <ChangeSize results={results} />
-          {usual.length > 0 && (
-            <>
-              <TokensAndScore results={results} />
-              <FoundBy results={results} />
-            </>
-          )}
+          {result.reviews > 0 && <Numbers result={result} />}
+          <ByGroup result={result} />
+          {result.bugs.of > 0 && <FoundBy results={[result]} />}
+          <ChangeSize results={[result]} />
         </>
       ) : (
         <Panel>
@@ -119,7 +118,6 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         <Matrix
           title="Every review"
           description="Choose one to see what the model said, and to correct a grade."
-          models={results}
           cases={usual}
           cells={of(usual)}
         />
@@ -128,7 +126,6 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         <Matrix
           title="The same bugs in ever larger changes"
           description="These do not count in the score."
-          models={results}
           cases={sizes}
           cells={of(sizes)}
         />
@@ -156,13 +153,47 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
             The instructions changed while this ran, so its reviews cannot be compared to the point.
           </p>
         )}
-        {results.some(({ model }) => model === judge) && (
+        {evaluation.model === judge && (
           <p className="max-w-3xl text-muted-foreground">
-            The judge is also one of the models, so it graded its own findings. That can favour it.
+            The judge is also the reviewer, so it graded its own findings. That can favour it.
           </p>
         )}
       </Section>
     </>
+  );
+}
+
+/** How well it did, at a glance. */
+function Numbers({ result }: { result: Json<ModelResult> }) {
+  const { score, bugs, falseAlarms, reviews, unfinished, seconds } = result;
+  return (
+    <Stats>
+      <Stat
+        label="Score"
+        value={score ? Math.round(score.value) : "–"}
+        hint={
+          score
+            ? `${Math.round(score.low)} to ${Math.round(score.high)} on others like these`
+            : "No bug to find"
+        }
+      />
+      <Stat
+        label="Bugs found"
+        value={bugs.of ? formatShare(bugs.count, bugs.of) : "–"}
+        hint={bugs.of > 0 && `${formatNumber(bugs.count)} of ${formatNumber(bugs.of)}`}
+      />
+      <Stat label="False alarms" value={formatRate(falseAlarms)} hint="in a review" />
+      <Stat
+        label="Tokens"
+        value={formatShort(tokensOf(result))}
+        hint={`and ${formatDuration(seconds * 1000)} for a review`}
+      />
+      <Stat
+        label="No result"
+        value={formatNumber(unfinished)}
+        hint={`of ${count(reviews, "review")}`}
+      />
+    </Stats>
   );
 }
 

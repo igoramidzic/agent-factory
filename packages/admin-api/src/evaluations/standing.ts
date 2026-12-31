@@ -152,7 +152,7 @@ export function standing(database: Database): Promise<Standing> {
     return {
       inUse: settings && { model: settings.model, effort: settings.effort },
       judge: last?.judgeModel ?? null,
-      results: resultsOf(alike, { several: true }),
+      results: resultsOf(alike),
       cases: [...cases.values()].filter(({ size }) => size === null).length,
       older: trials.length - alike.length,
       past,

@@ -1,7 +1,7 @@
 import { hasTestDatabase } from "@af/db/testing";
 import { reviewCases } from "@af/review-cases";
 import { describe, expect, it } from "vitest";
-import type { GradedFinding, Listed, ReportAnswer } from "../src";
+import type { ComparisonAnswer, GradedFinding, Listed, ReportAnswer } from "../src";
 import { adminWith, insert } from "../src/testing";
 import { BIG, evaluationWith, settingsRow, SMALL, type TrialRow } from "./trials";
 
@@ -20,6 +20,7 @@ async function setup(tables = true) {
     ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
     report: (query = "") => admin.get<ReportAnswer>(`/evaluations/report${query}`),
+    comparison: (query = "") => admin.get<ComparisonAnswer>(`/evaluations/comparison${query}`),
   };
 }
 
@@ -34,110 +35,56 @@ const reviews = (more: TrialRow = {}, but: (index: number) => TrialRow = () => (
   }));
 
 describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
-  it("compares it with the newest one before it that had other instructions", async () => {
-    const { pool, report } = await setup();
-    await insert(pool, "instructions", [
-      { version: "r1", kind: "reviewer", parts: [{ kind: "prompt", name: "Task", text: "Look." }] },
-      { version: "r2", kind: "reviewer", parts: [{ kind: "prompt", name: "Task", text: "Seek." }] },
-    ]);
-    const older = await evaluationWith(pool, reviews({ reviewer_version: "r1" }), {
-      created: -6 * MANY,
-    });
-    // Only ever larger changes, few of the same, another model, or not over: they say nothing.
-    await evaluationWith(
-      pool,
-      [SMALL, BIG].map((test) => ({ model: "test:small", test, reviewer_version: "r1" })),
-      { created: -5.5 * MANY },
-    );
-    await evaluationWith(pool, reviews({ reviewer_version: "r1" }).slice(0, 4), {
-      created: -5.4 * MANY,
-    });
-    await evaluationWith(pool, reviews({ reviewer_version: "r1", model: "test:large" }), {
-      created: -5 * MANY,
-    });
-    await evaluationWith(
-      pool,
-      [...reviews({ reviewer_version: "r1" }), { model: "test:small", status: "queued" }],
-      { created: -4 * MANY, stopped_at: new Date().toISOString(), stopped_because: "person" },
-    );
-    const same = await evaluationWith(pool, reviews({ reviewer_version: "r2" }), {
-      created: -3 * MANY,
-    });
+  it("is about the newest one that is over, or any other", async () => {
+    const { pool, report, ask } = await setup();
+    const older = await evaluationWith(pool, reviews(), { created: -3 * MANY });
     const last = await evaluationWith(pool, reviews({ reviewer_version: "r2" }), {
       created: -2 * MANY,
       token_limit: 1_000_000,
     });
+    const running = await evaluationWith(pool, [{ model: "test:small", status: "queued" }]);
     const answer = await report();
-    expect(answer.evaluations.map(({ id }) => id).slice(0, 2)).toEqual([last.id, same.id]);
+    expect(answer.evaluations.map(({ id }) => id)).toEqual([running.id, last.id, older.id]);
     expect(answer.report).toMatchObject({
-      next: {
+      evaluation: {
         id: last.id,
+        model: "test:small",
+        effort: "low",
+        judge: "judge",
         instructions: { reviewer: ["r2"], judge: ["j1"] },
-        models: [{ model: "test:small", effort: "low" }],
         cases: 8,
         repeats: 1,
         tokenLimit: 1_000_000,
       },
-      current: { id: older.id, instructions: { reviewer: ["r1"], judge: ["j1"] } },
-      release: {
-        verdict: "ready",
-        contender: { model: "test:small" },
-        cases: 8,
-        checks: [{ state: "met" }, { state: "met" }, { state: "met" }, { state: "met" }],
-      },
-      choice: { verdict: "unknown", why: "alone" },
-      changes: {
-        reviewer: [{ name: "Task", change: "changed", lines: { added: 1, removed: 1 } }],
-        judge: [],
-      },
-      pair: { current: { reviews: 8 }, next: { reviews: 8 } },
-      subject: { model: "test:small", effort: "low" },
+      result: { reviews: 8, score: { value: 100 } },
+      inUse: { model: "test:small", effort: "low" },
       missed: [],
       people: null,
     });
     // Who ran it is nobody's business in a document that others get.
     expect(JSON.stringify(answer)).not.toContain("Ada");
+    expect((await report(`?of=${older.id}`)).report!.evaluation.id).toBe(older.id);
+    // There is nothing to say of one without a review.
+    expect((await report(`?of=${running.id}`)).report).toBeNull();
+    expect((await ask("/evaluations/report?of=some")).status).toBe(400);
   });
 
-  it("is about any other, against any other or none", async () => {
-    const { pool, report, ask } = await setup();
-    const one = await evaluationWith(pool, reviews({ reviewer_version: "r1" }), { created: -90 });
-    const two = await evaluationWith(pool, reviews({ reviewer_version: "r2" }), { created: -60 });
-    const three = await evaluationWith(pool, reviews({ reviewer_version: "r2" }), { created: -30 });
-    const pairOf = async (query: string) => {
-      const { next, current } = (await report(query)).report!;
-      return [next.id, current?.id];
-    };
-    expect(await pairOf("")).toEqual([three.id, one.id]);
-    expect(await pairOf(`?of=${two.id}`)).toEqual([two.id, one.id]);
-    expect(await pairOf(`?of=${one.id}`)).toEqual([one.id, undefined]);
-    expect(await pairOf(`?of=${one.id}&with=${three.id}`)).toEqual([one.id, three.id]);
-    expect(await pairOf(`?of=${three.id}&with=none`)).toEqual([three.id, undefined]);
-    expect((await report(`?of=${three.id}&with=none`)).report).toMatchObject({
-      release: { verdict: "unknown", unknown: "no_current" },
-      changes: null,
-      pair: null,
-    });
-    // Nobody kept what these were told.
-    expect((await report()).report!.changes).toEqual({ reviewer: null, judge: [] });
-    expect((await ask(`/evaluations/report?with=some`)).status).toBe(400);
-  });
-
-  it("names the bugs that were missed, the gravest first, and who found them", async () => {
+  it("names the bugs that were missed, the gravest first, and whether others found them", async () => {
     const { pool, report } = await setup();
-    await evaluationWith(pool, [
-      ...reviews({ found: 0 }),
-      ...reviews({ model: "test:large" }, (index) => (index < 2 ? { found: 0 } : {})),
-    ]);
-    const { missed, subject, release, choice } = (await report()).report!;
-    // The other one is clearly better, so its bugs are what one has to know.
-    expect([choice.model?.model, subject?.model]).toEqual(["test:large", "test:large"]);
-    expect(release).toMatchObject({ unknown: "no_current", contender: { model: "test:small" } });
+    // Another one found them all, but for the last pull request, which was another one then.
+    await evaluationWith(
+      pool,
+      reviews({ model: "test:large" }, (index) => (index === 7 ? { version: "older" } : {})),
+      { created: -2 * MANY },
+    );
+    await evaluationWith(pool, reviews({ found: 0 }));
+    const { missed } = (await report()).report!;
     const order = ["high", "medium", "low"];
     const grave = missed.map(({ bug }) => order.indexOf(bug.severity));
     expect(grave).toEqual(grave.toSorted());
-    expect(missed).toHaveLength(WITH_BUGS.slice(0, 2).flatMap(({ bugs }) => bugs).length);
-    expect(missed.every(({ foundByOthers, tries }) => !foundByOthers && tries === 1)).toBe(true);
+    expect(missed).toHaveLength(WITH_BUGS.flatMap(({ bugs }) => bugs).length);
+    for (const { caseId, foundElsewhere, tries } of missed)
+      expect([caseId, foundElsewhere, tries]).toEqual([caseId, caseId !== WITH_BUGS[7]!.id, 1]);
     const [first] = missed;
     expect(first).toMatchObject({
       title: USUAL.find(({ id }) => id === first!.caseId)!.request.title,
@@ -158,12 +105,10 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
         reason: "provider",
       },
     ]);
-    const { shortfalls, obstacles, release } = (await report()).report!;
-    expect(shortfalls).toEqual([
-      { model: "test:small", effort: "low", reason: "time", reviews: 2 },
-    ]);
+    const { shortfalls, obstacles, result } = (await report()).report!;
+    expect(shortfalls).toEqual([{ reason: "time", reviews: 2 }]);
     expect(obstacles).toEqual([{ reason: "provider", reviews: 1 }]);
-    expect(release.checks[2]).toMatchObject({ measure: "failed", next: 25, target: 2 });
+    expect(result).toMatchObject({ reviews: 8, unfinished: 2 });
   });
 
   it("says how far its grades can be trusted", async () => {
@@ -180,17 +125,16 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
     await judging({ model: "test:small" });
     const { id } = await evaluationWith(
       pool,
-      [
-        ...reviews({ model: "test:large" }),
-        ...reviews({}, (index) => (index ? {} : { others: [{ verdict: "unclear" }] })),
-      ],
+      reviews({ model: "test:large", repeat: 1 }, (index) =>
+        index ? {} : { others: [{ verdict: "unclear" }] },
+      ),
       { judge: "test:large" },
     );
     const trust = async () => (await report()).report!.judge;
     const before = await trust();
     // It was only tried while it was told something else, or it was another one.
-    expect(before).toMatchObject({ model: "test:large", contestant: true, tested: null });
-    const size = Math.min(20, 2 * WITH_BUGS.flatMap(({ bugs }) => bugs).length);
+    expect(before).toMatchObject({ model: "test:large", itself: true, tested: null });
+    const size = Math.min(20, WITH_BUGS.flatMap(({ bugs }) => bugs).length);
     expect(before.sample).toEqual({ size, of: 0, count: 0 });
 
     const sample = (query: string) =>
@@ -207,30 +151,6 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
 
     await judging({ model: "test:large" });
     expect((await trust()).tested).toMatchObject({ model: "test:large", right: { count: 1 } });
-  });
-
-  it("goes by targets that people set, and by the usual ones before", async () => {
-    const { pool, report, ask } = await setup();
-    await evaluationWith(pool, reviews({ reviewer_version: "r1" }), { created: -90 });
-    await evaluationWith(pool, reviews({ reviewer_version: "r2", tokens: [2000, 0, 100] }));
-    const now = async () => {
-      const { targets, release } = (await report()).report!;
-      return { targets, verdict: release.verdict };
-    };
-    const usual = { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10 };
-    expect(await now()).toEqual({ targets: { ...usual, usual: true }, verdict: "not_ready" });
-    const targets = { ...usual, tokens: null };
-    expect((await ask("/evaluations/targets", { targets })).status).toBe(200);
-    expect(await now()).toEqual({ targets: { ...targets, usual: false }, verdict: "ready" });
-    const { rows } = await pool.query("SELECT set_by FROM targets");
-    expect(rows).toEqual([{ set_by: "Ada" }]);
-    for (const wrong of [{ ...usual, bugs: -1 }, { bugs: 0 }, { ...usual, cost: 5 }])
-      expect((await ask("/evaluations/targets", { targets: wrong })).status).toBe(400);
-    await ask("/evaluations/targets", { targets: null });
-    expect((await now()).targets).toMatchObject({ usual: true });
-    // Another version of this app may have had other targets.
-    await pool.query(`INSERT INTO targets(value) VALUES('{"speed":1}')`);
-    expect((await now()).targets).toEqual({ ...usual, usual: true });
   });
 
   it("tells how people took real findings, and what was not tried", async () => {
@@ -306,17 +226,10 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
     const { pool, report } = await setup();
     await evaluationWith(
       pool,
-      ["test:small", "test:large"].flatMap((model) =>
-        [SMALL, BIG].map((test) => ({ model, test, found: test.bugs.length })),
-      ),
+      [SMALL, BIG].map((test) => ({ test, found: test.bugs.length })),
     );
-    const { choice, results, covered, larger } = (await report()).report!;
-    // Two were tried. That is not why nobody can choose one.
-    expect(choice).toMatchObject({ verdict: "unknown", why: "sizes", model: null });
-    expect(results.map(({ score, sizes }) => [score, sizes.length])).toEqual([
-      [null, 2],
-      [null, 2],
-    ]);
+    const { result, covered, larger } = (await report()).report!;
+    expect([result.score, result.sizes.length]).toEqual([null, 2]);
     expect(covered.every(({ cases }) => cases === 0)).toBe(true);
     expect(larger).toEqual({
       cases: 2,
@@ -331,5 +244,130 @@ describe.skipIf(!hasTestDatabase)("the report on an evaluation", () => {
     expect(await report()).toEqual({ evaluations: [], report: null });
     const without = await setup(false);
     expect(await without.report()).toEqual({ evaluations: [], report: null });
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("two evaluations side by side", () => {
+  const told = (pool: Parameters<typeof insert>[0]) =>
+    insert(pool, "instructions", [
+      { version: "r1", kind: "reviewer", parts: [{ kind: "prompt", name: "Task", text: "Look." }] },
+      { version: "r2", kind: "reviewer", parts: [{ kind: "prompt", name: "Task", text: "Seek." }] },
+    ]);
+
+  it("are the newest one and the one that it can be compared with best", async () => {
+    const { pool, comparison } = await setup();
+    await told(pool);
+    const base = await evaluationWith(pool, reviews({ reviewer_version: "r1" }), {
+      created: -6 * MANY,
+    });
+    // Ever larger changes alone, few of the same, another judge, or not over: they say nothing.
+    await evaluationWith(
+      pool,
+      [SMALL, BIG].map((test) => ({ test })),
+      { created: -5 * MANY },
+    );
+    await evaluationWith(pool, reviews().slice(0, 4), { created: -4 * MANY });
+    await evaluationWith(pool, reviews(), { created: -3 * MANY, judge: "another" });
+    await evaluationWith(pool, [...reviews(), { status: "queued" }], {
+      created: -2 * MANY,
+      stopped_at: new Date().toISOString(),
+      stopped_because: "person",
+    });
+    // It could be compared, but the other one has more in common with it.
+    await evaluationWith(pool, reviews().slice(0, 6), { created: -1.5 * MANY });
+    const next = await evaluationWith(pool, reviews({ reviewer_version: "r2" }));
+    const answer = await comparison();
+    expect(answer.chosen).toBe(next.id);
+    expect(answer.evaluations.map(({ shared }) => shared)).toEqual([8, 6, 8, 8, 4, 0, 8]);
+    expect(answer.comparison).toMatchObject({
+      base: { id: base.id, instructions: { reviewer: ["r1"] } },
+      next: { id: next.id, instructions: { reviewer: ["r2"] } },
+      about: "instructions",
+      unknown: null,
+      cases: { shared: 8, base: 8, next: 8 },
+      release: { verdict: "ready", lost: [] },
+      checks: [{ state: "met" }, { state: "met" }, { state: "met" }, { state: "met" }],
+      results: { base: { reviews: 8 }, next: { reviews: 8 } },
+      only: { base: [], next: [] },
+      changes: {
+        reviewer: [{ name: "Task", change: "changed", lines: { added: 1, removed: 1 } }],
+        judge: [],
+      },
+    });
+    expect(JSON.stringify(answer)).not.toContain("Ada");
+  });
+
+  it("only count where both have reviewed the same", async () => {
+    const { pool, comparison } = await setup();
+    const small = await evaluationWith(
+      pool,
+      // The first of these was another one by then.
+      reviews({ found: 0 }, (index) => (index ? {} : { version: "older" })).slice(0, 7),
+      { created: -90 },
+    );
+    const large = await evaluationWith(pool, reviews({ model: "test:large" }));
+    const { comparison: one } = await comparison(`?of=${large.id}&with=${small.id}`);
+    expect(one).toMatchObject({
+      about: "model",
+      unknown: null,
+      release: null,
+      cases: { shared: 6, base: 7, next: 8 },
+      lead: { tied: false },
+      results: { base: { reviews: 6 }, next: { reviews: 6 } },
+    });
+    const bugs = WITH_BUGS.slice(1, 7).flatMap(({ bugs }) => bugs);
+    expect([one!.only.base.length, one!.only.next.length]).toEqual([0, bugs.length]);
+    const order = one!.only.next.map(({ bug }) => ["high", "medium", "low"].indexOf(bug.severity));
+    expect(order).toEqual(order.toSorted());
+    expect(one!.only.next[0]!.title).toBeTruthy();
+    // Whichever of the two somebody begins with, the older one is what the newer one is held against.
+    const { chosen, comparison: other } = await comparison(`?of=${small.id}&with=${large.id}`);
+    expect(chosen).toBe(small.id);
+    expect(other).toEqual(one);
+  });
+
+  it("can be any two, even where nothing can be said", async () => {
+    const { pool, comparison, ask } = await setup();
+    const one = await evaluationWith(pool, reviews(), { created: -90 });
+    const other = await evaluationWith(pool, [{ test: SMALL }, { test: BIG }]);
+    expect(await comparison()).toMatchObject({ chosen: other.id, comparison: null });
+    const { comparison: both } = await comparison(`?of=${other.id}&with=${one.id}`);
+    expect(both).toMatchObject({ results: null, checks: [], cases: { shared: 0 } });
+    expect(both!.unknown).not.toBeNull();
+    // Nor with itself.
+    expect((await comparison(`?of=${one.id}&with=${one.id}`)).comparison).toBeNull();
+    expect((await ask("/evaluations/comparison?with=some")).status).toBe(400);
+  });
+
+  it("go by targets that people set, and by the usual ones before", async () => {
+    const { pool, comparison, ask } = await setup();
+    await evaluationWith(pool, reviews({ reviewer_version: "r1" }), { created: -90 });
+    await evaluationWith(pool, reviews({ reviewer_version: "r2", tokens: [2000, 0, 100] }));
+    const now = async () => {
+      const { targets, release, changes } = (await comparison()).comparison!;
+      // Nobody kept what these were told.
+      expect(changes).toEqual({ reviewer: null, judge: [] });
+      return { targets, verdict: release!.verdict };
+    };
+    const usual = { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10 };
+    expect(await now()).toEqual({ targets: { ...usual, usual: true }, verdict: "not_ready" });
+    const targets = { ...usual, tokens: null };
+    expect((await ask("/evaluations/targets", { targets })).status).toBe(200);
+    expect(await now()).toEqual({ targets: { ...targets, usual: false }, verdict: "ready" });
+    const { rows } = await pool.query("SELECT set_by FROM targets");
+    expect(rows).toEqual([{ set_by: "Ada" }]);
+    for (const wrong of [{ ...usual, bugs: -1 }, { bugs: 0 }, { ...usual, cost: 5 }])
+      expect((await ask("/evaluations/targets", { targets: wrong })).status).toBe(400);
+    await ask("/evaluations/targets", { targets: null });
+    expect((await now()).targets).toMatchObject({ usual: true });
+    // Another version of this app may have had other targets.
+    await pool.query(`INSERT INTO targets(value) VALUES('{"speed":1}')`);
+    expect((await now()).targets).toEqual({ ...usual, usual: true });
+  });
+
+  it("are not there before the first evaluation", async () => {
+    const nothing = { evaluations: [], chosen: null, comparison: null };
+    expect(await (await setup()).comparison()).toEqual(nothing);
+    expect(await (await setup(false)).comparison()).toEqual(nothing);
   });
 });

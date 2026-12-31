@@ -49,6 +49,7 @@ export const SECTIONS: Section[] = [
         also: /^\/reviews\/evaluations\//,
         entries: [
           { label: "Report", to: to.report() },
+          { label: "Compare", to: to.compare() },
           { label: "Models", to: to.models },
           {
             label: "Instructions",

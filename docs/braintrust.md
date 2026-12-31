@@ -34,7 +34,7 @@ Set both for each service that should record: the chats, auto review and the job
 
 A turn that waits for a command or a push, or that another process takes over, stays one trace. Each call of a model has its tokens, the time to its first token, its effort, and how it ended. Costs are not sent.
 
-[Evaluations of auto review](auto-review-evaluator.md) become experiments in Braintrust. Each model with its effort is one, named after the evaluation, and each of its trials is a row. The admin app stays the place to choose a model by: its score is that of all test cases together, while Braintrust averages the scores of single trials.
+[Evaluations of auto review](auto-review-evaluator.md) become experiments in Braintrust. Each evaluation is one, named after it and its model, and each of its trials is a row. The admin app stays the place to choose a model by: its score is that of all test cases together, while Braintrust averages the scores of single trials.
 
 ## Scores
 

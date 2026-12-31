@@ -178,7 +178,7 @@ function Delete({ evaluation: { id, kind } }: { evaluation: Detail }) {
             <DialogTitle>Delete this evaluation?</DialogTitle>
             <DialogDescription>
               {kind === "judges"
-                ? "Its results are gone for good, and no longer count for how far these judges can be trusted."
+                ? "Its results are gone for good, and no longer count for how far this judge can be trusted."
                 : "Its reviews and grades are gone for good, with what people said of them. They no longer count in the comparison of the models."}
             </DialogDescription>
           </DialogHeader>

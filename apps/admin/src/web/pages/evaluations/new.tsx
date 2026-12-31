@@ -18,7 +18,7 @@ import { OptionCards } from "@/components/option-cards";
 import { Page, Panel, Section } from "@/components/page";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
-import { modelsOf, quickOf, titleOf } from "@/lib/evaluations";
+import { quickOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -26,18 +26,15 @@ import { CaseChoice } from "./case-choice";
 import { JudgeChoice, ModelChoice } from "./model-choice";
 import { Start } from "./start";
 
-const MODELS = 12;
 const TRIES = [1, 2, 3, 4, 5].map((tries) => ({ value: String(tries), label: String(tries) }));
-type Mode = "one" | "compare" | "judges";
-const MODES: { value: Mode; label: string; text: string }[] = [
-  { value: "one", label: "Check one model", text: "How well does it review?" },
-  { value: "compare", label: "Compare models", text: "Which of them reviews best?" },
-  { value: "judges", label: "Try judges", text: "Which can be trusted to grade?" },
+const KINDS: { value: EvaluationKind; label: string; text: string }[] = [
+  { value: "reviews", label: "Check a reviewer", text: "How well does a model review?" },
+  { value: "judges", label: "Try a judge", text: "Can a model be trusted to grade?" },
 ];
 
 /** What the form begins with. */
 interface Choices {
-  models: Contender[];
+  contender: Contender | null;
   cases: string[];
   repeats: number;
   judge: string;
@@ -57,9 +54,9 @@ function choicesOf(
   if (earlier) {
     const had = new Set(earlier.cases.map(({ id }) => id));
     return {
-      models: modelsOf(earlier)
-        .filter(({ model }) => models.includes(model))
-        .map(({ model, effort }) => ({ model, effort })),
+      contender: models.includes(earlier.model)
+        ? { model: earlier.model, effort: earlier.effort }
+        : null,
       cases: there.filter(({ id }) => had.has(id)).map(({ id }) => id),
       repeats: Math.max(1, ...earlier.cells.map(({ repeat }) => repeat)),
       judge: earlier.judge && models.includes(earlier.judge) ? earlier.judge : judge,
@@ -68,8 +65,8 @@ function choicesOf(
     };
   }
   return {
-    // The others are compared with what is used now.
-    models: kind === "judges" ? [{ model: judge, effort: null }] : inUse ? [inUse] : [],
+    // What is used now is what one most wants to know about.
+    contender: kind === "judges" ? { model: judge, effort: null } : inUse,
     cases: there.filter(({ size }) => size === null).map(({ id }) => id),
     repeats: 1,
     judge,
@@ -77,10 +74,6 @@ function choicesOf(
     name: "",
   };
 }
-
-/** What an evaluation asked, so that one like it begins with the same question. */
-const modeOf = (earlier: Json<EvaluationDetail>): Mode =>
-  earlier.kind === "judges" ? "judges" : modelsOf(earlier).length > 1 ? "compare" : "one";
 
 export function NewEvaluationPage() {
   const { get, set } = useFilters();
@@ -91,8 +84,7 @@ export function NewEvaluationPage() {
     {},
     { enabled: !!like, keep: false },
   );
-  const asked = MODES.find(({ value }) => value === get("kind"))?.value ?? "one";
-  const mode = earlier.data ? modeOf(earlier.data) : asked;
+  const kind = earlier.data?.kind ?? (get("kind") === "judges" ? "judges" : "reviews");
   return (
     <Page title="New evaluation">
       <RunnerNotice />
@@ -104,18 +96,18 @@ export function NewEvaluationPage() {
               <Section title="What do you want to know?">
                 <OptionCards
                   label="What do you want to know?"
-                  options={MODES}
-                  value={mode}
-                  onChange={(mode) =>
-                    set({ like: undefined, kind: mode === "one" ? undefined : mode })
+                  options={KINDS}
+                  value={kind}
+                  onChange={(kind) =>
+                    set({ like: undefined, kind: kind === "judges" ? kind : undefined })
                   }
                 />
               </Section>
               <Form
-                key={`${mode} ${like}`}
-                mode={mode}
+                key={`${kind} ${like}`}
+                kind={kind}
                 setup={setup}
-                start={choicesOf(setup, mode === "judges" ? "judges" : "reviews", earlier.data)}
+                start={choicesOf(setup, kind, earlier.data)}
               />
             </>
           )
@@ -125,12 +117,19 @@ export function NewEvaluationPage() {
   );
 }
 
-const WHICH = { one: "Which model?", compare: "Which models?", judges: "Which models?" };
-
+const WHICH = "Which model?";
 const JUDGE = "Who grades the findings?";
 
-function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: Choices }) {
-  const [models, setModels] = useState(start.models);
+function Form({
+  kind,
+  setup,
+  start,
+}: {
+  kind: EvaluationKind;
+  setup: Json<Setup>;
+  start: Choices;
+}) {
+  const [contender, setContender] = useState(start.contender);
   const [cases, setCases] = useState(new Set(start.cases));
   const [repeats, setRepeats] = useState(start.repeats);
   const [judge, setJudge] = useState(start.judge);
@@ -139,12 +138,11 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
   const id = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const judging = mode === "judges";
-  const kind: EvaluationKind = judging ? "judges" : "reviews";
+  const judging = kind === "judges";
   const grader = judging ? null : judge;
-  const itself = models.some(({ model }) => model === judge);
+  const itself = contender?.model === judge;
   const tokenLimit = limitOf(limit);
-  const trials = models.length * cases.size * repeats;
+  const trials = cases.size * repeats;
   const possible = setup.cases.filter((test) => !judging || canJudge(test));
 
   const create = useMutation({
@@ -154,32 +152,26 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
       void client.invalidateQueries({ queryKey: ["/evaluations"] });
     },
   });
-  const missing = !models.length
-    ? mode === "one"
-      ? "Choose a model."
-      : "Choose at least one model."
-    : mode === "compare" && models.length < 2
-      ? "Choose another model to compare it with."
-      : models.length > MODELS
-        ? `One evaluation can have ${MODELS} models.`
-        : !cases.size
-          ? "Choose at least one pull request."
-          : trials > setup.most
-            ? `One evaluation can have ${formatNumber(setup.most)} reviews. These are ${formatNumber(trials)}.`
-            : tokenLimit === undefined
-              ? "The token limit is not a number."
-              : undefined;
+  const missing = !contender
+    ? "Choose a model."
+    : !cases.size
+      ? "Choose at least one pull request."
+      : trials > setup.most
+        ? `One evaluation can have ${formatNumber(setup.most)} reviews. These are ${formatNumber(trials)}.`
+        : tokenLimit === undefined
+          ? "The token limit is not a number."
+          : undefined;
 
   return (
     <form
       className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]"
       onSubmit={(event) => {
         event.preventDefault();
-        if (missing || tokenLimit === undefined || create.isPending) return;
+        if (!contender || missing || tokenLimit === undefined || create.isPending) return;
         create.mutate({
           name: name.trim(),
           kind,
-          models,
+          ...contender,
           repeats,
           tokenLimit,
           judge: grader,
@@ -188,13 +180,13 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
       }}
     >
       <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
-        <Section title={WHICH[mode]}>
+        <Section title={WHICH}>
           <ModelChoice
-            label={WHICH[mode]}
-            mode={mode}
+            label={WHICH}
+            judging={judging}
             setup={setup}
-            chosen={models}
-            onChange={setModels}
+            chosen={contender}
+            onChange={setContender}
           />
         </Section>
         {!judging && (
@@ -222,7 +214,7 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
           <Panel className="mt-3 grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
             <Field
               label="Tries for each pull request"
-              hint="More tries tell models apart that are close to each other."
+              hint="With more of them, less is left to chance."
             >
               <Segments
                 label="Tries for each pull request"
@@ -241,14 +233,14 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
             <Field
               label="Name"
               htmlFor={`${id}-name`}
-              hint="Without one it is called after its models."
+              hint="Without one it is called after its model."
             >
               <Input
                 id={`${id}-name`}
                 maxLength={120}
                 autoComplete="off"
                 className="bg-card"
-                placeholder={models.length ? titleOf({ name: "", kind, models }) : undefined}
+                placeholder={contender ? titleOf({ name: "", kind, ...contender }) : undefined}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
@@ -259,7 +251,7 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
       <Start
         setup={setup}
         chosen={{
-          models,
+          contender,
           cases: [...cases],
           repeats,
           judge: grader,
@@ -281,7 +273,7 @@ function AboutJudge({ itself, usual }: { itself: boolean; usual: boolean }) {
         {!itself
           ? "Its scores cannot be compared with the usual ones."
           : usual
-            ? "It also reviews here, so it grades its own findings."
+            ? "It is also the reviewer, so it grades its own findings."
             : "It grades itself, and scores cannot be compared."}
       </span>
     );

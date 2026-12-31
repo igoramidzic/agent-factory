@@ -39,7 +39,7 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
       title="How far the judge can be trusted"
       actions={
         <Button variant="outline" asChild>
-          <Link to={to.newEvaluation({ kind: "judges" })}>Try models as judges</Link>
+          <Link to={to.newEvaluation({ kind: "judges" })}>Try a model as a judge</Link>
         </Button>
       }
     >

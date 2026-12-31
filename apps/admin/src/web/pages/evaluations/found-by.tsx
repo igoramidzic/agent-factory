@@ -13,16 +13,17 @@ import { BUG_GROUPS } from "@/lib/words";
 type Group = keyof typeof BUG_GROUPS;
 const GROUPS = Object.keys(BUG_GROUPS) as Group[];
 
-/** Which bugs each model finds, and which it overlooks. */
+/** Which bugs each model finds, and which it overlooks. One alone needs no name. */
 export function FoundBy({ results }: { results: Json<ModelResult>[] }) {
   const [group, setGroup] = useState<Group>("reach");
+  const alone = results.length === 1;
   const columns = Object.entries<string>(BUG_GROUPS[group].names).filter(([name]) =>
     results.some((result) => sharesOf(result, group)[name]!.of),
   );
   return (
     <Section
-      title="Which bugs they find"
-      description="The share of the planted bugs of each kind that a model found."
+      title={alone ? "Which bugs it finds" : "Which bugs they find"}
+      description={`The share of the planted bugs of each kind that ${alone ? "it" : "a model"} found.`}
       actions={
         <Segments
           label="What the bugs are told apart by"
@@ -36,7 +37,7 @@ export function FoundBy({ results }: { results: Json<ModelResult>[] }) {
         <Table className="border-separate border-spacing-0">
           <Head>
             <Row>
-              <Column>Model</Column>
+              {!alone && <Column>Model</Column>}
               {columns.map(([name, label]) => (
                 <Column key={name} className="text-center align-bottom whitespace-normal">
                   {label}
@@ -47,9 +48,11 @@ export function FoundBy({ results }: { results: Json<ModelResult>[] }) {
           <Body>
             {results.map((result) => (
               <Row key={contenderKey(result)}>
-                <Cell className="min-w-40">
-                  <ContenderName contender={result} among={results} />
-                </Cell>
+                {!alone && (
+                  <Cell className="min-w-40">
+                    <ContenderName contender={result} among={results} />
+                  </Cell>
+                )}
                 {columns.map(([name]) => {
                   const share = sharesOf(result, group)[name]!;
                   return (

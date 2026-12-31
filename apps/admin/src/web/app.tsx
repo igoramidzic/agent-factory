@@ -16,6 +16,7 @@ import { ChecksPage } from "@/pages/checks/checks";
 import { NewChecksPage } from "@/pages/checks/new";
 import { CheckRunPage } from "@/pages/checks/run";
 import { CheckTrialPage } from "@/pages/checks/trial";
+import { ComparePage } from "@/pages/evaluations/compare";
 import { EvaluationPage } from "@/pages/evaluations/evaluation";
 import { EvaluationsPage } from "@/pages/evaluations/evaluations";
 import { GradingPage } from "@/pages/evaluations/grading";
@@ -92,6 +93,7 @@ export function App() {
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
               <Route path="reviews/evaluations" element={<EvaluationsPage />} />
               <Route path="reviews/evaluations/report" element={<ReportPage />} />
+              <Route path="reviews/evaluations/compare" element={<ComparePage />} />
               <Route path="reviews/evaluations/models" element={<ModelsPage />} />
               <Route path="reviews/evaluations/instructions" element={<InstructionsPage />} />
               <Route path="reviews/evaluations/tests" element={<TestsPage />} />

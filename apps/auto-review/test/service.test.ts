@@ -108,7 +108,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
       });
     expect(await as("SELECT id FROM auto_review.reviews")).toEqual([]);
     const adding =
-      "INSERT INTO auto_review.evaluations(name,kind) VALUES('E','judges') RETURNING id";
+      "INSERT INTO auto_review.evaluations(name,kind,model) VALUES('E','judges','x:judge') RETURNING id";
     for (const sql of ["DELETE FROM auto_review.reviews", adding])
       await expect(as(sql)).rejects.toThrow("permission denied");
     // Whoever turns on evaluations lets them start some. The reviews stay as they are.
@@ -178,8 +178,8 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     const off = await start();
     expect(await said()).toEqual([{ model: "x:reviewer", effort: "medium", evaluations: 0 }]);
     await chats.pool.query(
-      `WITH e AS (INSERT INTO auto_review.evaluations(name,kind,judge)
-         VALUES('E','reviews','x:judge') RETURNING id)
+      `WITH e AS (INSERT INTO auto_review.evaluations(name,kind,model,judge)
+         VALUES('E','reviews','x:one','x:judge') RETURNING id)
        INSERT INTO auto_review.trials(evaluation_id,position,model,case_id,repeat)
        SELECT id,0,'x:one','nowhere/gone',1 FROM e`,
     );

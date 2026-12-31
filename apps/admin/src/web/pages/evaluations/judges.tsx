@@ -85,14 +85,14 @@ export function JudgeTable({
   );
 }
 
-/** The findings on which a judge was wrong, with what both sides say. */
+/** The findings on which the judge was wrong, with what both sides say. */
 export function MisjudgedList({ misjudged }: { misjudged: Json<Misjudged>[] }) {
   return (
     <Section
       title={
         misjudged.length
-          ? `Where a judge was wrong: ${count(misjudged.length, "time")}`
-          : "Where a judge was wrong"
+          ? `Where it was wrong: ${count(misjudged.length, "time")}`
+          : "Where it was wrong"
       }
     >
       <Panel>
@@ -101,8 +101,7 @@ export function MisjudgedList({ misjudged }: { misjudged: Json<Misjudged>[] }) {
             {misjudged.map((finding) => (
               <li key={finding.id} className="grid gap-2 px-4 py-4">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <Model model={finding.model} />
-                  <span className="text-muted-foreground">said</span>
+                  <span className="text-muted-foreground">It said</span>
                   <State word={VERDICT_WORDS[finding.verdict]} />
                 </div>
                 <h3 className="font-medium [overflow-wrap:anywhere]">

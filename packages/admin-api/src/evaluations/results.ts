@@ -289,11 +289,14 @@ const overSizes = ({ sizes }: Pick<ModelResult, "sizes">) =>
 const leftAlone = ({ clean, reviews }: Pick<ModelResult, "clean" | "reviews">) =>
   reviews ? clean.count / reviews : -1;
 
+/** What one evaluation says of its model. Null: it has no trial. */
+export const resultIn = (trials: Trial[]): ModelResult | null => resultsOf(trials)[0] ?? null;
+
 /**
- * The models by their score, the best first. In one evaluation all have the same cases. Of several,
- * those that had far fewer come last, or whoever was only tried on a few easy ones would lead.
+ * The models by their score, the best first. Those that had far fewer cases come last, or whoever was
+ * only tried on a few easy ones would lead.
  */
-export function resultsOf(trials: Trial[], { several = false } = {}): ModelResult[] {
+export function resultsOf(trials: Trial[]): ModelResult[] {
   const groups = [...grouped(trials, contenderKey).values()];
   const given = givenIn(trials);
   const outcomes = (group: Trial[]) =>
@@ -304,7 +307,7 @@ export function resultsOf(trials: Trial[], { several = false } = {}): ModelResul
   });
   const most = Math.max(...results.map(({ result }) => result.cases));
   const ranked = results
-    .map((entry) => ({ ...entry, partly: several && entry.result.cases < NEARLY_ALL * most }))
+    .map((entry) => ({ ...entry, partly: entry.result.cases < NEARLY_ALL * most }))
     .sort(
       (a, b) =>
         Number(a.partly) - Number(b.partly) ||

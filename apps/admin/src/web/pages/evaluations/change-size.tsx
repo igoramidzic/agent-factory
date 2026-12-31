@@ -45,7 +45,7 @@ export function ChangeSize({ results, inUse }: { results: Result[]; inUse?: Cont
   const y = { ...PERCENT, title: "Bugs found" };
   return (
     <ChartPanel
-      title="How big a change they can handle"
+      title={`How big a change ${results.length > 1 ? "they" : "it"} can handle`}
       description="The same bugs each time, in a change that gets larger."
       legend={
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">

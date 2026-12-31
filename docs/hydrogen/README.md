@@ -8,7 +8,7 @@ Hydrogen, this page has the open work for the company's copy of Agent Factory. D
 | [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image                           | The resources checkout, uncommitted     |
 | [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge                | The resources checkout, uncommitted     |
 | [70](#70-repair-terraform-and-go-to-the-next-environment)   | Finds out why Terraform lost the chats, repairs it, and takes them to the environment after dev | The resources checkout, uncommitted     |
-| [71](#71-try-the-evaluator-in-dev)                          | Renames a setting, then the operator compares the models for auto review in dev                 | The resources checkout, uncommitted     |
+| [71](#71-try-the-evaluator-in-dev)                          | Renames a setting, then the operator tests and compares models for auto review in dev           | The resources checkout, uncommitted     |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -162,7 +162,7 @@ Say what happened and what shows it. If you could not read the state or the logs
 
 ## 71. Try the evaluator in dev
 
-After [task 66](#66-import-the-newest-version). Comparing models for auto review is now called the evaluator. It has more and harder test pull requests, a report for a release, and a record of what the models were told.
+After [task 66](#66-import-the-newest-version). Comparing models for auto review is now called the evaluator. It has more and harder test pull requests, a report on each, a comparison of any two, and a record of what the models were told.
 
 1. In the configuration of dev, rename `AF_AUTO_REVIEW_EXPERIMENTS` to `AF_AUTO_REVIEW_EVALUATIONS`, with the same value. The old name still works, so this can wait for another change.
 2. Check that the service has all models that are to be compared in `AF_AVAILABLE_MODELS`, and that the limits of their provider leave room for real reviews beside the tokens named below. Report the limits, and no address.
@@ -171,11 +171,11 @@ After [task 66](#66-import-the-newest-version). Comparing models for auto review
 
 ### For the operator
 
-1. Deploy the import to dev. Auto review updates its tables by itself when it starts. Earlier results stay, under **Auto review → Evaluator**.
-2. Open **New evaluation**, choose **Check one model** and **Quick**, and look at the results. This shows for few tokens whether everything works.
-3. Then choose **Compare models**, the usual judge and **Full**, and under **More options** three tries. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
+1. Deploy the import to dev. Auto review updates its tables by itself when it starts. Earlier results stay, under **Auto review → Evaluator**. An evaluation is about one model now, so one that had several becomes one for each.
+2. Open **New evaluation**, choose **Check a reviewer** and **Quick**, and look at the results. This shows for few tokens whether everything works.
+3. Then start one evaluation for each model that could be deployed, with the usual judge and **Full**, and under **More options** three tries. They run one after the other. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit for each. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
 4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
-5. Open **Report** and send the PDF to whoever decides.
+5. Open **Compare** for two of them, and **Report** for the one that you would deploy. Send the PDFs to whoever decides.
 6. Before people get a new version of the chats, follow [these steps](../chat-checks.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.
 
 ## Optional features

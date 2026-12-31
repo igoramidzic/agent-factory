@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [try models as reviewers](auto-review-evaluator.md), and on your machine [see whether everything in a chat works](chat-checks.md).
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [test how well a model reviews](auto-review-evaluator.md), and on your machine [see whether everything in a chat works](chat-checks.md).
 
 It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
@@ -74,17 +74,17 @@ The navigation has three parts, and only those that you go to open by themselves
 
 ### Auto review
 
-| Page              | What it is for                                                                                                                                                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview          | What needs a look, what goes on now, the reviews of the last four weeks, the latest ones, and the model and instructions in use                                                                                                              |
-| Queue             | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                                 |
-| Reviews, Findings | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                           |
-| Feedback          | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                                 |
-| Usage             | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                         |
-| Failures          | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                        |
-| Repositories      | The groups and repositories that it watches, whether it can get at them, and what it did in each                                                                                                                                             |
-| Evaluator         | [Models tested](auto-review-evaluator.md) on pull requests whose bugs are known. What runs now is on top, then the queue, then what has ended. Below it are the report, the models, the instructions, the test pull requests and the grading |
-| Settings          | [Which groups and repositories](#choose-the-repositories) it watches                                                                                                                                                                         |
+| Page              | What it is for                                                                                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview          | What needs a look, what goes on now, the reviews of the last four weeks, the latest ones, and the model and instructions in use                                                                                                                                        |
+| Queue             | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                                                           |
+| Reviews, Findings | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                                                     |
+| Feedback          | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                                                           |
+| Usage             | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                                                   |
+| Failures          | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                                                  |
+| Repositories      | The groups and repositories that it watches, whether it can get at them, and what it did in each                                                                                                                                                                       |
+| Evaluator         | [Tests of a model](auto-review-evaluator.md) on pull requests whose bugs are known. What runs now is on top, then the queue, then what has ended. Below it are the report, the comparison of two, the models, the instructions, the test pull requests and the grading |
+| Settings          | [Which groups and repositories](#choose-the-repositories) it watches                                                                                                                                                                                                   |
 
 ### Chats
 

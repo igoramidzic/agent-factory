@@ -77,6 +77,10 @@ export async function knownIn(db: Query, trials: Trial[]): Promise<Known[]> {
   return rows;
 }
 
+/** How the judge did that one evaluation is about. Null: it has no trial. */
+export const judgedIn = (trials: Trial[], known: Known[]): JudgeResult | null =>
+  judgesOf(trials, known)[0] ?? null;
+
 /** The judges, the most reliable first. */
 export function judgesOf(trials: Trial[], known: Known[]): JudgeResult[] {
   const share = (rows: Known[]): Share => ({

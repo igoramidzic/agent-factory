@@ -14,7 +14,7 @@ import type {
 } from "@af/admin-api";
 import { modelName, modelNames } from "@af/core/model-name";
 import type { Json } from "./api";
-import { count, formatNumber, formatShare } from "./format";
+import { count, formatNumber } from "./format";
 
 type Result = Json<ModelResult>;
 
@@ -48,36 +48,31 @@ export function namesOf(contenders: Contender[]): (contender: Contender) => stri
   };
 }
 
-/** An evaluation without a name of its own is called after its models. */
-export function titleOf({
-  name,
-  kind,
-  models,
-}: Pick<EvaluationRow, "name" | "kind"> & { models: Contender[] }): string {
+/** One model that stands by itself. There is no other one to tell how much it thinks from. */
+export const calledAlone = ({ model, effort }: Contender): string =>
+  effort ? `${modelName(model)} (${effort})` : modelName(model);
+
+type Named = Contender & Pick<EvaluationRow, "name" | "kind">;
+
+/** An evaluation without a name of its own is called after its model. */
+export function titleOf({ name, kind, ...contender }: Named): string {
   if (name) return name;
-  const names = models.map(namesOf(models));
-  const title = names.length > 3 ? count(names.length, "model") : listOf(names);
-  return kind === "judges" ? `Judges: ${title}` : title;
+  return `${kind === "judges" ? "Judge: " : ""}${calledAlone(contender)}`;
 }
 
-/** What it takes in: "3 models, 30 pull requests, 2 tries each". */
+/** What it takes in: "Claude Opus 5.6 (low), 30 pull requests, 2 tries each". */
 export const sizeOf = ({
-  models,
+  name,
   cases,
   repeats,
-}: {
-  models: unknown[];
-  cases: number;
-  repeats: number;
-}): string =>
+  ...contender
+}: Contender & { name: string; cases: number; repeats: number }): string =>
   [
-    count(models.length, "model"),
+    // Else it is called like this already.
+    ...(name ? [calledAlone(contender)] : []),
     count(cases, "pull request"),
     ...(repeats > 1 ? [`${repeats} tries each`] : []),
   ].join(", ");
-
-export const modelsOf = ({ results, judges }: Json<EvaluationDetail>): Contender[] =>
-  results.length ? results : judges.map(({ model }) => ({ model, effort: null }));
 
 /** What a model read and wrote for one review. */
 export const tokensOf = ({ tokens }: Pick<Result, "tokens">) => tokens.input + tokens.output;
@@ -96,49 +91,11 @@ export const isQueued = ({
 }: Pick<Json<EvaluationRow>, "state" | "stopped" | "trials">) =>
   state === "running" && !stopped && !trials.running && trials.waiting > 0;
 
-/** So much less is worth a word. */
-const WORTH = 0.1;
-
 /** "13 points", for a difference that is there. */
 const points = (by: number) => (by < 0.5 ? "less than a point" : count(Math.round(by), "point"));
 /** Better than the one with the highest score, on what both have. The others had other requests. */
 const isAhead = ({ behind }: Result) => !!behind && !behind.tied && behind.by < 0;
 const SHARED = "on the pull requests that both have reviewed";
-
-/** What can be said where no pull request has a bug. */
-function onClean(results: Result[]): string | null {
-  const reviewed = results.filter(({ reviews, unfinished }) => reviews > unfinished);
-  if (!reviewed.length || reviewed.some(({ bugs }) => bugs.of)) return null;
-  const least = Math.min(...reviewed.map(({ falseAlarms }) => falseAlarms));
-  const careful = reviewed.filter(({ falseAlarms }) => falseAlarms === least);
-  return `None of the reviewed pull requests has a planted bug, so there is no score. ${listOf(careful.map(namesOf(results)))} raised ${least ? "the fewest" : "no"} false alarms.`;
-}
-
-/** What came out, and no more than the numbers can carry. Null: no review has ended yet. */
-export function conclusionOf(results: Result[]): string | null {
-  const scored = results.filter(({ score }) => score);
-  const [best, ...others] = scored;
-  if (!best) return onClean(results);
-  const name = namesOf(results);
-  if (!others.length)
-    return `${name(best)} scores ${Math.round(best.score!.value)} of 100. It found ${best.bugs.count} of ${count(best.bugs.of, "bug")}.`;
-  if (others.some(({ behind }) => !behind))
-    return "These are too few pull requests to say which model is better. It takes at least five that every one of them has reviewed.";
-  const ahead = others.find(isAhead);
-  if (ahead)
-    return `${name(best)} scores highest, but ${name(ahead)} does better ${SHARED}. The scores are not about the same ones, so they do not say which model is better.`;
-  const close = others.filter(({ behind }) => behind!.tied);
-  if (!close.length)
-    return `${name(best)} reviews best. It is ${points(others[0]!.behind!.by)} ahead of ${name(others[0]!)}.`;
-  const [frugal] = [best, ...close].sort((a, b) => tokensOf(a) - tokensOf(b));
-  const saved = 1 - tokensOf(frugal!) / tokensOf(best);
-  return [
-    `${name(best)} scores highest, but ${listOf(close.map(name))} ${close.length > 1 ? "are" : "is"} too close to tell apart on these pull requests.`,
-    ...(saved >= WORTH
-      ? [`Of these, ${name(frugal!)} uses the fewest tokens: ${formatShare(saved, 1)} less.`]
-      : []),
-  ].join(" ");
-}
 
 /** How the model that reviews real requests stands among those that were tried. */
 export function standingOf({ inUse, results }: Pick<Json<Standing>, "inUse" | "results">): string {
@@ -262,39 +219,38 @@ const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
 export function estimate(
   usual: Json<Usual>[],
   {
-    models,
+    contender,
     cases,
     repeats,
     atOnce,
-  }: { models: Contender[]; cases: string[]; repeats: number; atOnce: number },
+  }: { contender: Contender; cases: string[]; repeats: number; atOnce: number },
 ): Estimate {
-  const judging = !models[0]?.effort;
+  const judging = !contender.effort;
   const known = grouped(
     usual.filter(({ effort }) => !effort === judging),
     ({ caseId }) => caseId,
   );
-  const mine = (rows: Json<Usual>[] = [], model: Contender) =>
-    rows.find((row) => contenderKey(row) === contenderKey(model));
-  const trials = models.flatMap((model) => {
-    const times = (part: "tokens" | "seconds") => {
-      const more = [...known.values()].flatMap((rows) => {
-        const own = mine(rows, model);
-        const all = mean(rows.map((row) => row[part]));
-        return own && all ? [own[part] / all] : [];
-      });
-      return more.length ? mean(more) : 1;
-    };
-    const [tokens, seconds] = [times("tokens"), times("seconds")];
-    return cases.map((id) => {
-      const rows = known.get(id);
-      return (
-        mine(rows, model) ??
-        (rows && {
-          tokens: mean(rows.map((row) => row.tokens)) * tokens,
-          seconds: mean(rows.map((row) => row.seconds)) * seconds,
-        })
-      );
+  const mine = (rows: Json<Usual>[] = []) =>
+    rows.find((row) => contenderKey(row) === contenderKey(contender));
+  /** How much more it takes than all of them do, where it was tried. */
+  const more = (part: "tokens" | "seconds") => {
+    const factors = [...known.values()].flatMap((rows) => {
+      const own = mine(rows);
+      const all = mean(rows.map((row) => row[part]));
+      return own && all ? [own[part] / all] : [];
     });
+    return factors.length ? mean(factors) : 1;
+  };
+  const [tokens, seconds] = [more("tokens"), more("seconds")];
+  const trials = cases.map((id) => {
+    const rows = known.get(id);
+    return (
+      mine(rows) ??
+      (rows && {
+        tokens: mean(rows.map((row) => row.tokens)) * tokens,
+        seconds: mean(rows.map((row) => row.seconds)) * seconds,
+      })
+    );
   });
   const sure = trials.filter((trial) => trial !== undefined);
   const total = (part: "tokens" | "seconds") =>
@@ -308,13 +264,11 @@ export function estimate(
 }
 
 /** How long the rest of a running evaluation takes. Null: no trial has ended yet. */
-export function leftOf({ results }: Json<EvaluationDetail>, atOnce: number): number | null {
-  const known = results.filter(({ seconds }) => seconds).map(({ seconds }) => seconds);
-  if (!known.length) return null;
-  const seconds = results.reduce(
-    (sum, { trials, seconds }) =>
-      sum + (trials.waiting + trials.running / 2) * (seconds || mean(known)),
-    0,
-  );
-  return (1000 * seconds) / Math.max(1, atOnce);
+export function leftOf(
+  { trials, result }: Pick<Json<EvaluationDetail>, "trials" | "result">,
+  atOnce: number,
+): number | null {
+  if (!result?.seconds) return null;
+  const left = trials.waiting + trials.running / 2;
+  return (1000 * left * result.seconds) / Math.max(1, atOnce);
 }

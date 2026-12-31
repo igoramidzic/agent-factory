@@ -1,6 +1,6 @@
 import { TargetIcon } from "lucide-react";
 import { useId, useState } from "react";
-import type { Report, Targets } from "@af/admin-api";
+import type { Compared, Targets } from "@af/admin-api";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,14 +20,14 @@ const FIELDS: { name: keyof Targets; label: string; unit: string; text: string; 
     name: "bugs",
     label: "Bugs found",
     unit: "of 100 fewer",
-    text: "How many fewer it may find than the current version. With 0 it has to find at least as many.",
+    text: "How many fewer they may find than the old ones. With 0 they have to find at least as many.",
     most: 100,
   },
   {
     name: "falseAlarms",
     label: "False alarms",
     unit: "in 10 reviews more",
-    text: "How many more it may raise than the current version. With 0 it may raise no more.",
+    text: "How many more they may raise than the old ones. With 0 they may raise no more.",
     most: 100,
   },
   {
@@ -41,7 +41,7 @@ const FIELDS: { name: keyof Targets; label: string; unit: string; text: string; 
     name: "tokens",
     label: "Tokens for a review",
     unit: "% more",
-    text: "How many more it may use than the current version. Leave it empty for no target.",
+    text: "How many more they may use than the old ones. Leave it empty for no target.",
     most: 1000,
   },
 ];
@@ -56,8 +56,8 @@ function numberOf(
   return value >= 0 && value <= most ? value : undefined;
 }
 
-/** What a version has to reach before it can be released. It is the same for everybody. */
-export function TargetsButton({ targets }: { targets: Json<Report["targets"]> }) {
+/** What new instructions have to reach before they replace the old ones. It is the same for everybody. */
+export function TargetsButton({ targets }: { targets: Json<Compared["targets"]> }) {
   const [open, setOpen] = useState(false);
   const written = () =>
     Object.fromEntries(FIELDS.map(({ name }) => [name, String(targets[name] ?? "")])) as Record<
@@ -95,10 +95,10 @@ export function TargetsButton({ targets }: { targets: Json<Report["targets"]> })
             }}
           >
             <DialogHeader>
-              <DialogTitle>What a new version has to reach</DialogTitle>
+              <DialogTitle>What new instructions have to reach</DialogTitle>
               <DialogDescription>
-                They count in every report, for everybody. A version is also not ready if it never
-                finds a serious bug that the current one always finds.
+                They count in every comparison of instructions, for everybody. New ones also do not
+                pass if they never find a serious bug that the old ones always find.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4">

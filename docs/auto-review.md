@@ -2,7 +2,7 @@
 
 Auto review is a service of its own. It reads every pull and merge request of the groups you name, and comments on what could go wrong in it. A review starts when a request opens, and again after each push. It works with GitLab, and with GitHub where you run it on your own machine.
 
-Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on and [how people take it](#see-whether-it-helps), and lets you [try which model reviews best](auto-review-evaluator.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
+Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on and [how people take it](#see-whether-it-helps), and lets you [test how well a model reviews](auto-review-evaluator.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
 
 ## Choose what it reviews
 

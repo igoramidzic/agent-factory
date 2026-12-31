@@ -7,7 +7,6 @@ import { evaluationWord, trialWord } from "../src/web/lib/words";
 import {
   evaluationDetail,
   HAIKU,
-  judgeResult,
   OPUS,
   past,
   result,
@@ -16,8 +15,7 @@ import {
   SONNET,
 } from "./evaluation-answers";
 
-const { conclusionOf, standingOf, handledBy, estimate } = evaluations;
-const tokens = (input: number) => ({ input, cached: 0, output: 0 });
+const { standingOf, handledBy, estimate } = evaluations;
 const high = { ...OPUS, effort: "high" as const };
 
 describe("the name of a model", () => {
@@ -37,72 +35,37 @@ describe("the name of a model", () => {
   });
 
   it("makes the title of an evaluation that has none", () => {
-    const title = (kind: "reviews" | "judges", ...models: (typeof OPUS)[]) =>
-      evaluations.titleOf({ name: "", kind, models });
-    expect(title("reviews", OPUS, SONNET, HAIKU)).toBe(
-      "Claude Opus 5.6, Claude Sonnet 5.6 and Claude Haiku 5.5",
-    );
-    expect(title("judges", OPUS, SONNET, HAIKU, high)).toBe("Judges: 4 models");
-    expect(evaluations.titleOf({ name: "Mine", kind: "judges", models: [OPUS] })).toBe("Mine");
-    // An evaluation with judges has no results of reviewers.
-    const judges = evaluationDetail({ results: [], judges: [judgeResult(OPUS.model)] });
-    expect(evaluations.modelsOf(judges)).toEqual([{ model: OPUS.model, effort: null }]);
+    const title = (kind: "reviews" | "judges", more = {}) =>
+      evaluations.titleOf({ name: "", kind, ...high, ...more });
+    // Nothing stands beside it to tell the effort from, so that is always there.
+    expect(title("reviews")).toBe("Claude Opus 5.6 (high)");
+    expect(title("judges", { effort: null })).toBe("Judge: Claude Opus 5.6");
+    expect(title("judges", { name: "Mine" })).toBe("Mine");
+  });
+
+  it("is in what an evaluation takes in, unless that is its title", () => {
+    const size = (name: string, repeats: number) =>
+      evaluations.sizeOf({ ...OPUS, name, cases: 12, repeats });
+    expect(size("Mine", 1)).toBe("Claude Opus 5.6 (low), 12 pull requests");
+    expect(size("", 3)).toBe("12 pull requests, 3 tries each");
   });
 });
 
-describe("what came out of an evaluation", () => {
-  const best = result(OPUS, { score: { value: 88.4, low: 80, high: 95 }, tokens: tokens(90_000) });
-
-  it("is one sentence that goes no further than the numbers", () => {
-    expect(conclusionOf([])).toBeNull();
-    expect(conclusionOf([result(OPUS, { score: null, reviews: 0 })])).toBeNull();
-    expect(conclusionOf([best])).toBe("Claude Opus 5.6 scores 88 of 100. It found 12 of 15 bugs.");
-    expect(conclusionOf([best, result(SONNET)])).toMatch(/^These are too few pull requests/);
-    expect(conclusionOf([best, result(SONNET, { behind: { by: 13.2, tied: false } })])).toBe(
-      "Claude Opus 5.6 reviews best. It is 13 points ahead of Claude Sonnet 5.6.",
-    );
-  });
+describe("what came out of evaluations", () => {
+  const best = result(OPUS, { score: { value: 88.4, low: 80, high: 95 } });
 
   it("does not call a model better that others beat on the pull requests they share", () => {
     // While an evaluation runs, one can have had the easier ones so far.
     const ahead = result(SONNET, { behind: { by: -4, tied: false } });
-    expect(conclusionOf([best, ahead])).toBe(
-      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed. The scores are not about the same ones, so they do not say which model is better.",
-    );
     expect(standingOf({ inUse: SONNET, results: [best, ahead] })).toBe(
       "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 scores higher, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed.",
     );
     expect(standingOf({ inUse: OPUS, results: [best, ahead] })).toBe(
       "Claude Opus 5.6 reviews real requests. It has the highest score, but Claude Sonnet 5.6 does better on the pull requests that both have reviewed.",
     );
-    expect(conclusionOf([best, result(SONNET, { behind: { by: 0.3, tied: false } })])).toBe(
-      "Claude Opus 5.6 reviews best. It is less than a point ahead of Claude Sonnet 5.6.",
-    );
-  });
-
-  it("goes by false alarms where there was no bug to find", () => {
-    const clean = (of: typeof OPUS, falseAlarms: number, more = {}) =>
-      result(of, { score: null, bugs: { count: 0, of: 0 }, falseAlarms, ...more });
-    const none = "None of the reviewed pull requests has a planted bug, so there is no score.";
-    expect(conclusionOf([clean(OPUS, 0), clean(SONNET, 0), clean(HAIKU, 1)])).toBe(
-      `${none} Claude Opus 5.6 and Claude Sonnet 5.6 raised no false alarms.`,
-    );
-    // One that came to no result raised none either.
-    const empty = clean(OPUS, 0, { reviews: 2, unfinished: 2 });
-    expect(conclusionOf([clean(HAIKU, 0.5), empty, clean(SONNET, 2)])).toBe(
-      `${none} Claude Haiku 5.5 raised the fewest false alarms.`,
-    );
-  });
-
-  it("names the one that uses the fewest tokens where the scores say nothing", () => {
-    const close = (of: typeof OPUS, input: number) =>
-      result(of, { behind: { by: 2, tied: true }, tokens: tokens(input) });
-    expect(conclusionOf([best, close(SONNET, 30_000), close(HAIKU, 45_000)])).toBe(
-      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 and Claude Haiku 5.5 are too close to tell apart on these pull requests. Of these, Claude Sonnet 5.6 uses the fewest tokens: 67% less.",
-    );
-    // A few percent are not worth a word.
-    expect(conclusionOf([best, close(SONNET, 85_000)])).toBe(
-      "Claude Opus 5.6 scores highest, but Claude Sonnet 5.6 is too close to tell apart on these pull requests.",
+    const barely = result(SONNET, { behind: { by: 0.3, tied: false } });
+    expect(standingOf({ inUse: SONNET, results: [best, barely] })).toBe(
+      "Claude Sonnet 5.6 reviews real requests. Claude Opus 5.6 is less than a point ahead of it.",
     );
   });
 
@@ -212,7 +175,7 @@ describe("what an evaluation will take", () => {
     // A judge has no effort, and says nothing about a reviewer.
     { model: OPUS.model, effort: null, caseId: "c", tokens: 7000, seconds: 5 },
   ];
-  const chosen = { models: [SONNET], cases: ["a", "b"], repeats: 1, atOnce: 1 };
+  const chosen = { contender: SONNET, cases: ["a", "b"], repeats: 1, atOnce: 1 };
 
   it("goes by what earlier reviews took", () => {
     expect(estimate(usual, chosen)).toEqual({ tokens: 60_000, milliseconds: 50_000, unknown: 0 });
@@ -227,28 +190,28 @@ describe("what an evaluation will take", () => {
 
   it("guesses from other models where this one was never tried", () => {
     // On the first it took 80 where the average is 60, so it takes a third more on the second.
-    const { tokens, unknown } = estimate(usual, { ...chosen, models: [OPUS] });
+    const { tokens, unknown } = estimate(usual, { ...chosen, contender: OPUS });
     expect(Math.round(tokens)).toBe(80_000 + Math.round((20_000 * 4) / 3));
     expect(unknown).toBe(0);
-    expect(estimate(usual, { ...chosen, models: [HAIKU], cases: ["b", "c"] })).toMatchObject({
+    expect(estimate(usual, { ...chosen, contender: HAIKU, cases: ["b", "c"] })).toMatchObject({
       tokens: 20_000,
       unknown: 1,
     });
   });
 
   it("goes by judges for judges", () => {
-    const judge = { ...chosen, models: [{ model: OPUS.model, effort: null }], cases: ["a", "c"] };
+    const judge = { ...chosen, contender: { model: OPUS.model, effort: null }, cases: ["a", "c"] };
     expect(estimate(usual, judge)).toEqual({ tokens: 7000, milliseconds: 5000, unknown: 1 });
     expect(estimate([], judge)).toEqual({ tokens: 0, milliseconds: 0, unknown: 2 });
-    expect(estimate(setup().usual, { ...chosen, models: [] })).toMatchObject({ unknown: 0 });
   });
 
   it("is how long the rest of it takes while it runs", () => {
-    const left = (more: Parameters<typeof result>[1]) =>
-      evaluations.leftOf(evaluationDetail({ results: [result(OPUS, more)] }), 4);
     const trials = { waiting: 6, running: 4, done: 3, failed: 0 };
-    expect(left({ trials, seconds: 30 })).toBe(60_000);
-    expect(left({ trials, seconds: 0 })).toBeNull();
+    const left = (seconds: number) =>
+      evaluations.leftOf(evaluationDetail({ trials, result: result(OPUS, { seconds }) }), 4);
+    expect(left(30)).toBe(60_000);
+    expect(left(0)).toBeNull();
+    expect(evaluations.leftOf(evaluationDetail({ trials, result: null }), 4)).toBeNull();
   });
 });
 

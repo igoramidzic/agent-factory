@@ -131,7 +131,7 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
       changes: null,
       evaluations: [
         { id: both.id, instructions: { reviewer: ["r1", "r2"], judge: ["j1"] } },
-        { id: old.id, models: [{ model: "small", effort: "low" }] },
+        { id: old.id, model: "small", effort: "low" },
       ],
     });
     expect(judge).toMatchObject({ changes: null, evaluations: { length: 2 } });
@@ -227,9 +227,12 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
     expect((await ask("/evaluations")).status).toBe(200);
   });
 
-  it("are of another version when they still have the name from before, and not empty", async () => {
+  it.each([
+    ["have the name from before", "ALTER TABLE evaluations RENAME TO experiments"],
+    ["have several models in one", "ALTER TABLE evaluations DROP COLUMN model"],
+  ])("are of another version when they still %s, and not empty", async (_, before) => {
     const { pool, ask } = await setup();
-    await pool.query("ALTER TABLE evaluations RENAME TO experiments");
+    await pool.query(before);
     for (const path of ["", "/models", "/report", "/setup"])
       expect([path, await ask(`/evaluations${path}`)]).toMatchObject([
         path,

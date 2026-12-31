@@ -74,10 +74,8 @@ const NEW = {
   judge: "test:large",
   repeats: 2,
   tokenLimit: null,
-  models: [
-    { model: "test:small", effort: "low" },
-    { model: "test:large", effort: "high" },
-  ],
+  model: "test:small",
+  effort: "low",
   cases: [FIRST.id, SECOND.id, CLEAN.id],
 };
 
@@ -127,24 +125,28 @@ describe.skipIf(!hasTestDatabase)("who runs the trials", () => {
 });
 
 describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
-  it("has a trial for each model, case and time, in an order that shows something early", async () => {
+  it("has a trial for each case and time, in an order that shows something early", async () => {
     const { ask, pool, trials, list } = await setup();
     await settingsRow(pool);
     const { status, body } = await ask("/evaluations", NEW);
     expect([status, body]).toEqual([201, { id: expect.any(String) as string }]);
     const all = await trials();
-    expect(all).toHaveLength(12);
-    // Each model gets each case once before any gets one again, and all get a case in a row.
-    expect(all.map(({ repeat }) => repeat)).toEqual([1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
-    expect(all.map(({ model }) => model)).toEqual(
-      Array.from({ length: 12 }, (_, index) => (index % 2 ? "test:large" : "test:small")),
-    );
-    for (const start of [0, 6]) {
-      const ids = all.slice(start, start + 6).map(({ case_id }) => case_id);
-      expect([ids[0], ids[2], ids[4]]).toEqual([ids[1], ids[3], ids[5]]);
-      expect(new Set(ids)).toEqual(new Set(NEW.cases));
-    }
-    expect(all[1]).toMatchObject({ effort: "high", status: "queued", attempts: 0 });
+    // It gets each case once before it gets one again.
+    expect(all.map(({ repeat }) => repeat)).toEqual([1, 1, 1, 2, 2, 2]);
+    for (const start of [0, 3])
+      expect(
+        all
+          .slice(start, start + 3)
+          .map(({ case_id }) => case_id)
+          .toSorted(),
+      ).toEqual(NEW.cases.toSorted());
+    for (const trial of all)
+      expect(trial).toMatchObject({
+        model: "test:small",
+        effort: "low",
+        status: "queued",
+        attempts: 0,
+      });
     expect(await list()).toMatchObject({
       total: 0,
       rows: [],
@@ -154,20 +156,23 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
           judge: "test:large",
           startedBy: "Ada",
           state: "running",
-          trials: { waiting: 12, running: 0, done: 0, failed: 0 },
+          trials: { waiting: 6, running: 0, done: 0, failed: 0 },
           used: 0,
           lastAt: null,
           cases: 3,
           repeats: 2,
           tokenLimit: null,
           stopped: null,
-          models: [{ model: "test:small", effort: "low", score: null }, { model: "test:large" }],
+          model: "test:small",
+          effort: "low",
+          score: null,
+          handles: null,
         },
       ],
     });
   });
 
-  it("tries models as judges on findings whose grade is known, each one once", async () => {
+  it("tries a model as a judge on findings whose grade is known", async () => {
     const { ask, pool, trials } = await setup();
     await settingsRow(pool);
     const judges = {
@@ -176,15 +181,12 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
       judge: null,
       repeats: 1,
       cases: [FIRST.id],
-      models: [...NEW.models, { model: "test:small", effort: "high" }],
     };
     expect((await ask("/evaluations", judges)).status).toBe(201);
-    expect(await trials()).toMatchObject([
-      { model: "test:small", effort: null },
-      { model: "test:large", effort: null },
-    ]);
-    const { rows } = await pool.query("SELECT kind,judge FROM evaluations");
-    expect(rows).toEqual([{ kind: "judges", judge: null }]);
+    // It always thinks as much.
+    expect(await trials()).toMatchObject([{ model: "test:small", effort: null }]);
+    const { rows } = await pool.query("SELECT kind,model,effort,judge FROM evaluations");
+    expect(rows).toEqual([{ kind: "judges", model: "test:small", effort: null, judge: null }]);
     // Nobody labelled findings for the changes that only differ in their size.
     expect(await ask("/evaluations", { ...judges, cases: [SMALL.id] })).toMatchObject({
       status: 409,
@@ -193,14 +195,14 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
 
   it.each([
     [{ cases: ["shop/gone"] }, 409, /not there any more/],
-    [{ models: [{ model: "test:other", effort: "low" }] }, 409, /test:other is not one/],
+    [{ model: "test:other" }, 409, /test:other is not one/],
     [{ judge: "test:other" }, 409, /test:other is not one/],
     [{ judge: null }, 409, /Choose a model that grades/],
     [{ cases: [] }, 400, /cases/],
-    [{ models: [] }, 400, /models/],
+    [{ model: "" }, 400, /model/],
     [{ repeats: 6 }, 400, /repeats/],
     [{ tokenLimit: 0 }, 400, /tokenLimit/],
-    [{ models: [{ model: "test:small", effort: "extreme" }] }, 400, /effort/],
+    [{ effort: "extreme" }, 400, /effort/],
   ])("is refused with %j", async (change, status, message) => {
     const { ask, pool, trials } = await setup();
     await settingsRow(pool);
@@ -237,6 +239,18 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     expect(mine.wake).not.toHaveBeenCalled();
   });
 
+  it("has it bring the tables up to date that are of an older version", async () => {
+    const mine = worker();
+    const { ask, pool } = await setup({ worker: mine });
+    await pool.query("ALTER TABLE evaluations DROP COLUMN model");
+    mine.prepare.mockImplementation(async () => {
+      await pool.query("ALTER TABLE evaluations ADD COLUMN model text NOT NULL");
+      return undefined;
+    });
+    expect((await ask("/evaluations", NEW)).status).toBe(201);
+    expect(mine.wake).toHaveBeenCalledOnce();
+  });
+
   it("goes before what was left when this app was closed", async () => {
     const mine = worker();
     const { ask, pool, list, detail } = await setup({ worker: mine });
@@ -262,21 +276,21 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
 });
 
 describe.skipIf(!hasTestDatabase)("an evaluation", () => {
-  it("tells how each model did, with each of its trials", async () => {
+  it("tells how its model did, with each of its trials", async () => {
     const { pool, detail } = await setup();
     await settingsRow(pool);
     const { id, trials } = await evaluationWith(
       pool,
       [
-        { model: "small", found: 1, others: [{}, { verdict: "unclear" }] },
-        { model: "large", found: 2, tokens: [3000, 0, 500] },
-        { model: "small", test: CLEAN, others: [{ verdict: "real" }] },
-        { model: "large", test: CLEAN, reason: "time" },
-        { model: "small", test: SMALL, found: SMALL.bugs.length },
-        { model: "large", test: SECOND, status: "failed", reason: "provider" },
-        { model: "small", test: SECOND, status: "running" },
+        { found: 1, others: [{}, { verdict: "unclear" }] },
+        { found: 2, repeat: 2, tokens: [3000, 0, 500] },
+        { test: CLEAN, others: [{ verdict: "real" }] },
+        { test: CLEAN, repeat: 2, reason: "time" },
+        { test: SMALL, found: SMALL.bugs.length },
+        { test: SECOND, status: "failed", reason: "provider" },
+        { test: SECOND, repeat: 2, status: "running" },
         // Its process went away.
-        { model: "large", test: BIG, status: "running", lease: -1 },
+        { test: BIG, status: "running", lease: -1 },
       ],
       { token_limit: 90_000 },
     );
@@ -285,23 +299,23 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       state: "running",
       trials: { waiting: 1, running: 1, done: 5, failed: 1 },
       tokenLimit: 90_000,
-      judges: [],
+      model: "small",
+      effort: "low",
+      judged: null,
       misjudged: [],
       // Four with 1,000 and 100, one with 3,000 and 500, and the judge of each.
       used: 4 * 1100 + 3500 + 5 * 55,
       judgeTokens: { input: 250, cached: 100, output: 25 },
-      results: [
-        { model: "large", bugs: { count: 2 }, unfinished: 1, clean: { of: 0 }, falseAlarms: 0 },
-        {
-          model: "small",
-          bugs: { count: 1 },
-          real: 1,
-          unclear: 1,
-          clean: { count: 1, of: 1 },
-          falseAlarms: 0.5,
-          sizes: [{ step: 0, reviews: 1 }],
-        },
-      ],
+      result: {
+        bugs: { count: 3, of: 2 * FIRST.bugs.length },
+        reviews: 4,
+        unfinished: 1,
+        real: 1,
+        unclear: 1,
+        clean: { count: 1, of: 1 },
+        falseAlarms: 0.25,
+        sizes: [{ step: 0, reviews: 1 }],
+      },
     });
     // Those that only differ in their size are last.
     expect(evaluation.cases.slice(-2)).toEqual([
@@ -319,8 +333,6 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     expect(evaluation.cells).toHaveLength(8);
     expect(evaluation.cells[0]).toEqual({
       id: trials[0],
-      model: "small",
-      effort: "low",
       caseId: FIRST.id,
       repeat: 1,
       status: "done",
@@ -348,7 +360,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     );
   });
 
-  it("with judges tells how far each can be trusted", async () => {
+  it("with a judge tells how far it can be trusted", async () => {
     const { pool, detail, list } = await setup();
     const bug = FIRST.bugs[0]!.id;
     const right = { known: { bug, because: null }, verdict: "found" as const, bugs: [bug] };
@@ -356,10 +368,8 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     const { id } = await evaluationWith(
       pool,
       [
-        { model: "small", effort: null, others: [right, { ...wrong, verdict: "real" }] },
-        { model: "large", effort: null, others: [right, wrong] },
+        { effort: null, others: [right, { ...wrong, verdict: "real" }] },
         {
-          model: "small",
           effort: null,
           test: SECOND,
           tokens: [500, 100, 50],
@@ -374,29 +384,28 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     );
     const evaluation = await detail(id);
     expect(evaluation).toMatchObject({
-      results: [],
-      judges: [
-        { model: "large", done: 1, right: { count: 1, of: 1 }, wrong: { count: 1, of: 1 } },
-        {
-          model: "small",
-          done: 2,
-          right: { count: 1, of: 3 },
-          wrong: { count: 0, of: 1 },
-          unclear: 1,
-          seconds: 40,
-          tokens: { input: 1500, cached: 500, output: 150 },
-        },
-      ],
+      result: null,
+      judged: {
+        model: "small",
+        done: 2,
+        right: { count: 1, of: 3 },
+        wrong: { count: 0, of: 1 },
+        unclear: 1,
+        seconds: 40,
+        tokens: { input: 1500, cached: 500, output: 150 },
+      },
     });
     expect(evaluation.misjudged.map(({ title, verdict }) => [title, verdict]).sort()).toEqual([
       ["Mixed up", "found"],
       ["Something", "real"],
       ["Unsure", "unclear"],
     ]);
-    expect((await list()).rows[0]!.models).toEqual([
-      { model: "large", effort: null, score: 100, tied: false, handles: null },
-      { model: "small", effort: null, score: 25, tied: false, handles: null },
-    ]);
+    expect((await list()).rows[0]).toMatchObject({
+      model: "small",
+      effort: null,
+      score: 25,
+      handles: null,
+    });
   });
 
   it("holds it against a judge when it comes to no result", async () => {
@@ -411,8 +420,8 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       ],
       { kind: "judges", judge: null },
     );
-    const { judges, misjudged } = await detail(id);
-    expect(judges).toMatchObject([{ done: 2, unfinished: 1, right: { count: 1, of: 2 } }]);
+    const { judged, misjudged } = await detail(id);
+    expect(judged).toMatchObject({ done: 2, unfinished: 1, right: { count: 1, of: 2 } });
     // It said nothing of them that somebody could read.
     expect(misjudged).toEqual([]);
   });
@@ -566,9 +575,10 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
         },
       ],
     });
-    expect((await detail(before.evaluation)).results).toMatchObject([
-      { bugs: { count: 2 }, falseAlarms: 0 },
-    ]);
+    expect((await detail(before.evaluation)).result).toMatchObject({
+      bugs: { count: 2 },
+      falseAlarms: 0,
+    });
     // The other way round: the judge took it for a bug.
     await rule({ verdict: "false" }, findings[0]);
     expect(await trial()).toMatchObject({ found: [second!.id], verdicts: { found: 1, false: 1 } });

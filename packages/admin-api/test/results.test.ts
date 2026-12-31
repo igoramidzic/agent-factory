@@ -134,27 +134,21 @@ describe("the order of the models", () => {
     );
   });
 
-  it("has those last that had only a few of the cases, when they come from several evaluations", () => {
+  it("has those last that had only a few of the cases", () => {
     const trials = [
       ...tries("weak", () => ["a"]),
       ...tries("strong", () => ["a", "b"]).slice(0, 6),
       ...tries("middle", (index) => (index % 2 ? ["a", "b"] : ["a"])),
       ...tries("nearly", () => ["a", "b"]).slice(0, 7),
     ];
-    const order = (several: boolean) =>
-      resultsOf(trials, { several }).map(({ model, partly }) => [model, partly]);
-    expect(order(true)).toEqual([
+    expect(resultsOf(trials).map(({ model, partly }) => [model, partly])).toEqual([
       ["nearly", false],
       ["middle", false],
       ["weak", false],
       ["strong", true],
     ]);
-    expect(order(false).map(([model]) => model)).toEqual(["strong", "nearly", "middle", "weak"]);
     // It is still compared, on what it did have.
-    const strong = resultsOf(
-      trials.filter(({ model }) => model !== "nearly"),
-      { several: true },
-    );
+    const strong = resultsOf(trials.filter(({ model }) => model !== "nearly"));
     expect(strong.at(-1)).toMatchObject({ model: "strong", behind: { tied: true } });
     expect(strong.at(-1)!.behind!.by).toBeLessThan(0);
   });

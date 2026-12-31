@@ -61,6 +61,8 @@ export const to = {
   evaluation: (id: string) => `/reviews/evaluations/${id}`,
   trial: (id: string) => `/reviews/evaluations/trial/${id}`,
   report: list("/reviews/evaluations/report"),
+  /** Of two evaluations, `of` beside `with`. */
+  compare: list("/reviews/evaluations/compare"),
   models: "/reviews/evaluations/models",
   instructions: list("/reviews/evaluations/instructions"),
   instructionsVersion: (version: string, against?: string) =>

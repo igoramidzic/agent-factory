@@ -49,19 +49,22 @@ export interface TrialRow {
   served?: string[];
 }
 
-/** Adds an evaluation with these trials, and answers with the IDs of both. */
+/** Adds an evaluation with these trials, which is about the model of the first one. */
 export async function evaluationWith(
   pool: pg.Pool,
   trials: TrialRow[],
   more: Record<string, unknown> & { created?: number } = {},
 ) {
   const { created = -60, ...columns } = more;
+  const { model = "small", effort = "low" } = trials[0] ?? {};
   const id = randomUUID();
   await insert(pool, "evaluations", [
     {
       id,
       name: "Which one?",
       kind: "reviews",
+      model,
+      effort,
       judge: "judge",
       started_by: "Ada",
       created_at: at(created),

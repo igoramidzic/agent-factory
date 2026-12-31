@@ -8,13 +8,13 @@ import {
 } from "lucide-react";
 import { Fragment } from "react";
 import { Link } from "react-router";
-import type { Contender, EvaluationCase, TrialCell } from "@af/admin-api";
+import type { EvaluationCase, TrialCell } from "@af/admin-api";
 import { LINK } from "@/components/code";
 import { shadeOf } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, grouped, namesOf } from "@/lib/evaluations";
+import { grouped } from "@/lib/evaluations";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -22,24 +22,20 @@ import { reasonWords } from "@/lib/words";
 
 type Trial = Json<TrialCell>;
 
-/** Each pull request with each model. Each square is one try, and leads to what the model said. */
+/** Each pull request. Each square is one try, and leads to what the model said. */
 export function Matrix({
   title,
   description,
-  models,
   cases,
   cells,
 }: {
   title: string;
   description?: string;
-  /** In the order of the ranking. */
-  models: Contender[];
   cases: Json<EvaluationCase>[];
   cells: Trial[];
 }) {
-  const name = namesOf(models);
   const several = new Set(cases.map(({ codebase }) => codebase)).size > 1;
-  const tries = grouped(cells, (cell) => `${cell.caseId} ${contenderKey(cell)}`);
+  const tries = grouped(cells, ({ caseId }) => caseId);
   return (
     <Section
       title={title}
@@ -72,14 +68,7 @@ export function Matrix({
           <Head>
             <Row>
               <Column>Pull request</Column>
-              {models.map((model) => (
-                <Column
-                  key={contenderKey(model)}
-                  className="max-w-36 whitespace-normal [overflow-wrap:anywhere]"
-                >
-                  {name(model)}
-                </Column>
-              ))}
+              <Column>{cells.some(({ repeat }) => repeat > 1) ? "Tries" : "Result"}</Column>
             </Row>
           </Head>
           <Body>
@@ -89,7 +78,7 @@ export function Matrix({
                   <Row className="bg-muted/50 hover:bg-muted/50">
                     <th
                       scope="rowgroup"
-                      colSpan={models.length + 1}
+                      colSpan={2}
                       className="px-4 py-2 font-normal text-muted-foreground"
                     >
                       {test.codebase}
@@ -107,15 +96,13 @@ export function Matrix({
                       {test.changed && ", since changed"}
                     </p>
                   </Cell>
-                  {models.map((model) => (
-                    <Cell key={contenderKey(model)}>
-                      <span className="flex flex-wrap gap-1">
-                        {tries.get(`${test.id} ${contenderKey(model)}`)?.map((cell) => (
-                          <Try key={cell.id} trial={cell} name={name(cell)} bugs={test.bugs} />
-                        ))}
-                      </span>
-                    </Cell>
-                  ))}
+                  <Cell>
+                    <span className="flex flex-wrap gap-1">
+                      {tries.get(test.id)?.map((cell) => (
+                        <Try key={cell.id} trial={cell} bugs={test.bugs} />
+                      ))}
+                    </span>
+                  </Cell>
                 </Row>
               </Fragment>
             ))}
@@ -146,9 +133,9 @@ function sentenceOf({ status, reason, found, verdicts }: Trial, bugs: number): s
   ].join(", ");
 }
 
-function Try({ trial, name, bugs }: { trial: Trial; name: string; bugs: number }) {
+function Try({ trial, bugs }: { trial: Trial; bugs: number }) {
   const { id, status, reason, found, verdicts, repeat } = trial;
-  const sentence = `${name}, try ${repeat}: ${sentenceOf(trial, bugs)}`;
+  const sentence = `Try ${repeat}: ${sentenceOf(trial, bugs)}`;
   const other = ICONS[status];
   return (
     <Link

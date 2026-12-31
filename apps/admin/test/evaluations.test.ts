@@ -151,7 +151,8 @@ describe.skipIf(!hasTestDatabase)("evaluations on one machine", () => {
       judge: "anthropic:two",
       repeats: 1,
       tokenLimit: null,
-      models: [{ model: "anthropic:one", effort: "low" }],
+      model: "anthropic:one",
+      effort: "low",
       cases: [reviewCases()[0]!.id],
     });
     expect([status, body]).toMatchObject([201, {}]);
@@ -178,7 +179,7 @@ describe.skipIf(!hasTestDatabase)("evaluations on one machine", () => {
     expect((await admin.ask(`/evaluations/${id}/continue`, { tokenLimit: null })).status).toBe(200);
     expect(await runner()).toMatchObject({ works: true, state: "ready", said: [] });
     expect((await admin.get<EvaluationList>("/evaluations")).active).toMatchObject([
-      { id, state: "running", models: [{ model: "anthropic:one", score: null }] },
+      { id, state: "running", model: "anthropic:one", score: null },
     ]);
   }, 90_000);
 });

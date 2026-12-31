@@ -4,7 +4,7 @@ import { modelName } from "@af/core/model-name";
 import { Model } from "@/components/chat-bits";
 import { cardGrid, OptionCard } from "@/components/option-cards";
 import type { Json } from "@/lib/api";
-import { contenderKey, shortName } from "@/lib/evaluations";
+import { shortName } from "@/lib/evaluations";
 
 type Effort = NonNullable<Contender["effort"]>;
 
@@ -19,84 +19,63 @@ const usualEffort = ({ inUse, efforts }: Json<Setup>): Effort =>
 /** The models as cards. Whoever is chosen also says how much it thinks. */
 export function ModelChoice({
   label,
-  mode,
+  judging,
   setup,
   chosen,
   onChange,
 }: {
   /** For a screen reader. */
   label: string;
-  /** `one`: only one of them, with one effort. A judge has no effort to choose. */
-  mode: "one" | "compare" | "judges";
+  /** It is tried as a judge, which has no effort to choose. */
+  judging: boolean;
   setup: Json<Setup>;
-  chosen: Contender[];
-  onChange: (chosen: Contender[]) => void;
+  chosen: Contender | null;
+  onChange: (chosen: Contender) => void;
 }) {
   const id = useId();
   const { models, efforts, inUse } = setup;
-  const one = mode === "one";
-  const judging = mode === "judges";
-  const has = new Set(chosen.map(contenderKey));
-  /** In the order of the list, whatever was clicked first. */
-  const all = models.flatMap((model) =>
-    (judging ? [null] : efforts).map((effort) => ({ model, effort })),
-  );
-  const change = (changed: Contender[], on: boolean) => {
-    const keys = new Set(changed.map(contenderKey));
-    onChange(
-      all.filter((each) =>
-        keys.has(contenderKey(each)) ? on : !one && has.has(contenderKey(each)),
-      ),
-    );
-  };
+  // Somebody who changes the model in between keeps the effort.
+  const effort = judging ? null : (chosen?.effort ?? usualEffort(setup));
   return (
-    <div role={one ? "radiogroup" : "group"} aria-label={label} className={cardGrid(models.length)}>
-      {models.map((model) => {
-        const mine = chosen.filter((each) => each.model === model);
-        // Somebody who changes the model in between keeps the effort.
-        const effort = judging ? null : (one && chosen[0]?.effort) || usualEffort(setup);
-        return (
-          <OptionCard
-            key={model}
-            type={one ? "radio" : "checkbox"}
-            name={id}
-            label={<Model model={model} />}
-            text={[providerOf(model), mode === "compare" && inUse?.model === model && "in use"]
-              .filter(Boolean)
-              .join(", ")}
-            checked={mine.length > 0}
-            onChange={(on) => (on ? change([{ model, effort }], true) : change(mine, false))}
-          >
-            {!judging && mine.length > 0 && (
-              <div
-                role="group"
-                aria-label={`Effort of ${modelName(model)}`}
-                className="mx-4 mb-4 grid auto-cols-fr grid-flow-col bg-muted p-[3px]"
-              >
-                {efforts.map((effort) => {
-                  const on = has.has(contenderKey({ model, effort }));
-                  return (
-                    <button
-                      key={effort}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => change([{ model, effort }], one || !on)}
-                      className="h-6.5 px-1 font-medium text-foreground/60 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-input/60"
-                    >
-                      {capital(effort)}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </OptionCard>
-        );
-      })}
+    <div role="radiogroup" aria-label={label} className={cardGrid(models.length)}>
+      {models.map((model) => (
+        <OptionCard
+          key={model}
+          type="radio"
+          name={id}
+          label={<Model model={model} />}
+          text={[providerOf(model), !judging && inUse?.model === model && "in use"]
+            .filter(Boolean)
+            .join(", ")}
+          checked={chosen?.model === model}
+          onChange={() => onChange({ model, effort })}
+        >
+          {!judging && chosen?.model === model && (
+            <div
+              role="group"
+              aria-label={`Effort of ${modelName(model)}`}
+              className="mx-4 mb-4 grid auto-cols-fr grid-flow-col bg-muted p-[3px]"
+            >
+              {efforts.map((effort) => (
+                <button
+                  key={effort}
+                  type="button"
+                  aria-pressed={effort === chosen.effort}
+                  onClick={() => onChange({ model, effort })}
+                  className="h-6.5 px-1 font-medium text-foreground/60 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-input/60"
+                >
+                  {capital(effort)}
+                </button>
+              ))}
+            </div>
+          )}
+        </OptionCard>
+      ))}
     </div>
   );
 }
 
-/** Who grades what the models find, as cards like theirs. */
+/** Who grades what the model finds, as cards like theirs. */
 export function JudgeChoice({
   label,
   setup,

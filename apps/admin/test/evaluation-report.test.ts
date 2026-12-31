@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Contender, Report } from "@af/admin-api";
+import type { Report } from "@af/admin-api";
 import type { Json } from "../src/web/lib/api";
+import { markdownOf } from "../src/web/lib/document";
 import { versionNames } from "../src/web/lib/instructions";
 import * as words from "../src/web/lib/report";
-import type { ReportPart } from "../src/web/lib/report";
+import { briefsOf, under } from "./documents";
 import {
   group,
-  HAIKU,
   judgeResult,
   OPUS,
   report,
@@ -19,367 +19,118 @@ import {
 } from "./evaluation-answers";
 
 type Data = Json<Report>;
-type Check = Data["release"]["checks"][number];
 
 const nameOf = versionNames(versions);
-const documentOf = (report: Data) => words.documentOf(report, nameOf);
+const documentOf = (more: Partial<Data> = {}) => words.documentOf(report(more), nameOf);
+const section = (title: string, more: Partial<Data> = {}) => under(documentOf(more), title)!;
+const { missed, judge } = report();
 
-const { release, choice, missed, judge } = report();
-const released = (more: Partial<Data["release"]>, rest: Partial<Data> = {}) =>
-  documentOf(report({ release: { ...release, ...more }, ...rest })).decisions[0]!;
-const chosen = (more: Partial<Data["choice"]>, rest: Partial<Data> = {}) =>
-  documentOf(report({ choice: { ...choice, ...more }, ...rest })).decisions[1]!;
-const check = (of: Partial<Check> & Pick<Check, "measure">): Check => ({
-  ...release.checks.find(({ measure }) => measure === of.measure)!,
-  ...of,
-});
+describe("how well a model reviews", () => {
+  const quality = (more: Partial<Data> = {}) => documentOf(more).decisions[0]!;
 
-/** All that a section says, a line for each sentence, list item and row. */
-const linesOf = (parts: ReportPart[]) =>
-  parts.flatMap((part) => {
-    if ("text" in part) return [part.text];
-    if ("list" in part) return part.list;
-    const { columns, rows } = part.table;
-    return [
-      columns.map(({ label }) => label),
-      ...rows.map((cells) => cells.map((cell) => (typeof cell === "string" ? cell : cell.text))),
-    ].map((cells) => cells.join(" | "));
-  });
-const sectionsOf = ({ summary, details }: ReturnType<typeof documentOf>) => [
-  ...summary,
-  ...details.flatMap(({ sections }) => sections),
-];
-const section = (title: string, more: Partial<Data> = {}) => {
-  return linesOf(sectionsOf(documentOf(report(more))).find((one) => one.title === title)!.parts);
-};
-
-describe("whether a version can be released", () => {
-  it("is yes, with what that was measured on", () => {
-    expect(released({})).toEqual({
-      question: "Can this version be released?",
-      answer: "Ready",
-      tone: "good",
+  it("is the bugs that it finds, with what else counts", () => {
+    expect(quality()).toEqual({
+      question: "How well does it review?",
+      answer: "It finds 91% of the bugs",
       text: [
-        "It reaches every target.",
-        "Compared with the instructions of 20 Dec 2026, on 10 pull requests that both reviewed with Claude Sonnet 5.6.",
+        "It raises 2 false alarms in 10 reviews.",
+        "Its score is 80 of 100. On other pull requests like these, it would mostly lie between 70 and 90.",
       ],
     });
   });
 
-  it("is no, with every target that it misses", () => {
-    const lost = [{ caseId: "shop/a", bug: missed[0]!.bug, tries: 3, sure: true }];
-    const { answer, text } = released({
-      verdict: "not_ready",
-      lost: [...lost, ...lost, { ...lost[0]!, sure: false }],
-      checks: [
-        check({ measure: "bugs", next: 71, state: "missed" }),
-        check({ measure: "falseAlarms", next: 5, state: "missed" }),
-        check({ measure: "failed", next: 6.7, state: "missed" }),
-        check({ measure: "tokens", next: 60_000, state: "missed" }),
+  it("says what is not there yet, and what came to nothing", () => {
+    const { text } = quality({
+      evaluation: reported({ state: "running" }),
+      result: result(SONNET, { unfinished: 2 }),
+    });
+    expect(text[0]).toBe("Not all reviews are there yet.");
+    expect(text.at(-1)).toBe("2 reviews of 10 came to no result.");
+  });
+
+  it("goes by false alarms where there was no bug to find", () => {
+    const { answer, text } = quality({
+      result: result(SONNET, { score: null, bugs: share(0, 0) }),
+    });
+    expect(answer).toBe("It raises 2 false alarms in 10 reviews");
+    expect(text).toEqual(["None of these pull requests has a planted bug, so there is no score."]);
+  });
+
+  it("cannot be said of ever larger changes, but what it can handle is on the first page", () => {
+    const grown = result(SONNET, {
+      reviews: 0,
+      score: null,
+      handles: { lines: 1190, all: false },
+      sizes: [size(0, 170, 14), size(8, 3980, 3)],
+    });
+    expect(quality({ result: grown })).toMatchObject({ answer: "Cannot be said", tone: "quiet" });
+    const document = documentOf({ result: grown });
+    expect(document.summary.map(({ title }) => title)).toEqual(["How big a change it can handle"]);
+    expect(section("How big a change it can handle", { result: grown })).toEqual([
+      "The same bugs each time, in a change that gets larger.",
+      " | It can handle | Found in the smallest | In the largest",
+      "Claude Sonnet 5.6 (low) | up to 1,200 lines | 88% (14 of 16) in 170 lines | 19% (3 of 16) in 3,980 lines",
+    ]);
+    // Beside a score it is only a detail, and a line among the numbers.
+    const both = documentOf({ result: { ...grown, reviews: 10, score: result(SONNET).score } });
+    expect(both.summary.map(({ title }) => title)).not.toContain("How big a change it can handle");
+    expect(under(both, "How big a change it can handle")).toHaveLength(3);
+    expect(under(both, "The numbers")).toContain(
+      "How big a change it can handle | Up to about 1,200 lines",
+    );
+  });
+
+  it("has each number in a line", () => {
+    expect(section("The numbers")).toEqual([
+      " | Result",
+      "Score | 80 (70 to 90)",
+      "Bugs found | 91% (41 of 45)",
+      "False alarms in 10 reviews | 2",
+      "Pull requests without a bug, and no false alarm | 100% (2 of 2)",
+      "Reviews that failed | 0%",
+      "Tokens for a review | 32K",
+      "Time for a review | 24 s",
+    ]);
+  });
+});
+
+describe("whether the grades can be trusted", () => {
+  const grades = (more: Partial<Data["judge"]>) =>
+    documentOf({ judge: { ...judge, ...more } }).decisions[1]!;
+  const nobody = { size: 20, of: 0, count: 0 };
+
+  it("goes by people first, then by what is known, and warns of neither", () => {
+    expect(grades({})).toEqual({
+      question: "Can the grades be trusted?",
+      answer: "People agreed with 9 of 10 grades",
+      text: [
+        "Claude Opus 5.6 graded the findings.",
+        "It gave 98% of the grades that were known before.",
       ],
     });
-    expect(answer).toBe("Not ready");
-    expect(text).toEqual([
-      "It never found 2 serious bugs that the current version finds every time.",
-      "It finds fewer bugs: 71%, and the current version 89%.",
-      "It raises more false alarms: 5 in 10 reviews, and the current version 2.4.",
-      "More of its reviews fail than should: 6.7%, and the target is 2%.",
-      "It uses more tokens: 60K for a review, and the current version 31K. The target is 34.1K.",
-      expect.stringMatching(/^Compared with the instructions of 20 Dec/),
-    ]);
-  });
-
-  it("is open where it can be chance, with what would settle it", () => {
-    const close = {
-      verdict: "close" as const,
-      checks: [check({ measure: "bugs", next: 86.7, state: "close" })],
-    };
-    const after = (next: number, current: number) => {
-      const { answer, text } = released(close, {
-        next: reported({ repeats: next }),
-        current: reported({
-          instructions: { reviewer: ["r1"], judge: ["j1"] },
-          repeats: current,
-        }),
-      });
-      expect(answer).toBe("Too close to tell");
-      expect(text[0]).toBe("It finds fewer bugs: 87%, and the current version 89%.");
-      return text.at(-1);
-    };
-    expect(after(1, 3)).toMatch(/three tries for each pull request\. Here each got one try\.$/);
-    expect(after(3, 2)).toMatch(/three tries for each pull request\. Here one of them got two\.$/);
-    expect(after(3, 3)).toBe("To find out, run both again with more tries or more pull requests.");
-    const lost = [{ caseId: "shop/a", bug: missed[0]!.bug, tries: 1, sure: false }];
-    expect(released({ ...close, checks: [], lost }).text[0]).toBe(
-      "It missed 1 serious bug that the current version found.",
-    );
-  });
-
-  it("cannot be said without something to go by", () => {
-    const reasons = ["running", "no_current", "mixed", "no_model", "judge", "gaps", "few"] as const;
-    const why = reasons.map((unknown) => {
-      const { answer, tone, text } = released({ verdict: "unknown", unknown });
-      expect([answer, tone]).toEqual(["Cannot be said", "quiet"]);
-      return text.join(" ");
-    });
-    expect(new Set(why).size).toBe(reasons.length);
-    expect(why.every((text) => text.endsWith("."))).toBe(true);
-  });
-
-  it("says when the two versions are the same one", () => {
-    const { text } = released({}, { current: reported() });
-    expect(text.at(-1)).toBe(
-      "Both evaluations ran with the same instructions, so they compare a version with itself.",
-    );
-  });
-
-  it("never shows two numbers that differ as the same", () => {
-    const row = (one: Check) =>
-      section("The two versions", { release: { ...release, checks: [one] } }).at(-1);
-    const found = (current: number, next: number) =>
-      row(check({ measure: "bugs", current, next, target: current }));
-    expect(found(88.9, 89.1)).toBe("Bugs found | 88.9% | 89.1% | At least 88.9% | Reached");
-    expect(found(88.9, 88.9)).toBe("Bugs found | 89% | 89% | At least 89% | Reached");
-    expect(row(check({ measure: "tokens", target: null, state: null }))).toBe(
-      "Tokens for a review | 31K | 32K | – | No target",
-    );
-  });
-});
-
-describe("which model should review", () => {
-  const results = [
-    result(OPUS, { tokens: { input: 90_000, cached: 0, output: 10_000 } }),
-    result(SONNET, { tokens: { input: 40_000, cached: 0, output: 5000 } }),
-    result(HAIKU, { tokens: { input: 20_000, cached: 0, output: 5000 } }),
-  ];
-  const next = reported({ models: [OPUS, SONNET, HAIKU] });
-  const say = (more: Partial<Data["choice"]>) => {
-    const { answer, text } = chosen(more, { results, next });
-    return [answer, ...text];
-  };
-
-  it("is the one in use, if it is the best or uses the fewest tokens of the best", () => {
-    expect(say({ verdict: "keep", why: "best", level: [SONNET] })).toEqual([
-      "Keep Claude Sonnet 5.6",
-      "It reviews clearly better than all others that were tried.",
-    ]);
-    expect(say({ verdict: "keep", why: "frugal", level: [OPUS, SONNET] })).toEqual([
-      "Keep Claude Sonnet 5.6",
-      "Nothing tells it apart from Claude Opus 5.6 in how well it reviews.",
-      "No other model as good as this uses much fewer tokens.",
-    ]);
-  });
-
-  it("is another one, with what the switch brings", () => {
-    expect(say({ verdict: "switch", why: "best", model: OPUS, level: [OPUS] })).toEqual([
-      "Switch to Claude Opus 5.6",
-      "It reviews clearly better than all others that were tried.",
-      "Claude Sonnet 5.6, which is in use now, does worse.",
-    ]);
-    const level = [OPUS, SONNET, HAIKU];
-    expect(say({ verdict: "switch", why: "frugal", model: HAIKU, level })).toEqual([
-      "Switch to Claude Haiku 5.5",
-      "Nothing tells it apart from Claude Opus 5.6 and Claude Sonnet 5.6 in how well it reviews.",
-      "It uses 75% fewer tokens than Claude Opus 5.6.",
-    ]);
-  });
-
-  it("says so if nobody knows how the one in use would do", () => {
-    const other: Contender = { model: "google:gemini-4-hydrogen", effort: "medium" };
-    const use = (inUse: Contender | null) =>
-      say({ verdict: "use", why: "best", model: OPUS, level: [OPUS], inUse }).at(-1);
-    expect(use(other)).toBe("Gemini 4 Hydrogen is in use now and was not tried.");
-    expect(use(null)).toBe("Auto review has not said which model it uses now.");
-  });
-
-  it("cannot be said without something to compare", () => {
-    for (const why of ["running", "alone", "sizes", "unscored", "few", "mixed"] as const) {
-      const [answer, text] = say({ verdict: "unknown", why, model: null });
-      expect(answer).toBe("Cannot be said");
-      expect(text).toMatch(/\.$/);
-    }
-    // The other model of two is not "all others".
-    expect(chosen({ verdict: "keep", why: "best", level: [SONNET] }).text[0]).toBe(
-      "It reviews clearly better than the other one.",
-    );
-  });
-});
-
-describe("the bugs that it missed", () => {
-  const SERIOUS = "The most serious bugs that it missed";
-  const many = Array.from({ length: 5 }, (_, index) => ({
-    ...missed[0]!,
-    bug: { ...missed[0]!.bug, title: `Bug ${index}` },
-    foundByOthers: index === 0,
-  }));
-
-  it("are on the first page, the gravest three of them", () => {
-    expect(section(SERIOUS, { missed: many })).toEqual([
-      "Claude Sonnet 5.6 never found 5 bugs. These are the gravest.",
-      "Severity | Bug | Pull request | Found by another review",
-      "High | Bug 0 | Add the tax | Yes",
-      "High | Bug 1 | Add the tax | No",
-      "High | Bug 2 | Add the tax | No",
-    ]);
-    expect(section("All bugs that it missed", { missed: many })).toHaveLength(7);
-    // Without another version it is another model that found one.
-    expect(section(SERIOUS, { missed: many.slice(0, 2), pair: null }).slice(0, 2)).toEqual([
-      "Claude Sonnet 5.6 never found these.",
-      "Severity | Bug | Pull request | Found by another model",
-    ]);
-  });
-
-  it("can be none", () => {
-    expect(section("Bugs that it missed", { missed: [] })).toEqual([
-      "Claude Sonnet 5.6 found every planted bug at least once.",
-    ]);
-  });
-});
-
-describe("the first report of all", () => {
-  const alone = documentOf(
-    report({
-      current: null,
-      pair: null,
-      changes: null,
-      next: reported({ repeats: 1 }),
-      release: { ...release, verdict: "unknown", unknown: "no_current", checks: [] },
-    }),
-  );
-
-  it("is about the models, for there is no other version", () => {
-    expect(alone.title).toBe("Auto review report: instructions of 28 Dec 2026");
-    expect(alone.about).toBe(
-      "Evaluation “Which one?” of 28 Dec 2026. 2 models on 10 pull requests whose bugs are known.",
-    );
-    expect(alone.decisions[0]!.answer).toBe("Cannot be said");
-    expect(alone.summary[0]!.title).toBe("The models");
-    expect(linesOf(alone.summary[0]!.parts)).toEqual([
-      "Model | Score | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review | Time for a review",
-      expect.stringMatching(
-        /^Claude Opus 5\.6 \| \d+ \| 96% \(43 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
-      ),
-      expect.stringMatching(
-        /^Claude Sonnet 5\.6 \| \d+ \| 91% \(41 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
-      ),
-    ]);
-    const titles = sectionsOf(alone).map(({ title }) => title);
-    expect(titles).not.toContain("What changed in the instructions");
-    // They are compared above, and nowhere again.
-    expect(titles).not.toContain("How the models compare");
-    const settings = sectionsOf(alone).at(-1)!;
-    expect(linesOf(settings.parts).slice(0, 4)).toEqual([
-      " | This version",
-      "Evaluation | Which one?",
-      "Instructions of the reviewer | 28 Dec 2026 `r2`",
-      "Instructions of the judge | 20 Dec 2026 `j1`",
-    ]);
-  });
-
-  it("warns that one try only shows large differences", () => {
-    const sure = sectionsOf(alone).find(({ title }) => title === "What can be chance")!;
-    expect(linesOf(sure.parts)[0]).toBe(
-      "Each model reviewed each pull request once. A model does not say the same twice, so one try only shows large differences.",
-    );
-  });
-
-  it("says little while nothing has a result", () => {
-    const nothing = documentOf(
-      report({
-        ...report(),
-        current: null,
-        pair: null,
-        subject: null,
-        release: { ...release, verdict: "unknown", unknown: "running", checks: [] },
-        choice: { ...choice, verdict: "unknown", why: "running", model: null },
-        results: [result(OPUS, { reviews: 0, score: null })],
-        missed: [],
-        judge: {
-          model: null,
-          contestant: false,
-          tested: null,
-          sample: { size: 0, of: 0, count: 0 },
-        },
-      }),
-    );
-    expect(nothing.summary).toEqual([]);
-    const trust = sectionsOf(nothing).find(({ title }) => title === "Who graded the findings")!;
-    expect(linesOf(trust.parts)).toEqual(["No finding has a grade yet."]);
-    expect(trust.link).toBeUndefined();
-  });
-});
-
-describe("the details", () => {
-  it("compare the kinds of pull requests and of bugs with the current version", () => {
-    const now = result(SONNET, {
-      groups: [
-        group("standard", { bugs: share(14, 15) }),
-        group("large", { bugs: share(0, 0), cases: 1, falseAlarms: 1 }),
+    expect(grades({ sample: nobody })).toMatchObject({
+      answer: "It is right about 98% of known grades",
+      text: [
+        "Claude Opus 5.6 graded the findings.",
+        "Nobody has checked the grades of this evaluation by hand yet.",
       ],
     });
-    const before = result(SONNET, { groups: [group("standard")] });
-    const pair = { current: before, next: now };
-    expect(section("By kind of pull request", { pair })).toEqual([
-      "Reviews with Claude Sonnet 5.6, on the 10 pull requests that both versions have reviewed.",
-      "Kind | Pull requests | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review",
-      "Standard | 10 | 93%, was 80% | 2 | 0% | 32K",
-      "Large | 1 | – | 10 | 0% | 32K",
-    ]);
-    const bugs = section("By type of bug", { pair });
-    expect(bugs[1]).toBe(" | Type | Current version | New version");
-    expect(bugs[2]).toMatch(
-      /^How grave it is \| .+ \| \d+% \(\d+ of \d+\) \| \d+% \(\d+ of \d+\)$/,
-    );
-    expect(section("By type of bug", { pair: null })[1]).toBe(" | Type | Bugs found");
+    expect(grades({ sample: nobody, tested: null })).toMatchObject({
+      answer: "Not checked yet",
+      tone: "warn",
+    });
+    expect(grades({ model: null })).toMatchObject({ answer: "No grades yet", text: [] });
   });
 
-  it("tell what changed in the instructions", () => {
-    const title = "What changed in the instructions";
-    expect(section(title)).toEqual([
-      "The instructions of the reviewer changed, from those of 20 Dec 2026 `r1` to those of 28 Dec 2026 `r2`.",
-      "Changed: prompt “Finding problems”, 2 lines added and 1 removed.",
-      "Changed: how much the model gets.",
-      "The judge was told the same in both evaluations.",
-    ]);
-    const lines = { added: 4, removed: 0 };
-    const tool = { kind: "tool", name: "search", lines } as const;
+  it("says when a model graded itself", () => {
+    const itself = "graded itself. That can favour it.";
+    expect(grades({ itself: true }).text[1]).toContain(itself);
     expect(
-      section(title, {
-        changes: {
-          reviewer: [
-            { ...tool, change: "added" },
-            { ...tool, change: "removed" },
-          ],
-          judge: [],
-        },
-      }).slice(1, 3),
-    ).toEqual(["New: tool “search”.", "Gone: tool “search”."]);
-    // Of versions from before the text was kept there is only the ID.
-    expect(section(title, { changes: { reviewer: null, judge: null } })[0]).toMatch(
-      /to those of 28 Dec 2026 `r2`\. The text of one of them was not kept/,
-    );
-    const next = reported({ instructions: { reviewer: [], judge: [] } });
-    expect(section(title, { next })[0]).toMatch(/`r1` to some that are not known\.$/);
+      section("Who graded the findings", { judge: { ...judge, itself: true } }).at(-1),
+    ).toContain(itself);
   });
 
-  it("explain every review without a result", () => {
-    const title = "Reviews that failed";
-    expect(section(title)).toEqual(["None. Every review came to a result."]);
-    const obstacles = [{ reason: "judge" as const, reviews: 2 }];
-    expect(
-      section(title, { shortfalls: [{ ...SONNET, reason: "time", reviews: 3 }], obstacles }),
-    ).toEqual([
-      "These came to no result because of the model. They count as if it had found nothing.",
-      "Model | Why | Reviews",
-      expect.stringMatching(/^Claude Sonnet 5\.6 \| .+ \| 3$/),
-      "Something else kept these from a result. They say nothing about the models and do not count.",
-      "Why | Reviews",
-      expect.stringMatching(/ \| 2$/),
-    ]);
-    expect(section(title, { obstacles })[0]).toBe("No review failed because of a model.");
-  });
-
-  it("say how far one can trust the judge", () => {
+  it("is told in full below", () => {
     const trust = (more: Partial<Data["judge"]>) =>
       section("Who graded the findings", { judge: { ...judge, ...more } });
     const tested = judgeResult(OPUS.model, { right: share(90, 100), wrong: share(60, 80) });
@@ -387,20 +138,112 @@ describe("the details", () => {
       "Claude Opus 5.6 is the judge. It compares each finding with the known bugs, and does not know which model wrote it.",
       "It was tried on 180 findings whose grade is known. It recognised 90% of the right ones and saw through 75% of the wrong ones.",
       "People checked 10 of 20 grades that were picked at random, and agreed with 9 of them.",
-      "It also graded its own findings, for it is one of the models here. That can favour it.",
     ]);
-    const doubtful = trust({
-      tested: null,
-      contestant: false,
-      sample: { size: 20, of: 0, count: 0 },
-    });
-    expect(doubtful.slice(1)).toEqual([
+    expect(trust({ tested: null, sample: nobody }).slice(1)).toEqual([
       expect.stringMatching(/^It was not tried on findings whose grade is known/),
       "Nobody has checked its grades by hand yet.",
     ]);
     expect(trust({ sample: { size: 0, of: 0, count: 0 } })).toContain(
       "There is no finding to check by hand.",
     );
+    expect(trust({ model: null })).toEqual(["No finding has a grade yet."]);
+  });
+});
+
+describe("the bugs that it missed", () => {
+  const bugs = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ ...missed[0]!, title: `Change ${index}` }));
+
+  it("are on the first page, the gravest three of them", () => {
+    const title = "The most serious bugs that it missed";
+    expect(section(title)).toEqual([
+      "It never found this one.",
+      "Severity | Bug | Pull request | Found in another evaluation",
+      "High | The tax counts twice | Add the tax | Yes",
+    ]);
+    const many = section(title, { missed: bugs(5) });
+    expect(many[0]).toBe("It never found 5 bugs. These are the gravest.");
+    expect(many).toHaveLength(5);
+    expect(section("All bugs that it missed", { missed: bugs(5) })).toHaveLength(6);
+    expect(section(title, { missed: bugs(2) })[0]).toBe("It never found these.");
+  });
+
+  it("can be none", () => {
+    const none = (more = {}) => section("Bugs that it missed", { missed: [], ...more });
+    expect(none()).toEqual(["None. It found every planted bug at least once."]);
+    expect(none({ result: result(SONNET, { bugs: share(0, 0) }) })).toEqual([
+      "There was none to find.",
+    ]);
+  });
+});
+
+describe("what it is about", () => {
+  it("is one model, and whether that is what reviews real requests", () => {
+    const { title, about } = documentOf();
+    expect(title).toBe("Auto review with Claude Sonnet 5.6 (low)");
+    expect(about).toBe(
+      "Evaluation “A first look” of 28 Dec 2026, with the instructions of 28 Dec 2026. 10 pull requests whose bugs are known, three times each. Real requests are reviewed just like this now.",
+    );
+    const use = (inUse: Data["inUse"]) => documentOf({ inUse }).about.split("each. ")[1];
+    expect(use({ ...SONNET, instructions: "r3" })).toBe(
+      "This model reviews real requests now, with other instructions.",
+    );
+    expect(use({ ...SONNET, instructions: null })).toBe("This model reviews real requests now.");
+    expect(use({ ...OPUS, instructions: "r2" })).toBe(
+      "Real requests are reviewed by Claude Opus 5.6 (low) now.",
+    );
+    expect(use(null)).toBe("Auto review has not said yet what it uses now.");
+  });
+
+  it("has its settings, with the ID of each version", () => {
+    const settings = section("Settings");
+    expect(settings).toContain("Reviewer | Claude Sonnet 5.6 (low)");
+    expect(settings).toContain("Instructions of the reviewer | 28 Dec 2026 `r2`");
+    expect(settings).toContain("Judge | Claude Opus 5.6");
+    const unknown = reported({ instructions: { reviewer: [], judge: ["j9"] }, judge: null });
+    const bare = section("Settings", { evaluation: unknown });
+    expect(bare).toContain("Instructions of the reviewer | –");
+    // Nobody has heard of it, so there is only its ID.
+    expect(bare).toContain("Instructions of the judge | `j9`");
+    expect(documentOf({ evaluation: unknown }).about).toContain("instructions that are not known");
+  });
+});
+
+describe("the details", () => {
+  it("tell the kinds of pull requests and of bugs apart", () => {
+    const groups = [
+      group("standard", { bugs: share(14, 15) }),
+      group("large", { bugs: share(3, 6), unfinished: 1 }),
+      group("infrastructure", { bugs: share(0, 0) }),
+    ];
+    const given = { result: result(SONNET, { groups }) };
+    expect(section("By kind of pull request", given)).toEqual([
+      "Kind | Pull requests | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review",
+      "Standard | 10 | 93% (14 of 15) | 2 | 0% | 32K",
+      "Large | 10 | 50% (3 of 6) | 2 | 10% | 32K",
+      "Infrastructure | 10 | – | 2 | 0% | 32K",
+    ]);
+    expect(section("By type of bug").slice(0, 4)).toEqual([
+      " | Type | Bugs found",
+      "How grave it is | High | 100% (6 of 6)",
+      " | Medium | 67% (4 of 6)",
+      " | Low | 67% (2 of 3)",
+    ]);
+  });
+
+  it("explain every review without a result", () => {
+    const title = "Reviews that failed";
+    expect(section(title)).toEqual(["None. Every review came to a result."]);
+    const obstacles = [{ reason: "judge" as const, reviews: 2 }];
+    expect(section(title, { shortfalls: [{ reason: "time", reviews: 3 }], obstacles })).toEqual([
+      "These came to no result because of the model. They count as if it had found nothing.",
+      "Why | Reviews",
+      expect.stringMatching(/ \| 3$/),
+      "Something else kept these from a result. They say nothing about the model and do not count.",
+      "Why | Reviews",
+      expect.stringMatching(/ \| 2$/),
+    ]);
+    expect(section(title, { obstacles })[0]).toBe("No review failed because of the model.");
   });
 
   it("tell how people take real findings", () => {
@@ -447,134 +290,68 @@ describe("the details", () => {
       ["Infrastructure", "0 of 12", "–", "–"],
       ["Languages: Go and TypeScript."],
     ]);
+    const larger = { cases: 12, of: 12, bugs: 96, clean: 0 };
+    expect(section("What was tested", { larger })[3]).toMatch(
+      /^The same bugs in ever larger changes \| 12 \| 96 \| 0 \| /,
+    );
     expect(section("What this does not say").at(-1)).toBe(
       "This evaluation had none of these pull requests: infrastructure.",
     );
-    expect(section("What can be chance").slice(0, 2)).toEqual([
-      "Each model reviewed each pull request three times. What is shown is the average.",
-      "Between the two versions, differences of up to 4 points in the bugs found, 0.6 false alarms in 10 reviews and 1,500 tokens for a review can be chance.",
-    ]);
-    // Where nothing varied there is nothing to warn of.
-    const checks = release.checks.map((check) => ({ ...check, chance: 0 }));
-    const rest = section("What can be chance", { release: { ...release, checks } });
-    expect(rest).toHaveLength(3);
-    expect(rest.at(-1)).toMatch(/lie in these ranges: Claude Opus 5\.6 \d+ to \d+ and Claude S/);
-  });
-});
-
-describe("an evaluation of ever larger changes", () => {
-  const SIZES = "How big a change they can handle";
-  const grown = [
-    result(OPUS, {
-      reviews: 0,
-      score: null,
-      sizes: [size(0, 120, 6), size(8, 8400, 6)],
-      handles: { lines: 8400, all: true },
-    }),
-    result(SONNET, { reviews: 0, score: null, sizes: [size(0, 120, 6)], handles: null }),
-  ];
-  const larger = { cases: 2, of: 6, bugs: 12, clean: 0 };
-
-  it("shows on the first page what each model can handle", () => {
-    const document = documentOf(
-      report({
-        pair: null,
-        current: null,
-        missed: [],
-        results: grown,
-        covered: [{ group: "standard", cases: 0, of: 59, bugs: 0, clean: 0 }],
-        larger,
-        release: { ...release, verdict: "unknown", unknown: "no_current", checks: [] },
-        choice: { ...choice, verdict: "unknown", why: "sizes", model: null },
-        next: reported({ cases: 2 }),
-      }),
+    expect(section("What can be chance")[0]).toBe(
+      "It reviewed each pull request three times. What is shown is the average.",
     );
-    expect(document.decisions[1]!.text[0]).toMatch(/^This evaluation only had the same bugs/);
-    expect(document.summary.map(({ title }) => title)).toEqual([SIZES]);
-    const [, , ...rows] = linesOf(document.summary[0]!.parts);
-    expect(rows).toEqual([
-      expect.stringMatching(
-        /^Claude Opus 5\.6 \| 8,400 lines or more \| .* in 120 lines \| .* in 8,400 lines$/,
-      ),
-      expect.stringMatching(/^Claude Sonnet 5\.6 \| Not known yet.* in 120 lines \| –$/),
-    ]);
-    const tested = sectionsOf(document).find(({ title }) => title === "What was tested")!;
-    expect(tested.brief).toBe("2 pull requests with 12 bugs");
-    expect(linesOf(tested.parts).at(2)).toMatch(
-      /^The same bugs in ever larger changes \| 2 of 6 \| 12 \| 0 \|/,
+    expect(section("What can be chance", { evaluation: reported({ repeats: 1 }) })[0]).toMatch(
+      /^It reviewed each pull request once\. A model does not say the same twice/,
     );
   });
 
-  it("is only a detail beside models that have a score", () => {
-    const results = [result(OPUS, { sizes: grown[0]!.sizes, handles: grown[0]!.handles })];
-    const document = documentOf(report({ results, larger }));
-    expect(document.summary.map(({ title }) => title)).not.toContain(SIZES);
-    expect(sectionsOf(document).filter(({ title }) => title === SIZES)).toHaveLength(1);
-  });
-});
-
-describe("the word on what is closed", () => {
-  const briefs = (more: Partial<Data> = {}) =>
-    Object.fromEntries(
-      sectionsOf(documentOf(report(more))).map(({ title, brief }) => [title, brief]),
-    );
-
-  it("says what a section comes down to", () => {
-    const groups = [
-      group("standard", { bugs: share(14, 15) }),
-      group("large", { bugs: share(3, 6) }),
-      group("infrastructure", { bugs: share(0, 0) }),
-    ];
-    const now = briefs({ pair: null, results: [result(SONNET, { groups })] });
-    expect(now["By kind of pull request"]).toBe("Weakest: large, 50% found");
+  it("have a word each on what they come down to", () => {
+    const now = briefsOf(documentOf());
     expect(now["Reviews that failed"]).toBe("None");
     expect(now["Who graded the findings"]).toBe("People agreed with 9 of 10 grades");
     expect(now["What can be chance"]).toBe("3 tries for each pull request");
     expect(now["What was tested"]).toBe("10 pull requests with 15 bugs");
     expect(now["How people take real findings"]).toBe("Nothing to say yet");
-    expect(now["What changed in the instructions"]).toBe("2 changes");
-  });
-
-  it("counts every review without a result, whatever kept it from one", () => {
-    const now = briefs({
-      shortfalls: [{ ...SONNET, reason: "time", reviews: 3 }],
-      obstacles: [{ reason: "judge", reviews: 2 }],
-      judge: { ...judge, sample: { size: 20, of: 0, count: 0 } },
-      next: reported({ repeats: 1 }),
-    });
-    expect(now["Reviews that failed"]).toBe("5 reviews");
-    expect(now["Who graded the findings"]).toBe("Nobody has checked its grades yet");
-    expect(now["What can be chance"]).toBe("One try for each pull request");
-  });
-
-  it("names nothing as the weakest where there is only one kind", () => {
-    const groups = [group("standard", { bugs: share(14, 15) })];
-    const now = briefs({ pair: null, results: [result(SONNET, { groups })] });
+    // There is only one kind, so none is the weakest.
     expect(now["By kind of pull request"]).toBeUndefined();
+    const groups = [
+      group("standard", { bugs: share(14, 15) }),
+      group("large", { bugs: share(3, 6) }),
+    ];
+    const other = briefsOf(
+      documentOf({
+        result: result(SONNET, { groups }),
+        // Whatever kept a review from a result, it counts here.
+        shortfalls: [{ reason: "time", reviews: 3 }],
+        obstacles: [{ reason: "judge", reviews: 2 }],
+        judge: { ...judge, sample: { size: 20, of: 0, count: 0 } },
+        evaluation: reported({ repeats: 1 }),
+      }),
+    );
+    expect(other["By kind of pull request"]).toBe("Weakest: large, 50% found");
+    expect(other["Reviews that failed"]).toBe("5 reviews");
+    expect(other["Who graded the findings"]).toBe("Nobody has checked its grades yet");
+    expect(other["What can be chance"]).toBe("One try for each pull request");
   });
 });
 
 describe("the file", () => {
   it("is Markdown that says the same as the page", () => {
-    const document = documentOf(report());
-    const text = words.markdownOf(document);
+    const document = documentOf();
+    const text = markdownOf(document);
     expect(text.split("\n").filter((line) => line.startsWith("#"))).toEqual([
-      "# Auto review report: instructions of 28 Dec 2026",
-      "## Can this version be released?",
-      "## Which model should review?",
+      "# Auto review with Claude Sonnet 5.6 (low)",
+      "## How well does it review?",
+      "## Can the grades be trusted?",
       ...document.summary.map(({ title }) => `## ${title}`),
       ...document.details.flatMap(({ title, sections }) => [
         `## ${title}`,
         ...sections.map(({ title }) => `### ${title}`),
       ]),
     ]);
-    expect(text).toContain("\n**Ready.** It reaches every target.");
+    expect(text).toContain("\n**It finds 91% of the bugs.** It raises 2 false alarms");
     expect(text).toContain(
-      [
-        "|   | Current version | New version | Target | Result |",
-        "| --- | ---: | ---: | ---: | --- |",
-        "| Bugs found | 89% | 91% | At least 89% | Reached |",
-      ].join("\n"),
+      ["|   | Result |", "| --- | ---: |", "| Score | 80 (70 to 90) |"].join("\n"),
     );
     expect(text.endsWith("|\n")).toBe(true);
     // It is about what auto review can do. Nobody asked for names or prices.
@@ -582,22 +359,20 @@ describe("the file", () => {
   });
 
   it("holds no tag and no broken table, whatever people call things", () => {
-    const next = reported({ name: "<b>a | b</b>\nc" });
-    const text = words.markdownOf(documentOf(report({ next })));
+    const text = markdownOf(documentOf({ evaluation: reported({ name: "<b>a | b</b>\nc" }) }));
     expect(text).toContain("Evaluation “&lt;b>a | b&lt;/b> c” of");
-    expect(text).toMatch(/\| Evaluation \| [^|]+ \| &lt;b>a \\\| b&lt;\/b> c \|/);
+    expect(text).toContain("| Evaluation | &lt;b>a \\| b&lt;/b> c |");
   });
 
-  it("is called after the day of the instructions", () => {
+  it("is called after the model and the day of its instructions", () => {
     const name = (...reviewer: string[]) =>
-      words.fileNameOf({ next: reported({ instructions: { reviewer, judge: [] } }) }, nameOf);
-    expect([name("r2"), name("r3"), name("r1", "r2"), name("a1b2"), name()]).toEqual([
-      "auto-review-28-dec-2026",
-      "auto-review-28-dec-2026-2",
-      "auto-review-20-dec-2026-and-28-dec-2026",
-      // Nobody has heard of it, so there is only its ID.
-      "auto-review-a1b2",
-      "auto-review-report",
+      words.fileNameOf({ evaluation: reported({ instructions: { reviewer, judge: [] } }) }, nameOf);
+    const model = "auto-review-claude-sonnet-5-6-low";
+    expect([name("r2"), name("r3"), name("r1", "r2"), name()]).toEqual([
+      `${model}-28-dec-2026`,
+      `${model}-28-dec-2026-2`,
+      `${model}-20-dec-2026-28-dec-2026`,
+      model,
     ]);
   });
 });

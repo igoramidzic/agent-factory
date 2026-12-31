@@ -1,6 +1,8 @@
 /** What the server answers about evaluations, in small. A test changes what it is about. */
 
 import type {
+  Check,
+  Compared,
   Contender,
   Evaluation,
   EvaluationCase,
@@ -18,6 +20,7 @@ import type {
   ModelResult,
   PastScore,
   Report,
+  Reported,
   Runner,
   Setup,
   SizeResult,
@@ -123,13 +126,8 @@ export const pullRequest = (
   ...more,
 });
 
-export const cell = (
-  contender: Contender,
-  caseId: string,
-  more: Partial<Json<TrialCell>> = {},
-): Json<TrialCell> => ({
-  ...contender,
-  id: `${contender.model.slice(-8)}-${caseId}`,
+export const cell = (caseId: string, more: Partial<Json<TrialCell>> = {}): Json<TrialCell> => ({
+  id: `trial-${caseId}`,
   caseId,
   repeat: 1,
   status: "done",
@@ -142,8 +140,9 @@ export const cell = (
 
 const evaluation: Json<Evaluation> = {
   id: "e1",
-  name: "Which one?",
+  name: "A first look",
   kind: "reviews",
+  ...SONNET,
   instructions: { reviewer: ["r2"], judge: ["j1"] },
   judge: OPUS.model,
   startedBy: "Ada",
@@ -158,32 +157,25 @@ const evaluation: Json<Evaluation> = {
 
 export const evaluationRow = (more: Partial<Json<EvaluationRow>> = {}): Json<EvaluationRow> => ({
   ...evaluation,
-  models: [
-    { ...OPUS, score: 88.4, tied: false, handles: null },
-    { ...SONNET, score: 75, tied: false, handles: null },
-  ],
+  score: 75.4,
+  handles: null,
   cases: 10,
   repeats: 1,
   ...more,
 });
 
-/** Two models, the better one first, and two pull requests. */
+/** Two pull requests, and one of them has no bug. */
 export const evaluationDetail = (
   more: Partial<Json<EvaluationDetail>> = {},
 ): Json<EvaluationDetail> => ({
   ...evaluation,
-  results: [
-    result(OPUS, { score: { value: 88, low: 80, high: 95 } }),
-    result(SONNET, { behind: { by: 13, tied: false } }),
-  ],
+  result: result(SONNET),
   cases: [pullRequest("shop/a"), pullRequest("shop/b", { bugs: 0 })],
   cells: [
-    cell(OPUS, "shop/a", { found: 2 }),
-    cell(SONNET, "shop/a", { verdicts: { found: 1, real: 0, false: 1, unclear: 0 } }),
-    cell(OPUS, "shop/b", { planted: 0, found: 0 }),
-    cell(SONNET, "shop/b", { planted: 0, found: 0 }),
+    cell("shop/a", { verdicts: { found: 1, real: 0, false: 1, unclear: 0 } }),
+    cell("shop/b", { planted: 0, found: 0 }),
   ],
-  judges: [],
+  judged: null,
   misjudged: [],
   judgeTokens: { input: 90_000, cached: 0, output: 10_000 },
   ...more,
@@ -248,7 +240,7 @@ export const trialFinding = (more: Partial<Json<TrialFinding>> = {}): Json<Trial
 export const trialDetail = (more: Partial<Json<TrialDetail>> = {}): Json<TrialDetail> => ({
   id: "t1",
   evaluation: "e1",
-  evaluationName: "Which one?",
+  evaluationName: "A first look",
   kind: "reviews",
   ...SONNET,
   caseId: "shop/a",
@@ -450,12 +442,13 @@ export const runner = (more: Partial<Json<Runner>> = {}): Json<Runner> => ({
 
 export const evaluationRef = (more: Partial<Json<EvaluationRef>> = {}): Json<EvaluationRef> => ({
   id: "e1",
-  name: "Which one?",
+  name: "A first look",
   kind: "reviews",
+  ...SONNET,
+  judge: OPUS.model,
   instructions: { reviewer: ["r2"], judge: ["j1"] },
   createdAt: ago(3.5 * HOUR),
   finished: true,
-  models: [OPUS, SONNET],
   ...more,
 });
 
@@ -532,52 +525,114 @@ export const instructionsDetail = (
 });
 
 const { startedBy: _, trials: __, stopped: ___, ...told } = evaluation;
-export const reported = (more: Partial<Json<Report["next"]>> = {}): Json<Report["next"]> => ({
+export const reported = (more: Partial<Json<Reported>> = {}): Json<Reported> => ({
   ...told,
   createdAt: "2026-12-28T10:00:00.000Z",
   lastAt: "2026-12-28T11:00:00.000Z",
-  models: [OPUS, SONNET],
   cases: 10,
   repeats: 3,
   ...more,
 });
 
-/** A new version that is ready, and a model that should stay. */
-export const report = (more: Partial<Json<Report>> = {}): Json<Report> => {
-  const [now, before] = [
-    result(SONNET, { bugs: share(41, 45), reviews: 30 }),
-    result(SONNET, { bugs: share(40, 45), reviews: 30 }),
-  ];
-  return {
-    next: reported(),
-    current: reported({
+const TWICE = { ...BUGS[0], title: "The tax counts twice." };
+const LATE = { ...BUGS[1], title: "It comes late." };
+const ADDED = { caseId: "shop/a", tries: 3, title: "Add the tax", group: "standard" } as const;
+
+/** Of the model in use, with one bug that it missed. */
+export const report = (more: Partial<Json<Report>> = {}): Json<Report> => ({
+  evaluation: reported(),
+  result: result(SONNET, { bugs: share(41, 45), reviews: 30 }),
+  inUse: { ...SONNET, instructions: "r2" },
+  missed: [{ ...ADDED, bug: TWICE, foundElsewhere: true }],
+  shortfalls: [],
+  obstacles: [],
+  judge: {
+    model: OPUS.model,
+    itself: false,
+    tested: judgeResult(OPUS.model),
+    sample: { size: 20, of: 10, count: 9 },
+  },
+  people: null,
+  covered: [
+    { group: "standard", cases: 10, of: 59, bugs: 15, clean: 2 },
+    { group: "infrastructure", cases: 0, of: 12, bugs: 0, clean: 0 },
+  ],
+  larger: { cases: 0, of: 12, bugs: 0, clean: 0 },
+  languages: ["Go", "TypeScript"],
+  ...more,
+});
+
+/** Two models with the same instructions. The better one takes more tokens. */
+export const compared = (more: Partial<Json<Compared>> = {}): Json<Compared> => ({
+  about: "model",
+  unknown: null,
+  base: reported({ id: "e0", name: "", createdAt: "2026-12-28T09:00:00.000Z" }),
+  next: reported({ ...OPUS, id: "e1", name: "" }),
+  cases: { shared: 10, base: 12, next: 10 },
+  checks: [
+    check("bugs", 80, 91.1, { chance: 4.2 }),
+    check("falseAlarms", 2.4, 2, { chance: 0.6, tied: true }),
+    check("failed", 0, 0, { tied: true }),
+    check("tokens", 32_000, 64_000, { chance: 1500.4 }),
+  ],
+  lead: { by: 8.2, tied: false },
+  release: null,
+  results: {
+    base: result(SONNET),
+    next: result(OPUS, { score: { value: 88, low: 80, high: 95 }, bugs: share(41, 45) }),
+  },
+  found: { both: 11, neither: 1 },
+  only: { base: [{ ...ADDED, bug: LATE }], next: [{ ...ADDED, bug: TWICE }] },
+  targets: { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10, usual: true },
+  changes: { reviewer: [], judge: [] },
+  ...more,
+});
+
+/** One number of both. It has no target, unless a test says more. */
+export const check = (
+  measure: Check["measure"],
+  base: number,
+  next: number,
+  more: Partial<Check> = {},
+): Check => ({
+  measure,
+  base,
+  next,
+  chance: null,
+  tied: false,
+  target: null,
+  state: null,
+  ...more,
+});
+
+/** The same model with new instructions, which reach every target. */
+export const released = (more: Partial<Json<Compared>> = {}): Json<Compared> =>
+  compared({
+    about: "instructions",
+    base: reported({
       id: "e0",
       name: "",
       createdAt: "2026-12-20T10:00:00.000Z",
       instructions: { reviewer: ["r1"], judge: ["j1"] },
     }),
-    targets: { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10, usual: true },
-    release: {
-      verdict: "ready",
-      unknown: null,
-      contender: SONNET,
-      cases: 10,
-      checks: [
-        { measure: "bugs", current: 88.9, next: 91.1, chance: 4.2, target: 88.9, state: "met" },
-        { measure: "falseAlarms", current: 2.4, next: 2, chance: 0.6, target: 2.4, state: "met" },
-        { measure: "failed", current: 0, next: 0, chance: null, target: 2, state: "met" },
-        {
-          measure: "tokens",
-          current: 31_000,
-          next: 32_000,
-          chance: 1500.4,
-          target: 34_100,
-          state: "met",
-        },
-      ],
-      lost: [],
+    next: reported(),
+    checks: [
+      check("bugs", 88.9, 91.1, { chance: 4.2, tied: true, target: 88.9, state: "met" }),
+      check("falseAlarms", 2.4, 2, { chance: 0.6, tied: true, target: 2.4, state: "met" }),
+      check("failed", 0, 0, { tied: true, target: 2, state: "met" }),
+      check("tokens", 31_000, 32_000, {
+        chance: 1500.4,
+        tied: true,
+        target: 34_100,
+        state: "met",
+      }),
+    ],
+    lead: { by: 1.2, tied: true },
+    release: { verdict: "ready", lost: [] },
+    results: {
+      base: result(SONNET, { bugs: share(40, 45), reviews: 30 }),
+      next: result(SONNET, { bugs: share(41, 45), reviews: 30 }),
     },
-    choice: { verdict: "keep", why: "frugal", model: SONNET, inUse: SONNET, level: [OPUS, SONNET] },
     changes: {
       reviewer: [
         {
@@ -590,34 +645,5 @@ export const report = (more: Partial<Json<Report>> = {}): Json<Report> => {
       ],
       judge: [],
     },
-    results: [result(OPUS, { bugs: share(43, 45), reviews: 30 }), now],
-    pair: { current: before, next: now },
-    subject: SONNET,
-    missed: [
-      {
-        caseId: "shop/a",
-        bug: { ...BUGS[0], title: "The tax counts twice." },
-        tries: 3,
-        title: "Add the tax",
-        group: "standard",
-        foundByOthers: true,
-      },
-    ],
-    shortfalls: [],
-    obstacles: [],
-    judge: {
-      model: OPUS.model,
-      contestant: true,
-      tested: judgeResult(OPUS.model),
-      sample: { size: 20, of: 10, count: 9 },
-    },
-    people: null,
-    covered: [
-      { group: "standard", cases: 10, of: 59, bugs: 15, clean: 2 },
-      { group: "infrastructure", cases: 0, of: 12, bugs: 0, clean: 0 },
-    ],
-    larger: { cases: 0, of: 12, bugs: 0, clean: 0 },
-    languages: ["Go", "TypeScript"],
     ...more,
-  };
-};
+  });

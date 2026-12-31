@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Database } from "../database";
 import { oneOf, Refused, skip, type Who } from "../http";
 import { describeCase, listCases } from "./cases";
+import { TARGETS } from "./comparison";
 import {
   continueEvaluation,
   CONTINUED,
@@ -16,8 +17,7 @@ import {
   stopEvaluation,
 } from "./evaluations";
 import { describeInstructions, knownVersions, listInstructions } from "./instructions";
-import { TARGETS } from "./release";
-import { reportOn, setTargets } from "./report";
+import { comparisonOn, reportOn, setTargets } from "./report";
 import { runnerOf, type EvaluationWorker } from "./runner";
 import {
   GRADED_FILTERS,
@@ -97,15 +97,17 @@ export function evaluationsApi(
       ...z.object({ against: hash.optional() }).parse(query),
     }),
   );
-  app.get("/evaluations/report", async ({ query }) => {
-    const { of: id, with: other } = z
-      .object({ of: z.uuid().optional(), with: z.union([z.uuid(), z.literal("none")]).optional() })
-      .parse(query);
-    return reportOn(database, {
-      id,
-      against: other === "none" ? null : other,
+  app.get("/evaluations/report", async ({ query }) =>
+    reportOn(database, {
+      id: z.object({ of: z.uuid().optional() }).parse(query).of,
       works: await works(),
-    });
+    }),
+  );
+  app.get("/evaluations/comparison", async ({ query }) => {
+    const { of: id, with: against } = z
+      .object({ of: z.uuid().optional(), with: z.uuid().optional() })
+      .parse(query);
+    return comparisonOn(database, { id, against, works: await works() });
   });
   app.get("/evaluations/trials/:id", ({ params }) => describeTrial(database, one.parse(params).id));
   app.get("/evaluations/:id", async ({ params }) =>
@@ -146,7 +148,7 @@ export function evaluationsApi(
   app.post("/evaluations/targets", async (request) => {
     const { targets } = z.strictObject({ targets: TARGETS.nullable() }).parse(request.body);
     await setTargets(database, targets, who?.(request).name ?? null);
-    changed(request, "Changed the targets for a release", { targets });
+    changed(request, "Changed the targets for new instructions", { targets });
     return {};
   });
   app.post("/evaluations/findings/:id", async (request) => {

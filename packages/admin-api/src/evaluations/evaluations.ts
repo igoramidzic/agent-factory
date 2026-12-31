@@ -6,12 +6,11 @@ import { z } from "zod";
 import type { Tokens } from "../chats";
 import type { Database, Query } from "../database";
 import { NotFound, Refused, type Listed } from "../http";
-import { judgesOf, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
-import { resultsOf, type Handled, type ModelResult } from "./results";
+import { judgedIn, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
+import { resultIn, type Handled, type ModelResult } from "./results";
 import { grouped } from "./score";
 import {
   allTokens,
-  contenderKey,
   hasTrials,
   TOLD,
   trialRows,
@@ -39,13 +38,14 @@ export type EvaluationState = "running" | "stopped" | "finished";
  */
 export type StopReason = "person" | "tokens" | "limit" | "key" | "closed";
 
-export interface Evaluation {
+/** One model, which reviews or is tried as a judge. */
+export interface Evaluation extends Contender {
   id: string;
   name: string;
   kind: EvaluationKind;
-  /** The versions of what its models were told. With more than one, that changed while it ran. */
+  /** The versions of what the reviewer and the judge were told. With more than one, that changed while it ran. */
   instructions: Record<InstructionsFor, string[]>;
-  /** The model that grades. Null when models are tried as judges. */
+  /** The model that grades. Null when the model itself is tried as a judge. */
   judge: string | null;
   startedBy: string | null;
   createdAt: Date;
@@ -61,12 +61,11 @@ export interface Evaluation {
 }
 
 export interface EvaluationRow extends Evaluation {
-  /**
-   * The best first, as far as that is known. The score of a judge is how many in a hundred of the
-   * known grades it gave as well. `handles`: up to which size of a change it finds as much.
-   */
-  models: (Contender & { score: number | null; tied: boolean; handles: Handled | null })[];
-  /** Pull requests in it, and how often each model gets each. */
+  /** So far. That of a judge is how many in a hundred of the known grades it gave as well. */
+  score: number | null;
+  /** Up to which size of a change it finds as much. */
+  handles: Handled | null;
+  /** Pull requests in it, and how often the model gets each. */
   cases: number;
   repeats: number;
 }
@@ -85,7 +84,7 @@ export interface EvaluationCase {
 }
 
 /** One trial in the table of all. */
-export interface TrialCell extends Contender {
+export interface TrialCell {
   id: string;
   caseId: string;
   repeat: number;
@@ -97,18 +96,20 @@ export interface TrialCell extends Contender {
 }
 
 export interface EvaluationDetail extends Evaluation {
-  results: ModelResult[];
+  /** What came out of its reviews. Null when the model is tried as a judge. */
+  result: ModelResult | null;
+  /** How far it can be trusted as a judge. Null when it reviews. */
+  judged: JudgeResult | null;
   cases: EvaluationCase[];
   cells: TrialCell[];
-  judges: JudgeResult[];
   misjudged: Misjudged[];
-  /** What the judge used, which no model that was tried did. */
+  /** What the judge used, which is not what the model did. */
   judgeTokens: Tokens;
 }
 
 const LIST = 20;
 
-const EVALUATION = `e.id,e.name,e.kind,e.judge,e.started_by AS "startedBy",
+const EVALUATION = `e.id,e.name,e.kind,e.model,e.effort,e.judge,e.started_by AS "startedBy",
   e.created_at AS "createdAt",e.token_limit::float8 AS "tokenLimit",c.*,
   CASE WHEN c.trials->>'waiting'='0' AND c.trials->>'running'='0' THEN 'finished'
     WHEN e.stopped_at IS NOT NULL AND c.trials->>'running'='0' THEN 'stopped'
@@ -166,6 +167,12 @@ export async function listEvaluations(
   });
 }
 
+/** Of a hundred grades that were known, those that a judge gave as well. */
+function agreement({ right, wrong }: JudgeResult): number | null {
+  const of = right.of + wrong.of;
+  return of ? (100 * (right.count + wrong.count)) / of : null;
+}
+
 /** With what came out of each so far. */
 async function summed(db: Query, evaluations: Evaluation[]): Promise<EvaluationRow[]> {
   const all = await trialsWhere(db, "e.id=ANY($1::uuid[])", [evaluations.map(({ id }) => id)]);
@@ -177,27 +184,12 @@ async function summed(db: Query, evaluations: Evaluation[]): Promise<EvaluationR
   );
   return evaluations.map((evaluation) => {
     const mine = trials.get(evaluation.id) ?? [];
+    const judged = evaluation.kind === "judges" ? judgedIn(mine, known) : null;
+    const result = evaluation.kind === "reviews" ? resultIn(mine) : null;
     return {
       ...evaluation,
-      models:
-        evaluation.kind === "judges"
-          ? judgesOf(mine, known).map(({ model, right, wrong }) => ({
-              model,
-              effort: null,
-              tied: false,
-              handles: null,
-              score:
-                right.of + wrong.of
-                  ? (100 * (right.count + wrong.count)) / (right.of + wrong.of)
-                  : null,
-            }))
-          : resultsOf(mine).map(({ model, effort, score, behind, handles }) => ({
-              model,
-              effort,
-              score: score?.value ?? null,
-              tied: !!behind?.tied,
-              handles,
-            })),
+      score: judged ? agreement(judged) : (result?.score?.value ?? null),
+      handles: result?.handles ?? null,
       cases: new Set(mine.map(({ caseId }) => caseId)).size,
       repeats: Math.max(1, ...mine.map(({ repeat }) => repeat)),
     };
@@ -251,39 +243,33 @@ export async function describeEvaluation(
     const known = judging ? await knownIn(db, trials) : [];
     return {
       ...evaluation,
-      results: judging ? [] : resultsOf(trials),
+      result: judging ? null : resultIn(trials),
+      judged: judging ? judgedIn(trials, known) : null,
       cases: casesOf(trials),
-      cells: trials.map(
-        ({ id, model, effort, caseId, repeat, status, reason, tested, found, verdicts }) => ({
-          id,
-          model,
-          effort,
-          caseId,
-          repeat,
-          status,
-          reason,
-          verdicts,
-          planted: tested?.bugs.length ?? 0,
-          found: found.length,
-        }),
-      ),
-      judges: judging ? judgesOf(trials, known) : [],
+      cells: trials.map(({ id, caseId, repeat, status, reason, tested, found, verdicts }) => ({
+        id,
+        caseId,
+        repeat,
+        status,
+        reason,
+        verdicts,
+        planted: tested?.bugs.length ?? 0,
+        found: found.length,
+      })),
       misjudged: misjudgedOf(known),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),
     };
   });
 }
 
-const contender = z.strictObject({
-  model: z.string().min(1).max(200),
-  effort: z.enum(EFFORTS).nullable(),
-});
 const tokenLimit = z.int().min(1).max(1e12).nullable();
 export const NEW_EVALUATION = z.strictObject({
   name: z.string().trim().max(120),
   kind: z.enum(["reviews", "judges"]),
-  models: z.array(contender).min(1).max(12),
-  /** Left out when models are tried as judges. */
+  model: z.string().min(1).max(200),
+  /** Null for a judge, which always thinks as much. */
+  effort: z.enum(EFFORTS).nullable(),
+  /** Null when the model is tried as a judge itself. */
   judge: z.string().min(1).max(200).nullable(),
   cases: z.array(z.string().min(1).max(200)).min(1).max(500),
   repeats: z.int().min(1).max(5),
@@ -296,12 +282,12 @@ export const CONTINUED = z.strictObject({ tokenLimit });
 export const MOST_TRIALS = 2000;
 
 /**
- * Adds an evaluation with all its trials. Each model gets each case once before any gets one again,
- * and the cases come in an order by chance. So what is there says something at any time.
+ * Adds an evaluation with all its trials. The model gets each case once before it gets one again, and
+ * the cases come in an order by chance. So what is there says something at any time.
  */
 export async function createEvaluation(
   database: Database,
-  { name, kind, models, judge, cases, repeats, tokenLimit }: NewEvaluation,
+  { name, kind, model, effort, judge, cases, repeats, tokenLimit }: NewEvaluation,
   { by, available, works }: { by: string | null; available: string[]; works: boolean },
 ): Promise<{ id: string }> {
   const judging = kind === "judges";
@@ -309,40 +295,25 @@ export async function createEvaluation(
   const tests = [...new Set(cases)].map((id) => known.get(id));
   if (tests.includes(undefined) || (judging && !tests.every(canJudge)))
     throw new Refused("One of these pull requests is not there any more. Open the form again.");
-  for (const { model } of [...models, ...(judging || !judge ? [] : [{ model: judge }])])
-    if (!available.includes(model)) throw new Refused(`${model} is not one of the models here.`);
+  for (const name of [model, ...(judging || !judge ? [] : [judge])])
+    if (!available.includes(name)) throw new Refused(`${name} is not one of the models here.`);
   if (!judging && !judge) throw new Refused("Choose a model that grades.");
-  // A judge always thinks as much, so the same one twice would be the same.
-  const contenders = [
-    ...new Map(
-      models
-        .map(({ model, effort }) => ({ model, effort: judging ? null : effort }))
-        .map((entry) => [contenderKey(entry), entry]),
-    ).values(),
-  ];
-  const count = contenders.length * tests.length * repeats;
+  const count = tests.length * repeats;
   if (count > MOST_TRIALS)
     throw new Refused(`These are ${count} trials. One evaluation can have ${MOST_TRIALS}.`);
   return database.change("reviews", async (db) => {
     if (!works) await leave(db);
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO evaluations(name,kind,judge,started_by,token_limit)
-       VALUES($1,$2,$3,$4,$5) RETURNING id`,
-      [name, kind, judging ? null : judge, by, tokenLimit],
+      `INSERT INTO evaluations(name,kind,model,effort,judge,started_by,token_limit)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [name, kind, model, judging ? null : effort, judging ? null : judge, by, tokenLimit],
     );
     const { id } = rows[0]!;
     await db.query(
       `INSERT INTO trials(evaluation_id,position,model,effort,case_id,repeat)
-       SELECT $1::uuid,row_number() OVER (ORDER BY r,md5(concat($1::uuid,r,c.id)),m.n)-1,
-         m.model,m.effort,c.id,r
-       FROM jsonb_to_recordset($2::jsonb) AS m(model text,effort text,n integer),
-         unnest($3::text[]) AS c(id),generate_series(1,$4::int) AS r`,
-      [
-        id,
-        JSON.stringify(contenders.map((entry, n) => ({ ...entry, n }))),
-        tests.map((test) => test!.id),
-        repeats,
-      ],
+       SELECT e.id,row_number() OVER (ORDER BY r,md5(concat(e.id,r,c.id)))-1,e.model,e.effort,c.id,r
+       FROM evaluations e,unnest($2::text[]) AS c(id),generate_series(1,$3::int) AS r WHERE e.id=$1`,
+      [id, tests.map((test) => test!.id), repeats],
     );
     return { id };
   });

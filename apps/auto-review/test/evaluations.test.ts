@@ -38,8 +38,15 @@ async function setup() {
     { kind = "reviews", judge = "judge", limit }: Evaluation = {},
   ) => {
     const { rows } = await pool.query<{ id: string }>(
-      "INSERT INTO evaluations(name,kind,judge,token_limit) VALUES('E',$1,$2,$3) RETURNING id",
-      [kind, kind === "judges" ? null : judge, limit ?? null],
+      `INSERT INTO evaluations(name,kind,model,effort,judge,token_limit)
+       VALUES('E',$1,$2,$3,$4,$5) RETURNING id`,
+      [
+        kind,
+        trials[0]?.model ?? "one",
+        trials[0]?.effort ?? null,
+        kind === "judges" ? null : judge,
+        limit ?? null,
+      ],
     );
     const { id } = rows[0]!;
     for (const [position, trial] of trials.entries())
@@ -703,18 +710,24 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
   });
 });
 
+/** The tables as they were before one of the migrations. */
+async function databaseBefore(migration: string) {
+  const { databaseUrl, drop } = await createEmptyDatabase();
+  const pool = createPool(databaseUrl, { schema: "auto_review" });
+  const before = await mkdtemp(join(tmpdir(), "af-migrations-"));
+  onTestFinished(async () => {
+    await pool.end();
+    await Promise.all([drop(), rm(before, { recursive: true })]);
+  });
+  for (const file of (await readdir(migrations)).filter((name) => name < migration))
+    await copyFile(join(migrations, file), join(before, file));
+  await migrate(pool, before);
+  return pool;
+}
+
 describe.skipIf(!hasTestDatabase)("evaluations from when they were called experiments", () => {
   it("keep their name, their trials and what these found", async () => {
-    const { databaseUrl, drop } = await createEmptyDatabase();
-    const pool = createPool(databaseUrl, { schema: "auto_review" });
-    const before = await mkdtemp(join(tmpdir(), "af-migrations-"));
-    onTestFinished(async () => {
-      await pool.end();
-      await Promise.all([drop(), rm(before, { recursive: true })]);
-    });
-    for (const file of (await readdir(migrations)).filter((name) => name < "0008"))
-      await copyFile(join(migrations, file), join(before, file));
-    await migrate(pool, before);
+    const pool = await databaseBefore("0008");
     await pool.query("INSERT INTO settings(model,effort,experiments) VALUES('one','low',2)");
     await pool.query(
       `WITH e AS (INSERT INTO experiments(name,kind,judge) VALUES('Which one?','reviews','judge')
@@ -732,6 +745,59 @@ describe.skipIf(!hasTestDatabase)("evaluations from when they were called experi
     expect(rows).toEqual([
       { name: "Which one?", model: "one", title: "Zero is charged", evaluations: 2 },
     ]);
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("evaluations from when they had several models", () => {
+  it("become one for each model, with all that came of it", async () => {
+    const pool = await databaseBefore("0010");
+    await pool.query(
+      `WITH e AS (INSERT INTO evaluations(name,kind,judge,started_by,token_limit,stopped_at,
+           stopped_because) VALUES('Which one?','reviews','judge','Ada',900,now(),'person')
+         RETURNING id),
+       t AS (INSERT INTO trials(evaluation_id,position,model,effort,case_id,repeat,status)
+         SELECT id,n,(ARRAY['one','one','two'])[n%3+1],(ARRAY['low','high',NULL])[n%3+1],
+           'shop/a',n/3+1,'done' FROM e,generate_series(0,5) AS n RETURNING id,position)
+       INSERT INTO trial_findings(trial_id,position,title,problem,path,line)
+         SELECT id,0,'F'||position,'It is.','a.ts',1 FROM t`,
+    );
+    await pool.query(
+      `WITH e AS (INSERT INTO evaluations(name,kind,token_limit) VALUES('Alone','judges',900)
+         RETURNING id)
+       INSERT INTO trials(evaluation_id,position,model,case_id,repeat) SELECT id,0,'one','shop/a',1
+         FROM e`,
+    );
+    await pool.query("INSERT INTO evaluations(name,kind) VALUES('Empty','judges')");
+    const { rows: before } = await pool.query("SELECT id FROM evaluations WHERE name='Which one?'");
+    expect(await migrate(pool, migrations)).toContain("0010_one_model");
+    const { rows } = await pool.query<{ id: string }>(
+      `SELECT e.id,e.name,e.kind,e.model,e.effort,e.judge,e.started_by,e.token_limit::int AS limit,
+         e.stopped_because,min(e.created_at)=max(o.created_at) AS "sameDay",
+         (SELECT array_agg(f.title ORDER BY t.position) FROM trials t
+           JOIN trial_findings f ON f.trial_id=t.id
+           WHERE t.evaluation_id=e.id AND t.model=e.model
+             AND t.effort IS NOT DISTINCT FROM e.effort) AS found
+       FROM evaluations e JOIN evaluations o ON o.name=e.name GROUP BY e.id
+       ORDER BY e.name,e.model,e.effort DESC`,
+    );
+    const shared = {
+      name: "Which one?",
+      kind: "reviews",
+      judge: "judge",
+      started_by: "Ada",
+      // Together they may still use as much.
+      limit: 300,
+      stopped_because: "person",
+      sameDay: true,
+    };
+    expect(rows).toMatchObject([
+      { name: "Alone", model: "one", effort: null, limit: 900 },
+      { ...shared, model: "one", effort: "low", found: ["F0", "F3"] },
+      { ...shared, model: "one", effort: "high", found: ["F1", "F4"] },
+      { ...shared, model: "two", effort: null, found: ["F2", "F5"] },
+    ]);
+    // Links to it still lead somewhere.
+    expect(rows[1]!.id).toBe((before as { id: string }[])[0]!.id);
   });
 });
 

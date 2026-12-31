@@ -12,7 +12,7 @@ import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { countsOf, handledIn, isQueued, namesOf, sizeOf, titleOf } from "@/lib/evaluations";
+import { countsOf, handledIn, isQueued, sizeOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -24,8 +24,6 @@ type Evaluation = Json<EvaluationRow>;
 
 /** Evaluations on one page. Each has many trials, so the server hands out fewer than of other rows. */
 const LIST = 20;
-/** Models that a row has room for. */
-const NAMED = 3;
 
 export function EvaluationsPage() {
   const filters = useFilters();
@@ -116,11 +114,10 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
       all={all}
       actions={<StopButton evaluation={evaluation} />}
     >
-      {evaluation.models.some(({ score }) => score !== null) && (
-        <div className="grid gap-1.5 border-t pt-3">
-          <p className="text-muted-foreground">Scores so far</p>
-          <Scores evaluation={evaluation} />
-        </div>
+      {evaluation.score !== null && (
+        <p className="border-t pt-3 text-muted-foreground">
+          Score so far: <ScoreOf evaluation={evaluation} />
+        </p>
       )}
     </RunningCard>
   );
@@ -161,7 +158,7 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
       <Row>
         <Column>Evaluation</Column>
         <Column>State</Column>
-        <Column className="max-md:hidden">Score</Column>
+        <Column className={cn(NUMBER, "max-md:hidden")}>Score</Column>
         <Column className={cn(NUMBER, "max-lg:hidden")}>Tokens</Column>
         <Column className="max-sm:hidden">Started</Column>
       </Row>
@@ -178,16 +175,16 @@ const Past = ({ evaluations }: { evaluations: Evaluation[] }) => (
               {titleOf(row)}
             </Link>
             <p className="text-muted-foreground">{sizeOf(row)}</p>
-            <div className="mt-1 md:hidden">
-              <Scores evaluation={row} />
-            </div>
+            <p className="text-muted-foreground md:hidden">
+              Score: <ScoreOf evaluation={row} />
+            </p>
           </Cell>
           <Cell>
             <State word={evaluationWord(row)} />
             {row.state !== "finished" && <Done evaluation={row} />}
           </Cell>
-          <Cell className="max-md:hidden">
-            <Scores evaluation={row} />
+          <Cell className={cn(NUMBER, "max-md:hidden")}>
+            <ScoreOf evaluation={row} />
           </Cell>
           <Cell className={cn(NUMBER, "max-lg:hidden")}>{formatShort(row.used)}</Cell>
           <Cell className="text-muted-foreground max-sm:hidden">
@@ -211,31 +208,18 @@ function Done({ evaluation: { trials, state } }: { evaluation: Evaluation }) {
   );
 }
 
-/** The best models, with those next to each other that cannot be told apart. */
-function Scores({ evaluation: { models } }: { evaluation: Evaluation }) {
-  const name = namesOf(models);
-  return (
-    <ul className="grid max-w-72 gap-0.5">
-      {models.slice(0, NAMED).map((model) => (
-        <li key={name(model)} className="flex flex-wrap items-baseline gap-x-4">
-          <span className="[overflow-wrap:anywhere]">{name(model)}</span>
-          <span className="ml-auto whitespace-nowrap tabular-nums">
-            {model.score !== null ? (
-              Math.round(model.score)
-            ) : model.handles ? (
-              handledIn(model.handles)
-            ) : (
-              <span className="text-muted-foreground">–</span>
-            )}
-          </span>
-        </li>
-      ))}
-      {models.length > NAMED && (
-        <li className="text-muted-foreground">and {models.length - NAMED} more</li>
-      )}
-    </ul>
-  );
-}
+/** Where only the size of a change was tried there is no score, and that is what it says instead. */
+const ScoreOf = ({ evaluation: { score, handles } }: { evaluation: Evaluation }) => (
+  <span className="whitespace-nowrap text-foreground tabular-nums">
+    {score !== null ? (
+      Math.round(score)
+    ) : handles ? (
+      handledIn(handles)
+    ) : (
+      <span className="text-muted-foreground">–</span>
+    )}
+  </span>
+);
 
 /** What this is, while there is none. */
 const First = () => (
@@ -243,8 +227,8 @@ const First = () => (
     <div className="grid gap-1">
       <h2 className="text-sm font-medium">There is no evaluation yet</h2>
       <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        Models review pull requests in which bugs were planted, and get a score for what they find.
-        Nothing is written to a code host.
+        A model reviews pull requests in which bugs were planted, and gets a score for what it
+        finds. Any two evaluations can be compared afterwards. Nothing is written to a code host.
       </p>
     </div>
     <Button asChild>
