@@ -21,6 +21,7 @@ import type {
   RefusedPush,
 } from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
+import type { PublishedTo } from "../ports/workspace";
 import type { GitLabPlugin } from "../ports/gitlab";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
@@ -237,6 +238,8 @@ export interface PlaceDrafts {
   /** The requester cannot push to the repository. The work goes on, and stays in the chat. */
   readOnly?: boolean;
   recovery: boolean;
+  /** Where the chat last published it, or the request it was started on. The next push goes there. */
+  published?: PublishedTo | undefined;
   current?: DraftContent | undefined;
   /** The main chat's draft that this sub-agent started from. */
   start?: DraftContent | undefined;

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { publicationOfferSchema, type PublicationOffer } from "../api-contract";
+import { commitShaSchema, publicationOfferSchema, type PublicationOffer } from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
 import type { PushReceipt, RefusedPush } from "../ports/execution";
 import { sensitive } from "../file-safety";
+import { mentions, mentionsInMarkdown } from "../public-text";
 import type { Consent } from "./consent";
 import { errorOutput, type AgentTool } from "./loop";
 import type { OpenPlace } from "./repository";
@@ -19,11 +20,11 @@ export const offerArguments = z.strictObject({
 });
 
 const publicText =
-  " Send it alone. message: an imperative commit subject under 72 characters. title: a short title for the request, without a Draft prefix. body: a concise description of what changed and how it was verified. All of it is public and only about the change: no private conversation, credentials, internal links, @mentions or slash commands.";
+  " Send it alone. message: an imperative commit subject under 72 characters. title: a short title for the request, without a Draft prefix. body: a concise description of what changed and how it was verified. All of it is public and only about the change: no private conversation, credentials, internal links, @mentions or slash commands. A name with an @, such as the package @acme/money, goes in backticks in the body, and without its @ in message and title.";
 
 /** `pushes`: it is pushed at once where the user's own words ask for that. */
 export const offerDescription = (pushes: boolean, several = false) =>
-  "Offer to publish the private draft, as a new pull or merge request or as a commit on the one that is already open. " +
+  'Offer to publish the private draft, as a new pull or merge request or as a further commit on the chat\'s own branch. The message says under "This turn" which of these it is and where it goes. ' +
   (pushes
     ? "If the user has asked for that, it is pushed at once and you are told what came of it. Otherwise they get a button for it."
     : "The user gets a button for it, and only they can start it.") +
@@ -49,11 +50,32 @@ export const offerPolicy = ({
       "When the user asks for a pull request, merge request or push, in this message or in an earlier one that has not led to a publication yet, call it as soon as the change is complete, without asking first and before you write your answer. It then pushes at once and tells you what came of it, and your answer comes after that.",
     several &&
       `Each repository gets a request of its own, so call ${offerName} for one after the other${pushes ? " when the user asked to publish what is in several" : ""}. An answer has room for one button. When more of them have changes that nobody published, name them, and say that each is published from Changes or by asking for it here.`,
+    'Where it goes follows from the chat and cannot be chosen. You are told it each turn, under "This turn". When the user asks for just that, in whatever words, publish. When they want it to go somewhere else, do not publish: say where it would go, and that a new chat which starts from the branch they mean opens its request into that branch.',
     "There is no other way to publish. " +
       (pushes
         ? `Say that something was published, pushed or opened only when ${offerName} told you so.`
         : "Never say that anything was published, pushed or opened."),
   );
+/** Where a publication of the repository goes, as the store will send it. Names are data. */
+export function publicationTarget({ revision, drafts }: OpenPlace): string | undefined {
+  if (!revision) return;
+  const { provider, ref } = revision;
+  const request = provider === "github" ? "pull request" : "merge request";
+  const published = drafts?.published;
+  if (published) {
+    const { branch, target, link } = published;
+    return link
+      ? `another commit on the ${request} #${link.number}, from the branch ${JSON.stringify(branch)} into ${JSON.stringify(target)}`
+      : `another commit on the branch ${JSON.stringify(branch)}`;
+  }
+  // The store refuses these.
+  if (commitShaSchema.safeParse(ref).success)
+    return "nowhere, because the chat works on a single commit and not on a branch";
+  return provider === "git"
+    ? `a new branch that starts from ${JSON.stringify(ref)}. It opens no request`
+    : `a new ${request} of its own, from a new branch into ${JSON.stringify(ref)}. Nothing is added to ${JSON.stringify(ref)} itself, or to a ${request} that is open from it, before somebody merges the new one`;
+}
+
 /** For the turn that follows a press of the button. */
 export const preparePolicy = section(
   "Publishing",
@@ -160,12 +182,14 @@ export function draftOffer(
   const text = [offer.message, offer.request.title, offer.request.body];
   if (
     text.some((s) => sensitive.test(s) || /\p{Cf}|\p{Cs}/u.test(s)) ||
-    text.some((s) => /(^|[^\w])@[\w-]/m.test(s)) ||
+    mentions(offer.message) ||
+    mentions(offer.request.title) ||
+    mentionsInMarkdown(offer.request.body) ||
     /^\s*\/\w+/m.test(offer.request.body)
   )
     return {
       error:
-        "Remove credentials, hidden characters, @mentions and slash commands from the public text.",
+        "Remove credentials, hidden characters, @mentions and slash commands from the public text. Write the name of a package such as @acme/money in backticks in the body, and without its @ in message and title.",
     };
   return { offer };
 }

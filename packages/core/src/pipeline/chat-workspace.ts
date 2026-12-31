@@ -35,7 +35,7 @@ export function managedWorkspaces(ports: {
 
       /** One repository at the commit that `scope` pins, with what the chat changed in it. */
       function hold(scope: Parameters<WorkspaceRepositories>[0], held: RepositoryDraft) {
-        const { repo, draft, start, attempt, recovery, diff } = held;
+        const { repo, draft, start, attempt, recovery, published, diff } = held;
         const pinned = parseState(scope.state);
         const access = scope.repoId ? ports.repositories?.(scope, signal) : undefined;
         let opened: RepositoryRevision | undefined;
@@ -75,6 +75,7 @@ export function managedWorkspaces(ports: {
             // Whether the person can push there is asked when they publish. A draft stays in the chat.
             editable: work && !!repo && !recovery,
             recovery,
+            published,
             diff,
             readOnly: !!repo?.readOnly,
             // A sub-agent that changed nothing has nothing of its own to publish.

@@ -195,6 +195,21 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
     await expect(moved(true)).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("knows where the next push goes, once there is a branch for it", async () => {
+    const { task } = await turn();
+    const published = async () =>
+      (await store.workingDraft((await store.getTask(task.id))!)).published;
+    expect(await published()).toBeUndefined();
+    const link = { number: 1, url: "https://host.test/1" };
+    await adoptRequest(db.pool, { id: task.id, requester_id: user.id, state: task.state }, repo, {
+      repository: repo.slug,
+      target: "main",
+      targetHead: revision.sha,
+      link,
+    });
+    expect(await published()).toMatchObject({ branch: revision.ref, target: "main", link });
+  });
+
   it("saves what a command changed after the branch moved on", async () => {
     const chat = await turn();
     expect(await ask(chat, {}, {})).toBe(true);

@@ -9,7 +9,7 @@ import { planContext, planPolicy } from "./plan";
 import { projectContext, projectPolicy } from "./project";
 import { closingPolicy } from "./prompt-suggestion";
 import { proposalContext, proposalPolicy } from "./proposals";
-import { offerPolicy, preparePolicy } from "./publication-offer";
+import { offerPolicy, preparePolicy, publicationTarget } from "./publication-offer";
 import { placeFacts, repositoriesPolicy } from "./repositories";
 import { requestContext, requestPolicy } from "./request-work";
 import { evidence, joined, section, today } from "./section";
@@ -248,6 +248,11 @@ export const turnFacts = (turn: Turn) => {
     several &&
       places.some(({ drafts }) => drafts?.recovery) &&
       'An earlier edit was interrupted where "interruptedEdit" is true. Before you edit there, ask the user to review its partial changes in Changes and to resume or discard them. The other repositories are not affected.',
+    !turn.prepare &&
+      turn.offers.length > 0 &&
+      (several
+        ? `Publishing goes to: ${turn.offers.map((place) => `for ${place.folder}, ${publicationTarget(place)}`).join("; ")}.`
+        : `Publishing goes to ${publicationTarget(turn.offers[0]!)}.`),
     documents && documentFacts(documents),
     ...(subagents ? subagentFacts(subagents) : []),
   );

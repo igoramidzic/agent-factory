@@ -4,6 +4,7 @@ import {
   draftDiff,
   parseState,
   type PublicationAction,
+  type PublishedTo,
   type RepositoryDraft,
   type Task,
   type TaskChanges,
@@ -165,6 +166,12 @@ export async function workingDraft(pool: pg.Pool, task: Task): Promise<Workspace
   return { ...working, others: others.filter((other) => !!other.repo) };
 }
 
+const publishedTo = ({ branch, target, link }: PublishedTo): PublishedTo => ({
+  branch,
+  target,
+  link,
+});
+
 /** `at`: the repository, and the commit that the chat has there. */
 async function repositoryDraft(
   pool: pg.Pool,
@@ -173,10 +180,11 @@ async function repositoryDraft(
 ): Promise<RepositoryDraft & { foreign: boolean }> {
   const { turn } = parseState(task.state);
   const scope = { id: task.id, repo_id: at.id };
-  const [{ active, partial }, found, start] = await Promise.all([
+  const [{ active, partial }, found, start, published] = await Promise.all([
     versions(pool, scope, turn),
     at.id ? accessibleRepo(pool, task.requesterId, at.id) : null,
     task.agent ? inherited(pool, scope, at.sha) : undefined,
+    task.agent || !at.id ? undefined : latest(pool, scope, true),
   ]);
   const repo =
     found && at.slug && (found.slug !== at.slug || found.scmProvider !== at.provider)
@@ -199,6 +207,7 @@ async function repositoryDraft(
     // Edits on top of a draft that does not fit would replace it.
     recovery: foreign || Boolean(partial && partial.turn !== turn),
     attempt: partial?.turn === turn,
+    ...(published && { published: publishedTo(published.receipt) }),
     diff: async (which: number | null) => {
       if (!draft) return [];
       if (which === null) return draftDiff(draft.files);

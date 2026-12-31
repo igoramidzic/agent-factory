@@ -1,5 +1,6 @@
 import { errorMessage } from "../agent/loop";
 import { sensitive } from "../file-safety";
+import { mentions, mentionsInMarkdown } from "../public-text";
 import type { Publication } from "../api-contract";
 import type {
   PublicationClaim,
@@ -23,10 +24,11 @@ export function validatePublicText(a: Publication, draft: DraftContent) {
   ];
   if (
     text.some((s) => s && (sensitive.test(s) || /\p{Cf}|\p{Cs}/u.test(s) || s.includes("\0"))) ||
-    /(^|[^\w])@[\w-]/m.test(a.message) ||
+    mentions(a.message) ||
     (a.request &&
       (/^\s*\/\w+/m.test(a.request.body) ||
-        /(^|[^\w])@[\w-]/m.test(a.request.body + " " + a.request.title)))
+        mentions(a.request.title) ||
+        mentionsInMarkdown(a.request.body)))
   )
     throw new StoreError(
       "conflict",

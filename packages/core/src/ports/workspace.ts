@@ -1,5 +1,5 @@
 import type { ConversationOptions } from "../agent/loop";
-import type { FileDiff, RepositoryRevision } from "../api-contract";
+import type { FileDiff, Publication, RepositoryRevision } from "../api-contract";
 import type { Repo, Task } from "../domain";
 import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionRequest } from "./execution";
@@ -9,6 +9,9 @@ export type WorkspaceRepositories = (
   scope: Pick<Task, "requesterId" | "tlaId" | "repoId" | "state" | "options">,
   signal: AbortSignal,
 ) => RepositoryAccess;
+
+/** The branch a chat pushes to, the one its request goes into, and that request. */
+export type PublishedTo = Pick<Publication, "branch" | "target" | "link">;
 
 /** What a chat has in one of its repositories. */
 export interface RepositoryDraft {
@@ -20,6 +23,8 @@ export interface RepositoryDraft {
   recovery: boolean;
   /** The running turn has changed it. */
   attempt: boolean;
+  /** What the chat last published of it. A sub-agent publishes nothing. */
+  published?: PublishedTo | undefined;
   diff: (turn: number | null) => Promise<FileDiff[]>;
 }
 

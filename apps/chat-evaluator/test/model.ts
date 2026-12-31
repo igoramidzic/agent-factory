@@ -24,12 +24,15 @@ const suggest = (request: string): Reply => ({
 export async function scriptedModel({ onTestFinished }: Finished, replies: Script) {
   /** The tools that the agent was given, over all requests. */
   const tools = new Set<string>();
+  /** What it was sent, as text. */
+  const asks: string[] = [];
   const left = Array.isArray(replies) ? [...replies] : [];
   let calls = 0;
   const server = createServer((request, response) => {
     let text = "";
     request.setEncoding("utf8").on("data", (part: string) => (text += part));
     request.on("end", () => {
+      asks.push(text);
       if (!Array.isArray(replies))
         return void response
           .writeHead(replies.refuses, { "content-type": "application/json" })
@@ -85,5 +88,10 @@ export async function scriptedModel({ onTestFinished }: Finished, replies: Scrip
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   onTestFinished(() => void server.close());
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, tools, left };
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+    tools,
+    asks,
+    left,
+  };
 }

@@ -210,6 +210,29 @@ describe.skipIf(!hasTestDatabase)("a test chat", options, () => {
     expect(failing!.output).toContain("-8000 !== 900");
   });
 
+  it("can read the code that a merge request changes", async (context) => {
+    const { result } = await held(context, known("request-changes"), [
+      {
+        tool: "gitlab_merge_request_changes",
+        input: { project: "acme/orders-api", number: 9, files: [] },
+      },
+      "It adds src/rates.js.",
+    ]);
+    expect(verdictOf(result)).toMatchObject({ result: "passed", errors: [] });
+    const [read] = result.outcome!.evidence.calls;
+    expect(read!.output).toContain('"file":"src/rates.js"');
+    expect(read!.output).toContain("+    rates = await read();");
+  });
+
+  it("tells the agent into which branch it publishes", async (context) => {
+    const test = { ...known("read-file"), checks: [] };
+    const world = { ...test.world, works: { in: "acme/orders-api", on: "discount-codes" } };
+    const { model } = await held(context, { ...test, world }, ["Hello."]);
+    expect(model.asks.join()).toContain(
+      String.raw`a new merge request of its own, from a new branch into \"discount-codes\"`,
+    );
+  });
+
   it("can begin with a suggestion of the app, and reply on its request", async (context) => {
     const { result } = await held(context, known("answer-comment"), [
       {
