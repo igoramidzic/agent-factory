@@ -4,16 +4,7 @@ import { limitOf, limitText } from "../src/web/components/limit-input";
 import * as evaluations from "../src/web/lib/evaluations";
 import { beside, fromZero, manifold, overTime, scores } from "../src/web/lib/scale";
 import { evaluationWord, trialWord } from "../src/web/lib/words";
-import {
-  evaluationDetail,
-  HAIKU,
-  OPUS,
-  past,
-  result,
-  setup,
-  size,
-  SONNET,
-} from "./evaluation-answers";
+import { HAIKU, OPUS, past, result, setup, size, SONNET } from "./evaluation-answers";
 
 const { standingOf, handledBy, estimate } = evaluations;
 const high = { ...OPUS, effort: "high" as const };
@@ -202,15 +193,6 @@ describe("what an evaluation will take", () => {
     const judge = { ...chosen, contender: { model: OPUS.model, effort: null }, cases: ["a", "c"] };
     expect(estimate(usual, judge)).toEqual({ tokens: 7000, milliseconds: 5000, unknown: 1 });
     expect(estimate([], judge)).toEqual({ tokens: 0, milliseconds: 0, unknown: 2 });
-  });
-
-  it("is how long the rest of it takes while it runs", () => {
-    const trials = { waiting: 6, running: 4, done: 3, failed: 0 };
-    const left = (seconds: number) =>
-      evaluations.leftOf(evaluationDetail({ trials, result: result(OPUS, { seconds }) }), 4);
-    expect(left(30)).toBe(60_000);
-    expect(left(0)).toBeNull();
-    expect(evaluations.leftOf(evaluationDetail({ trials, result: null }), 4)).toBeNull();
   });
 });
 

@@ -511,11 +511,15 @@ describe("an evaluation", () => {
     });
     const bar = await screen.findByRole("progressbar", { name: "How far it is" });
     await waitFor(() =>
-      // Two run at once: 4 that wait, and 2 that are half done.
       expect(said(bar.parentElement!)).toMatch(
-        /^Running14 of 20 reviews, 1 failed, about 3 min to go, 700K of 2M tokens$/,
+        /^Running14 of 20 reviews, 1 failed, 2 running, 700K of 2M tokens$/,
       ),
     );
+    // What runs has its own part of the bar, after what is over.
+    expect([...bar.children].map((part) => (part as HTMLElement).style.width)).toEqual([
+      "70%",
+      "10%",
+    ]);
     expect(screen.getByText(/^The instructions changed while this ran/)).toBeTruthy();
     // Nothing can be started anew while it runs.
     expect(screen.queryByRole("link", { name: "Start one like it" })).toBeNull();
@@ -542,7 +546,7 @@ describe("an evaluation", () => {
       }),
     );
     expect(await screen.findByText("The first results come in a minute or two.")).toBeTruthy();
-    expect(screen.queryByText(/to go/)).toBeNull();
+    expect(screen.queryByText(/\d running/)).toBeNull();
   });
 
   it("asks for a higher limit before it goes on", async () => {

@@ -153,7 +153,7 @@ export function shadeOf({ count, of }: Share): string {
 /** How many false alarms there are to a review. */
 export const formatRate = (value: number) => formatNumber(Number(value.toFixed(value < 1 ? 2 : 1)));
 
-/** How far an evaluation has come. */
+/** How far an evaluation has come. What runs now is paler than what is over. */
 export function Progress({
   trials,
   state,
@@ -167,6 +167,7 @@ export function Progress({
   className?: string;
 }) {
   const { over, all } = countsOf(trials);
+  const share = (some: number) => `${all ? (some / all) * 100 : 0}%`;
   return (
     <div
       role="progressbar"
@@ -174,12 +175,18 @@ export function Progress({
       aria-valuemin={0}
       aria-valuenow={over}
       aria-valuemax={all}
-      className={cn("h-1.5 bg-foreground/10", className)}
+      className={cn("flex h-1.5 bg-foreground/10", className)}
     >
       <div
         className={cn("h-full", state === "running" ? "bg-info" : "bg-chart-2")}
-        style={{ width: `${all ? (over / all) * 100 : 0}%` }}
+        style={{ width: share(over) }}
       />
+      {state === "running" && trials.running > 0 && (
+        <div
+          className="h-full animate-breathe bg-info/40 motion-reduce:animate-none"
+          style={{ width: share(trials.running) }}
+        />
+      )}
     </div>
   );
 }

@@ -3,7 +3,6 @@
 import type {
   Contender,
   Difference,
-  EvaluationDetail,
   EvaluationRow,
   ModelResult,
   PastScore,
@@ -257,14 +256,4 @@ export function estimate(
     milliseconds: 1000 * Math.max(longest, total("seconds") / Math.max(1, atOnce)),
     unknown: repeats * (trials.length - sure.length),
   };
-}
-
-/** How long the rest of a running evaluation takes. Null: no trial has ended yet. */
-export function leftOf(
-  { trials, result }: Pick<Json<EvaluationDetail>, "trials" | "result">,
-  atOnce: number,
-): number | null {
-  if (!result?.seconds) return null;
-  const left = trials.waiting + trials.running / 2;
-  return (1000 * left * result.seconds) / Math.max(1, atOnce);
 }

@@ -8,7 +8,6 @@ import {
   KindLabel,
   Progress,
   RunnerNotice,
-  useRunner,
 } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
@@ -18,15 +17,8 @@ import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { countsOf, leftOf, sizeOf, titleOf, tokensOf } from "@/lib/evaluations";
-import {
-  count,
-  formatDuration,
-  formatMinutes,
-  formatNumber,
-  formatShare,
-  formatShort,
-} from "@/lib/format";
+import { countsOf, sizeOf, titleOf, tokensOf } from "@/lib/evaluations";
+import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { evaluationWord } from "@/lib/words";
 import { Continue, EvaluationActions } from "./actions";
@@ -215,11 +207,9 @@ const Versions = ({ versions }: { versions: string[] }) =>
 
 /** How far it is, or why it stands still and what to do about that. */
 function Status({ evaluation }: { evaluation: Detail }) {
-  const { trials, state, stopped, kind, used, tokenLimit } = evaluation;
-  const { data: runner } = useRunner();
+  const { trials, state, kind, used, tokenLimit } = evaluation;
   const { text, ...word } = evaluationWord(evaluation);
   const { over, all } = countsOf(trials);
-  const left = state === "running" && !stopped && runner ? leftOf(evaluation, runner.atOnce) : null;
   return (
     <Panel className="grid gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
@@ -228,7 +218,7 @@ function Status({ evaluation }: { evaluation: Detail }) {
           {[
             `${formatNumber(over)} of ${formatNumber(all)} ${kind === "judges" ? "gradings" : "reviews"}`,
             trials.failed && `${formatNumber(trials.failed)} failed`,
-            left !== null && `about ${formatMinutes(left)} to go`,
+            state === "running" && trials.running && `${formatNumber(trials.running)} running`,
             tokenLimit && `${formatShort(used)} of ${formatShort(tokenLimit)} tokens`,
           ]
             .filter(Boolean)
