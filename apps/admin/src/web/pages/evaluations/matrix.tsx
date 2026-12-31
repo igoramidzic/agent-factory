@@ -6,7 +6,6 @@ import {
   OctagonXIcon,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment } from "react";
 import { Link } from "react-router";
 import type { EvaluationCase, TrialCell } from "@af/admin-api";
 import { LINK } from "@/components/code";
@@ -22,107 +21,91 @@ import { reasonWords } from "@/lib/words";
 
 type Trial = Json<TrialCell>;
 
-/** Each pull request. Each square is one try, and leads to what the model said or graded. */
-export function Matrix({
-  title,
-  description,
-  cases,
-  cells,
-  judging = false,
-}: {
-  title: string;
-  description?: string;
+interface Tried {
   cases: Json<EvaluationCase>[];
   cells: Trial[];
-  /** The model graded findings that were there, and found none itself. */
-  judging?: boolean;
-}) {
-  const several = new Set(cases.map(({ codebase }) => codebase)).size > 1;
+}
+
+/** Each pull request. Each square is one try, and leads to what the model said or graded. */
+export const Matrix = ({
+  title,
+  description,
+  ...requests
+}: Tried & { title: string; description?: string }) => (
+  <Section title={title} description={description} actions={<Legend />}>
+    <Panel>
+      <Requests {...requests} />
+    </Panel>
+  </Section>
+);
+
+/** What the squares say. A judge graded findings that were there, and found none itself. */
+export const Legend = ({ judging = false }: { judging?: boolean }) => (
+  <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+    <li className="flex items-center gap-1.5">
+      <span aria-hidden="true" className="flex">
+        {[0, 1, 2, 3].map((found) => (
+          <span
+            key={found}
+            className={cn(
+              "size-3 ring-1 ring-foreground/15 ring-inset",
+              shadeOf({ count: found, of: 3 }),
+            )}
+          />
+        ))}
+      </span>
+      {judging ? "None to all right" : "No to all bugs found"}
+    </li>
+    <li className="flex items-center gap-1.5">
+      <OctagonXIcon aria-hidden="true" className="size-3.5 text-negative" />
+      {judging ? "Mistakes" : "False alarms"}
+    </li>
+  </ul>
+);
+
+export function Requests({ cases, cells }: Tried) {
   const again = cells.some(({ repeat }) => repeat > 1);
   const tries = grouped(cells, ({ caseId }) => caseId);
   return (
-    <Section
-      title={title}
-      description={description}
-      actions={
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-          <li className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="flex">
-              {[0, 1, 2, 3].map((found) => (
-                <span
-                  key={found}
-                  className={cn(
-                    "size-3 ring-1 ring-foreground/15 ring-inset",
-                    shadeOf({ count: found, of: 3 }),
-                  )}
-                />
-              ))}
-            </span>
-            {judging ? "None to all right" : "No to all bugs found"}
-          </li>
-          <li className="flex items-center gap-1.5">
-            <OctagonXIcon aria-hidden="true" className="size-3.5 text-negative" />
-            {judging ? "Mistakes" : "False alarms"}
-          </li>
-        </ul>
-      }
-    >
-      <Panel>
-        <Table>
-          <Head>
-            <Row>
-              <Column>Pull request</Column>
-              <Column>{again ? "Tries" : "Result"}</Column>
-              <Column
-                className={NUMBER}
-                title={again ? "Half of the tries took this long, or less" : undefined}
-              >
-                Time
-              </Column>
-            </Row>
-          </Head>
-          <Body>
-            {cases.map((test, index) => (
-              <Fragment key={test.id}>
-                {several && test.codebase !== cases[index - 1]?.codebase && (
-                  <Row className="bg-muted/50 hover:bg-muted/50">
-                    <th
-                      scope="rowgroup"
-                      colSpan={3}
-                      className="px-4 py-2 font-normal text-muted-foreground"
-                    >
-                      {test.codebase}
-                    </th>
-                  </Row>
-                )}
-                <Row>
-                  <Cell className="min-w-44">
-                    <Link to={to.test(test.id)} className={LINK}>
-                      {test.title}
-                    </Link>
-                    <p className="text-muted-foreground">
-                      {formatNumber(test.lines)} lines,{" "}
-                      {test.bugs ? count(test.bugs, "bug") : "no bug"}
-                      {test.changed && ", since changed"}
-                    </p>
-                  </Cell>
-                  <Cell>
-                    <span className="flex flex-wrap gap-1">
-                      {tries.get(test.id)?.map((cell) => (
-                        <Try key={cell.id} trial={cell} bugs={test.bugs} />
-                      ))}
-                    </span>
-                  </Cell>
-                  <Cell className={cn(NUMBER, "whitespace-nowrap")}>
-                    {test.seconds === null ? "–" : formatDuration(1000 * test.seconds)}
-                  </Cell>
-                </Row>
-              </Fragment>
-            ))}
-          </Body>
-        </Table>
-      </Panel>
-    </Section>
+    <Table>
+      <Head>
+        <Row>
+          <Column>Pull request</Column>
+          <Column>{again ? "Tries" : "Result"}</Column>
+          <Column
+            className={NUMBER}
+            title={again ? "Half of the tries took this long, or less" : undefined}
+          >
+            Time
+          </Column>
+        </Row>
+      </Head>
+      <Body>
+        {cases.map((test) => (
+          <Row key={test.id}>
+            <Cell className="min-w-44">
+              <Link to={to.test(test.id)} className={LINK}>
+                {test.title}
+              </Link>
+              <p className="text-muted-foreground">
+                {formatNumber(test.lines)} lines, {test.bugs ? count(test.bugs, "bug") : "no bug"}
+                {test.changed && ", since changed"}
+              </p>
+            </Cell>
+            <Cell>
+              <span className="flex flex-wrap gap-1">
+                {tries.get(test.id)?.map((cell) => (
+                  <Try key={cell.id} trial={cell} bugs={test.bugs} />
+                ))}
+              </span>
+            </Cell>
+            <Cell className={cn(NUMBER, "whitespace-nowrap")}>
+              {test.seconds === null ? "–" : formatDuration(1000 * test.seconds)}
+            </Cell>
+          </Row>
+        ))}
+      </Body>
+    </Table>
   );
 }
 

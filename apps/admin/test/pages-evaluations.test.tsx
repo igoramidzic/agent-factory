@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { EvaluationDetail, SoughtBug } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
+import type { Json } from "../src/web/lib/api";
 import { ago, HOUR, listed, MINUTE } from "./answers";
 import {
   cell,
@@ -44,6 +46,7 @@ const visit = (at: string, more: Parameters<typeof open>[1] = {}) =>
     ...more,
   });
 
+const RESULTS = "What it caught and what it missed";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
 describe("the evaluations", () => {
@@ -378,7 +381,7 @@ describe("an evaluation", () => {
   });
 
   it("has each review in a table, and each leads to what the model said", async () => {
-    show(
+    const { user } = show(
       evaluationDetail({
         cases: [
           pullRequest("shop/a"),
@@ -401,8 +404,8 @@ describe("an evaluation", () => {
         ],
       }),
     );
-    await screen.findByRole("heading", { name: "Every review" });
-    const table = section("Every review");
+    await user.click(await screen.findByRole("button", { name: "By how the review went" }));
+    const table = section(RESULTS);
     const names = table
       .getAllByRole("link")
       .map((link) => link.getAttribute("aria-label") ?? link.textContent)
@@ -418,12 +421,13 @@ describe("an evaluation", () => {
       "Try 4: failed. The provider of the model did not answer",
       "Try 5: came to no result. It ran out of time, after 20 min",
     ]);
-    expect(table.getByRole("columnheader", { name: "Tries" })).toBeTruthy();
-    // With several codebases, each has a line above its pull requests.
-    expect(table.getAllByRole("rowheader").map(({ textContent }) => textContent)).toEqual([
-      "Shop",
-      "Bank",
+    expect(table.getAllByRole("columnheader", { name: "Tries" })).toHaveLength(2);
+    // They are told apart by how the reviews went, not by their codebase.
+    expect(table.getAllByRole("button", { expanded: true }).map(said)).toEqual([
+      "Found some of the bugs1 pull request",
+      "Not over yet1 pull request",
     ]);
+    expect(table.queryByText("Bank")).toBeNull();
     expect(said(rowOf("Change bank/a"))).toContain("1 lines, no bug, since changed");
     expect(table.getByRole("link", { name: /failed/ }).getAttribute("href")).toBe(
       "/reviews/evaluations/trial/f",
@@ -433,8 +437,93 @@ describe("an evaluation", () => {
     );
   });
 
+  describe("with many bugs to find", () => {
+    const bug = (id: string, more: Partial<Json<SoughtBug>> = {}): Json<SoughtBug> => ({
+      id,
+      caseId: "shop/a",
+      severity: "medium",
+      kind: "logic",
+      reach: "change",
+      title: `Bug ${id}`,
+      tries: [{ trial: `t-${id}`, repeat: 1, found: true }],
+      ...more,
+    });
+    const missed = (id: string) => [{ trial: `t-${id}`, repeat: 1, found: false }];
+    const many = (more: Partial<Json<EvaluationDetail>> = {}) =>
+      evaluationDetail({
+        sought: [
+          ...Array.from({ length: 9 }, (_, index) => bug(String(index))),
+          bug("last", { tries: missed("last") }),
+          bug("leak", { kind: "security", severity: "high", tries: missed("leak") }),
+          bug("guess", {
+            kind: "security",
+            tries: [
+              { trial: "g1", repeat: 1, found: true },
+              { trial: "g2", repeat: 2, found: false },
+            ],
+          }),
+        ],
+        ...more,
+      });
+    const groups = () =>
+      section(RESULTS)
+        .getAllByRole("button")
+        .filter((button) => button.hasAttribute("aria-expanded"))
+        .map(said);
+    const LOGIC = "LogicThe code works out the wrong thing.9 of 10 found";
+    const SECURITY = "SecuritySomebody can see or do what they should not.1 of 3 found";
+    const CLEAN = "Changes with nothing wrongHere a good review raises no false alarm.1 of 1 right";
+
+    it("groups them by kind of problem, and what it found least comes first", async () => {
+      const { user } = show(many());
+      await screen.findByRole("heading", { name: RESULTS });
+      expect(groups()).toEqual([SECURITY, LOGIC, CLEAN]);
+      expect(screen.queryByRole("link", { name: "Bug leak" })).toBeNull();
+
+      await user.click(button(/^Security/));
+      expect(section(RESULTS).getAllByRole("listitem").map(said)).toEqual([
+        "Bug leakHighIn “Change shop/a”Missed",
+        "Bug guessMediumIn “Change shop/a”Found in 1 of 2",
+      ]);
+      expect(screen.getByRole("link", { name: "Bug leak" }).getAttribute("href")).toBe(
+        "/reviews/evaluations/trial/t-leak",
+      );
+      // It leads to a review that shows what went wrong. Each try has a link of its own.
+      expect(screen.getByRole("link", { name: "Bug guess" }).getAttribute("href")).toBe(
+        "/reviews/evaluations/trial/g2",
+      );
+      expect(
+        screen.getByRole("link", { name: "Bug guess, try 1: Found" }).getAttribute("href"),
+      ).toBe("/reviews/evaluations/trial/g1");
+      // So it is still open for whoever comes back.
+      expect(where()).toContain("open=security");
+      await user.click(button(/^Security/));
+      expect(screen.queryByRole("link", { name: "Bug leak" })).toBeNull();
+    });
+
+    it("leaves the kinds where they are while it runs", async () => {
+      show(many({ state: "running" }));
+      await screen.findByRole("heading", { name: RESULTS });
+      expect(groups()).toEqual([LOGIC, SECURITY, CLEAN]);
+    });
+
+    it("has only the reviews to show until one is over", async () => {
+      show(
+        evaluationDetail({
+          state: "running",
+          sought: [],
+          cases: [pullRequest("shop/a")],
+          cells: [cell("shop/a", { status: "waiting", seconds: null, planted: 0, found: 0 })],
+        }),
+      );
+      await screen.findByRole("heading", { name: RESULTS });
+      expect(groups()).toEqual(["Not over yet1 pull request"]);
+      expect(screen.queryByRole("button", { name: "By kind of problem" })).toBeNull();
+    });
+  });
+
   it("says how long a review takes, by the size of the change", async () => {
-    show(
+    const { user } = show(
       evaluationDetail({
         result: result(SONNET, {
           times: [
@@ -458,6 +547,7 @@ describe("an evaluation", () => {
       "50 sLongest 1 min 30 s3 reviews",
       "5 min1 review",
     ]);
+    await user.click(button("By how the review went"));
     expect(said(rowOf("Change shop/a").lastElementChild!)).toBe("31 s");
     expect(said(rowOf("Change shop/b").lastElementChild!)).toBe("–");
   });
@@ -491,7 +581,7 @@ describe("an evaluation", () => {
     );
     // There is no score, so nothing is said of it.
     expect(screen.queryByText("Score")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Every review" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: RESULTS })).toBeNull();
     expect(
       screen.getByRole("heading", { name: "The same bugs in ever larger changes" }),
     ).toBeTruthy();

@@ -14,6 +14,7 @@ import {
   type JudgeResult,
   type Misjudged,
 } from "./judges";
+import { usual } from "./comparison";
 import { median, resultIn, type Handled, type ModelResult, type Share } from "./results";
 import { grouped } from "./score";
 import {
@@ -28,6 +29,7 @@ import {
   type InstructionsFor,
   type Obstacle,
   type Shortfall,
+  type TestedBug,
   type Trial,
   type TrialStatus,
   type Verdict,
@@ -108,6 +110,12 @@ export interface TrialCell {
   agreed: Share | null;
 }
 
+/** A planted bug, and what each review that is over made of it. */
+export interface SoughtBug extends TestedBug {
+  caseId: string;
+  tries: { trial: string; repeat: number; found: boolean }[];
+}
+
 export interface EvaluationDetail extends Evaluation {
   /** What came out of its reviews. Null when the model is tried as a judge. */
   result: ModelResult | null;
@@ -115,6 +123,8 @@ export interface EvaluationDetail extends Evaluation {
   judged: JudgeResult | null;
   cases: EvaluationCase[];
   cells: TrialCell[];
+  /** Of the reviews that count in the score. None when the model is tried as a judge. */
+  sought: SoughtBug[];
   misjudged: Misjudged[];
   /** What the model used in all of its trials. */
   modelTokens: Tokens;
@@ -251,6 +261,20 @@ function casesOf(trials: Trial[]): EvaluationCase[] {
     .sort((a, b) => (a.size ?? -1) - (b.size ?? -1) || (a.id < b.id ? -1 : 1));
 }
 
+/** Each bug once, with all the reviews that could have found it. */
+function soughtIn(trials: Trial[]): SoughtBug[] {
+  const looks = usual(trials).flatMap(({ id, caseId, repeat, tested, found }) =>
+    tested!.bugs.map((bug) => ({
+      bug: { ...bug, caseId },
+      look: { trial: id, repeat, found: found.includes(bug.id) },
+    })),
+  );
+  return [...grouped(looks, ({ bug }) => `${bug.caseId} ${bug.id}`).values()].map((mine) => ({
+    ...mine[0]!.bug,
+    tries: mine.map(({ look }) => look).sort((a, b) => a.repeat - b.repeat),
+  }));
+}
+
 const GONE = "There is no such evaluation. Somebody may have deleted it.";
 
 /** An evaluation as it is now, with its trials. */
@@ -295,6 +319,7 @@ export async function describeEvaluation(
           agreed: agreed.get(id) ?? null,
         }),
       ),
+      sought: judging ? [] : soughtIn(trials),
       misjudged: misjudgedOf(known, trials),
       modelTokens: allTokens(trials.map(({ tokens }) => tokens)),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),

@@ -17,6 +17,7 @@ export type {
   EvaluationRow,
   EvaluationState,
   NewEvaluation,
+  SoughtBug,
   StopReason,
   TrialCell,
 } from "./evaluations";

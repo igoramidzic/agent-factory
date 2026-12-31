@@ -352,6 +352,16 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     expect(evaluation.cells.slice(-1)).toMatchObject([
       { status: "waiting", planted: 0, seconds: null },
     ]);
+    // Each bug that counts in the score, with every review that is over and could have found it.
+    expect(evaluation.sought.map(({ caseId, id }) => [caseId, id])).toEqual(
+      FIRST.bugs.map(({ id }) => [FIRST.id, id]),
+    );
+    const { id: first, title, kind, severity, reach } = FIRST.bugs[0]!;
+    expect(evaluation.sought[0]).toMatchObject({ id: first, title, kind, severity, reach });
+    const tries = evaluation.sought.flatMap(({ tries }) => tries);
+    expect(tries).toHaveLength(2 * FIRST.bugs.length);
+    expect(tries.filter(({ found }) => found)).toHaveLength(3);
+    expect(tries[0]).toEqual({ trial: trials[0], repeat: 1, found: true });
   });
 
   it("says when its cases or its reviewer are not the same all through", async () => {
@@ -396,6 +406,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     const evaluation = await detail(id);
     expect(evaluation).toMatchObject({
       result: null,
+      sought: [],
       judged: {
         model: "small",
         done: 2,

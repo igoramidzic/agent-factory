@@ -62,16 +62,16 @@ These show whether a change to the instructions helps. For the model that you de
 
 ## Read the results
 
-| On the page         | What it says                                                                                                                                                                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Score               | Up to 100. Missing a bug and raising a false alarm lower it alike. Beside it is the range in which the score would lie on other pull requests of this kind, 19 times out of 20                                                                 |
-| No result           | How many reviews [came to none](#reviews-without-a-result) because of the model                                                                                                                                                                |
-| False alarms        | Wrong findings in a review, on average. People stop reading a reviewer that is often wrong, so look at this number by itself, too                                                                                                              |
-| Tokens              | What the model used for a review, on average. What the judge used is not in it                                                                                                                                                                 |
-| Time                | Half of the reviews took this long, or less. See [how long a review takes](#how-long-a-review-takes)                                                                                                                                           |
-| Cost                | An estimate of what all of the evaluation cost [at list prices](#what-an-evaluation-costs). Hover over it to see the reviewer and the judge apart                                                                                              |
-| Which bugs it finds | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
-| Every review        | What the model said, next to what is known. Correct a grade there if it is wrong                                                                                                                                                               |
+| On the page                       | What it says                                                                                                                                                                                                                                   |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Score                             | Up to 100. Missing a bug and raising a false alarm lower it alike. Beside it is the range in which the score would lie on other pull requests of this kind, 19 times out of 20                                                                 |
+| No result                         | How many reviews [came to none](#reviews-without-a-result) because of the model                                                                                                                                                                |
+| False alarms                      | Wrong findings in a review, on average. People stop reading a reviewer that is often wrong, so look at this number by itself, too                                                                                                              |
+| Tokens                            | What the model used for a review, on average. What the judge used is not in it                                                                                                                                                                 |
+| Time                              | Half of the reviews took this long, or less. See [how long a review takes](#how-long-a-review-takes)                                                                                                                                           |
+| Cost                              | An estimate of what all of the evaluation cost [at list prices](#what-an-evaluation-costs). Hover over it to see the reviewer and the judge apart                                                                                              |
+| Which bugs it finds               | By where the proof is, by kind and by severity. **Promise not kept** is what [the author said and the change does not do](#promises-that-a-change-does-not-keep). Bugs whose proof is in a file that the change does not touch are the hardest |
+| What it caught and what it missed | The planted bugs by kind of problem, such as **Security** or **Stored data**. See [what it caught](#what-it-caught-and-what-it-missed)                                                                                                         |
 
 **By kind of pull request** shows the same for standard, large and infrastructure changes and those to a large repository, because a model can be good at one and poor at another.
 
@@ -80,6 +80,15 @@ An evaluation on nothing but pull requests without a bug has no score. Go by its
 **Report** has all this in words, for whoever decides. See [reports](#reports).
 
 **Models** takes all evaluations together. It ranks the models, and shows how the score of each one changed. When a pull request, the judge or what the reviewer is told changes, older reviews leave the ranking. They stay in the chart, where a line joins only scores that can be compared.
+
+### What it caught and what it missed
+
+The page of an evaluation groups its results in two ways. What went worst comes first, and the groups start folded unless there are only a few results:
+
+- **By kind of problem** says how many of the planted bugs of each kind were found. Open a kind to see its bugs, with what was missed first, and choose a bug to see the review. **Changes with nothing wrong** are the pull requests without a bug, on which a good review raises no false alarm.
+- **By how the review went** has the pull requests themselves: those where it found none of the bugs, some or all of them, and those where it raised a false alarm though nothing is wrong. Choose a result to see what the model said next to what is known, and correct a grade there if it is wrong.
+
+The groups that are open are in the address of the page, so a link shows others the same. An evaluation of a judge has its pull requests by whether it graded everything right.
 
 ### How long a review takes
 
@@ -92,7 +101,7 @@ A big change takes longer than a small one, so one time for all reviews would mo
 | Longest        | The slowest review                                                                                                             |
 | Reviews        | How many there were. With only a few, one more can change the numbers a lot                                                    |
 
-**Every review** has the time of each pull request. With several tries it is their median, and the text of each square says how long that try took. **Models** and [reports](#reports) put the times of several models beside each other. Evaluations from before this was shown have it, too. Reports that were saved before do not.
+**By how the review went** has the time of each pull request. With several tries it is their median, and the text of each square says how long that try took. **Models** and [reports](#reports) put the times of several models beside each other. Evaluations from before this was shown have it, too. Reports that were saved before do not.
 
 - The time is that of the reviewer, from its start to its result. Waiting for a turn and the work of the judge are not in it.
 - Waiting for the provider is in it. The more reviews run at once, the longer each can take, so compare evaluations that ran with the same `AF_AUTO_REVIEW_EVALUATIONS`.

@@ -559,6 +559,34 @@ export const BUG_GROUPS: {
   },
 };
 
+/** What each kind of bug means for whoever does not read the code. */
+export const PROBLEMS: Record<keyof ModelResult["kind"], string> = {
+  goal: "The change does not do what its author says.",
+  logic: "The code works out the wrong thing.",
+  callers: "Something else stops working, because it relied on how it was before.",
+  data: "Data is lost, is wrong, or cannot be read any more.",
+  concurrency: "Two things happen at once and get in each other’s way.",
+  errors: "Something fails, and the code does not deal with it well.",
+  security: "Somebody can see or do what they should not.",
+  rules: "The change breaks a rule that the repository has written down.",
+};
+
+/** How the tries on one pull request went, the worst first. */
+export type CaseOutcome =
+  "none" | "alarm" | "some" | "all" | "quiet" | "mistakes" | "agreed" | "without" | "open";
+export const CASE_OUTCOMES: Record<CaseOutcome, Word> = {
+  none: { label: "Found none of the bugs", icon: OctagonXIcon, tone: "bad" },
+  alarm: { label: "False alarm, though nothing is wrong", icon: OctagonXIcon, tone: "bad" },
+  some: { label: "Found some of the bugs", icon: CircleAlertIcon, tone: "warn" },
+  all: { label: "Found every bug", icon: CircleCheckIcon, tone: "good" },
+  quiet: { label: "Nothing is wrong, and no false alarm", icon: CircleCheckIcon, tone: "good" },
+  mistakes: { label: "Made a mistake", icon: OctagonXIcon, tone: "bad" },
+  agreed: { label: "Graded everything right", icon: CircleCheckIcon, tone: "good" },
+  without: { label: "A try came to no result", icon: CircleAlertIcon, tone: "warn" },
+  open: { label: "Not over yet", icon: Clock3Icon, tone: "quiet" },
+};
+export const ALL_CASE_OUTCOMES = Object.keys(CASE_OUTCOMES) as CaseOutcome[];
+
 export const CHAT_WORDS: Record<ChatState, Word> = {
   working: { label: "Working", icon: ActivityIcon, tone: "busy" },
   waiting: {

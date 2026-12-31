@@ -202,6 +202,10 @@ export const evaluationDetail = (
     cell("shop/a", { verdicts: { found: 1, real: 0, false: 1, unclear: 0 } }),
     cell("shop/b", { planted: 0, found: 0 }),
   ],
+  sought: [
+    { ...BUGS[0], caseId: "shop/a", tries: [{ trial: "trial-shop/a", repeat: 1, found: true }] },
+    { ...BUGS[1], caseId: "shop/a", tries: [{ trial: "trial-shop/a", repeat: 1, found: false }] },
+  ],
   judged: null,
   misjudged: [],
   modelTokens: { input: 500_000, cached: 400_000, output: 100_000 },

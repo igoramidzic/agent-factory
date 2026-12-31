@@ -29,6 +29,7 @@ import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
 import { JudgeNumbers, MistakeKinds } from "./judges";
 import { Matrix } from "./matrix";
+import { Gradings, Results } from "./results";
 import { ReviewTimes } from "./review-times";
 
 type Detail = Json<EvaluationDetail>;
@@ -90,15 +91,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
               <MistakeKinds id={evaluation.id} misjudged={misjudged} />
             </>
           )}
-          {cases.length > 0 && (
-            <Matrix
-              title="Every pull request"
-              description="How many findings on each it graded right. Choose one to see them."
-              cases={cases}
-              cells={cells}
-              judging
-            />
-          )}
+          {cases.length > 0 && <Gradings cases={cases} cells={cells} />}
         </>
       ) : result && trials.done ? (
         <>
@@ -121,12 +114,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         </Panel>
       )}
       {kind === "reviews" && usual.length > 0 && (
-        <Matrix
-          title="Every review"
-          description="Choose one to see what the model said, and to correct a grade."
-          cases={usual}
-          cells={of(usual)}
-        />
+        <Results evaluation={evaluation} cases={usual} cells={of(usual)} />
       )}
       {kind === "reviews" && sizes.length > 0 && (
         <Matrix

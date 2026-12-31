@@ -7,14 +7,17 @@ export const Fold = ({
   title,
   aside,
   open = false,
+  onOpenChange,
   children,
 }: {
   title: ReactNode;
   aside?: ReactNode;
   open?: boolean;
+  /** For whoever keeps by themselves which ones are open. */
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) => (
-  <Collapsible defaultOpen={open}>
+  <Collapsible {...(onOpenChange ? { open, onOpenChange } : { defaultOpen: open })}>
     <CollapsibleTrigger className="w-full items-start gap-2 px-4 py-2.5 hover:bg-foreground/[0.03] focus-visible:ring-inset">
       <ChevronRightIcon
         aria-hidden="true"
