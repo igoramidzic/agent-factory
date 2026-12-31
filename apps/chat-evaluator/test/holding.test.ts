@@ -7,6 +7,7 @@ import {
   requirementsOf,
   TEST_CHATS,
   TOOL_GROUPS,
+  type Moment,
   type TestChat,
   type World,
 } from "@af/chat-cases";
@@ -469,6 +470,32 @@ describe.skipIf(!hasTestDatabase)("a long chat", options, () => {
         verdict: text === "Names the right limit." ? "missed" : "met",
       })),
     );
+    // All of it can be watched, with who said what.
+    const { rows: told } = await database.pool.query<{ moment: Moment }>(
+      "SELECT moment FROM moments ORDER BY at,position",
+    );
+    const moments = told.map(({ moment }) => moment);
+    expect(moments.every(({ seconds, at }) => seconds !== null && at > 0)).toBe(true);
+    const talk = moments.filter(({ kind }) => kind !== "look");
+    expect(talk).toMatchObject([
+      { kind: "person", by: "test", text: "What does shipping cost?", topic: 1 },
+      { kind: "step", model: "claude", text: "" },
+      { kind: "call", tool: "read_file", input: { path: "src/shipping.js" }, failed: false },
+      { kind: "step", model: "claude", text: "It costs 4.95." },
+      { kind: "answer", turn: 1, text: "It costs 4.95.", error: null },
+      { kind: "person", by: "model", text: "And when is it free?", topic: 2, before: "settled" },
+      { kind: "step", turn: 2, text: "It is free from 75." },
+      { kind: "answer", turn: 2 },
+      { kind: "person", leaves: true, before: "settled" },
+    ]);
+    const looks = moments.filter((moment) => moment.kind === "look");
+    expect(looks[0]).toMatchObject({ requirement: IN_CHARACTER.text, verdict: "met" });
+    expect(
+      looks.filter(({ requirement }) => requirement === "Names the right limit."),
+    ).toMatchObject([
+      { look: 1, verdict: "missed", quotes: ["free from 75"] },
+      { look: 2, verdict: "missed" },
+    ]);
     // Nobody tells the judge whose chat it is, or what the test itself saw.
     const asked = models.requests.map((request) => request.system + promptOf(request)).join();
     expect(asked).not.toContain("anthropic");

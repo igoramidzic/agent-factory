@@ -6,6 +6,7 @@ import {
   isLong,
   type ChangedFile,
   type Evidence,
+  type PersonMoment,
   type Step,
   type TestChat,
   type Turn,
@@ -14,16 +15,18 @@ import type { AgentFactoryClient } from "@af/client";
 import type { LanguageModel } from "@af/core";
 import {
   conversationEventSchema,
+  planMarkdown,
   planReplies,
   type EventDto,
   type FileDiff,
   type JiraBoard,
   type TaskDetailDto,
 } from "@af/core/api-contract";
-import { talk } from "./person";
+import { talk, type Move } from "./person";
 import type { SimulatedGitLab } from "./world/gitlab";
 import { Broken, TEAM, type Service } from "./world/service";
-import { readTraces, type Failure } from "./traces";
+import { UNTOLD, type Story } from "./story";
+import { momentsOf, readTraces, type Failure } from "./traces";
 
 /** One answer may take this long. */
 const TURN_MS = 10 * 60_000;
@@ -43,10 +46,13 @@ export async function hold(
   service: Service,
   {
     person,
+    story = UNTOLD,
     signal,
   }: {
     /** Plays the person of a long chat. */
     person?: LanguageModel | undefined;
+    /** Told what happens while it happens. */
+    story?: Story;
     signal: AbortSignal;
   },
 ): Promise<Outcome> {
@@ -63,9 +69,49 @@ export async function hold(
   if (long && !person) throw new Error(`Nobody plays the person of ${chat.id}.`);
   const moves = long
     ? talk(chat.talk, turns, givenUp, { model: person!, signal })
-    : chat.steps.map((step) => ({ step, topic: undefined }));
+    : chat.steps.map((step): Partial<Move> & Pick<Move, "step"> => ({ step }));
+  const agentsOf = ({ agents = [] }: TaskDetailDto) =>
+    new Map(agents.map(({ taskId, name }) => [taskId, name]));
+  /** Tells what the agent has done so far. */
+  const tell = async (task: TaskDetailDto, turn: number) => {
+    const work = momentsOf(traces.rows(), task.id, agentsOf(task));
+    story.show(...work);
+    const text = STOPPED.has(task.status) ? "" : writtenNow(await allEvents(client, task.id, seen));
+    // Once it is whole, it is a part of the work.
+    if (text && !work.some((one) => one.kind === "step" && one.text.includes(text)))
+      story.show({ kind: "writing", id: "writing", at: Date.now(), seconds: null, turn, text });
+    else story.drop("writing");
+  };
+  /** The person's next message, which a model may have to think about first. */
+  const begins = () => {
+    const turn = turns.length + 1;
+    const next = { kind: "person" as const, id: `person ${turn}`, at: Date.now(), turn };
+    const last = turns.at(-1)?.topic;
+    if (long && last) story.show({ ...next, seconds: null, by: "model", text: "", topic: last });
+    return (more: Partial<PersonMoment>) =>
+      story.show({
+        ...next,
+        seconds: (Date.now() - next.at) / 1000,
+        by: "test",
+        text: "",
+        ...more,
+      });
+  };
+  const became = (topic: number) => (givenUp.includes(topic) ? "givenUp" : "settled");
+  let write = begins();
 
-  for await (const { step, topic } of moves) {
+  for await (const { step, topic, own } of moves) {
+    if ("approve" in step && plan === undefined) break; // There is nothing to approve.
+    const last = turns.at(-1)?.topic;
+    write({
+      ...(own && { by: "model" }),
+      text: "say" in step ? step.say : "",
+      ...("approve" in step && { presses: "plan" }),
+      ...("take" in step && { presses: "suggestion" }),
+      ...("files" in step && step.files && { files: step.files.map(({ name }) => name) }),
+      ...(topic && { topic }),
+      ...(topic && last && topic !== last && { before: became(last) }),
+    });
     const attachment = await upload(client, step);
     const planning = "plan" in step && step.plan;
     const text = "say" in step ? step.say : "approve" in step ? planReplies.approve : "";
@@ -89,7 +135,6 @@ export async function hold(
         }),
       });
     else {
-      if ("approve" in step && plan === undefined) break; // There is nothing to approve.
       await client.sendMessage(task.id, {
         requestId: randomUUID(),
         text,
@@ -97,23 +142,43 @@ export async function hold(
       });
     }
     const id = task.id;
-    task = await finished(service, id, signal);
+    const { length } = turns;
+    // Whoever looks on must not disturb the chat.
+    task = await finished(service, id, signal, (now) => tell(now, length + 1).catch(() => {}));
     const events = await allEvents(client, id, seen);
     seen = events.at(-1)?.seq ?? seen;
-    const { turn: held, planned } = readTurn(
-      text || task.prompt,
-      task,
-      events,
-      (Date.now() - started) / 1000,
-    );
+    const {
+      turn: held,
+      answer,
+      planned,
+    } = readTurn(text || task.prompt, task, events, (Date.now() - started) / 1000);
     turns.push(topic === undefined ? held : { ...held, topic });
-    plan = planned;
-    if (held.error) break; // What follows builds on an answer that is not there.
+    plan = planned?.seq;
+    const { error, cites, offers, seconds } = held;
+    story.drop("writing");
+    story.show({
+      kind: "answer",
+      id: `answer ${turns.length}`,
+      at: Date.now(),
+      seconds: 0,
+      turn: turns.length,
+      text: answer,
+      error,
+      cites,
+      offers,
+      took: seconds,
+    });
+    if (error) break; // What follows builds on an answer that is not there.
+    write = begins();
   }
+  const topicOfLast = turns.at(-1)?.topic;
+  if (topicOfLast && !turns.at(-1)!.error)
+    write({ by: "model", topic: topicOfLast, before: became(topicOfLast), leaves: true });
 
   const main = task!.id;
-  const agents = task!.agents ?? [];
-  const recorded = await readTraces(traces, main, new Map(agents.map((a) => [a.taskId, a.name])));
+  const recorded = await readTraces(traces, main, agentsOf(task!));
+  // The last rows came after the last answer.
+  story.show(...momentsOf(traces.rows(), main, agentsOf(task!)));
   const after = await snapshot(client, gitlab, chat);
   const [documents, changes] = await Promise.all([
     client
@@ -180,11 +245,30 @@ export class NoSuggestion extends Error {
   }
 }
 
-/** Waits until the chat and all of its sub-agents rest. */
-async function finished({ client, exitCode, output }: Service, id: string, signal: AbortSignal) {
+/** What the agent has written since its last call. A note comes whole, and is told with the work. */
+function writtenNow(events: EventDto[]): string {
+  let text = "";
+  for (const event of events) {
+    const parsed = conversationEventSchema.safeParse(event);
+    if (!parsed.success) continue;
+    if (parsed.data.type === "agent.tool") text = "";
+    if (parsed.data.type === "agent.message")
+      text = parsed.data.payload.note ? "" : text + parsed.data.payload.text;
+  }
+  return text.trim();
+}
+
+/** Waits until the chat and all of its sub-agents rest. `onLook`: told how it stands meanwhile. */
+async function finished(
+  { client, exitCode, output }: Service,
+  id: string,
+  signal: AbortSignal,
+  onLook: (task: TaskDetailDto) => Promise<void>,
+) {
   for (const until = Date.now() + TURN_MS; ; await sleep(500, undefined, { signal })) {
     if (exitCode() !== undefined) throw new Broken("The chat service ended: " + output());
     const task = await client.getTask(id);
+    await onLook(task);
     const waits = task.agents?.some(({ status }) => !STOPPED.has(status));
     if (STOPPED.has(task.status) && !waits) {
       // A report of a sub-agent starts the next turn a moment after it ended.
@@ -237,7 +321,9 @@ function readTurn(said: string, task: TaskDetailDto, events: EventDto[], seconds
     offers: [...new Set(offers)],
     seconds,
   };
-  return { turn, planned: plan && last.seq };
+  const answer = [last?.payload.summary, plan && planMarkdown(plan)].filter(Boolean).join("\n\n");
+  /** `answer`: as the person sees it. `planned`: where they can approve a plan. */
+  return { turn, answer, planned: plan && { seq: last.seq } };
 }
 
 /** What the changed parts of a file are now, with the lines around them. */

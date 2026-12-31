@@ -147,6 +147,16 @@ Behind each card, what is broken comes first, with what went wrong. There are tw
 
 If a provider’s limit is reached or a key is refused, the evaluation stops and loses nothing. Choose **Go on** once that is settled.
 
+### Watch a chat
+
+Every try of a test chat has a page that shows the chat itself, also while it goes on. While an evaluation runs, its page lists under **Right now** what is held at the moment. Choose one to watch it.
+
+- **Who takes part** is at the top: the person, the agent and the judge, each with its model, what it does right now, what it cost, and when it was busy. Click a bar to see what happened then.
+- **What was said and done** is the chat as somebody in it would see it, with the agent's notes, each call of a tool with what it was given and what it answered, and the model that wrote each message. "In words of the test" is what the test chat itself lays down. **Follow the chat** keeps the newest in view until you scroll up.
+- **What the judge grades** fills once the chat is over, a requirement at a time. The judge looks again before something counts as not met, and you see that too. Click a quote to see where in the chat it was said. The judge's verdict also stands there, below what it is about.
+
+What the judge gets to read is not changed by any of this. The page reads the table `moments`, which the evaluator fills while it holds a chat ([`moments.ts`](../packages/chat-cases/src/moments.ts) says what is in it). A chat from before that table was there is shown too, without the agent's notes, the times and who wrote what.
+
 ### Report
 
 **Report** says all this in words, for whoever decides. It begins with three answers: whether everything works, how well the model handles long chats, and whether the grades can be trusted. Below them are the numbers and what mostly went wrong. All else is closed until you open it. Send it on as a PDF, or as Markdown for a ticket. Both have everything in them.

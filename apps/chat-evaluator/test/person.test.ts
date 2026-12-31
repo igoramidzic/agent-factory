@@ -47,7 +47,7 @@ it("goes from one topic to the next, and says some of it word for word", async (
   ]);
   expect(moves).toEqual([
     { topic: 1, step: { say: "What does it cost?" } },
-    { topic: 2, step: { say: "Make it free." } },
+    { topic: 2, step: { say: "Make it free." }, own: true },
     { topic: 3, step: { say: "Open the merge request." } },
   ]);
   expect(givenUp).toEqual([]);

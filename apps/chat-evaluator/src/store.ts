@@ -1,7 +1,7 @@
 /** The test chats that wait: which one is next, and what came out of each. */
 
 import { randomUUID } from "node:crypto";
-import { mostTries, standingOf, type Evidence, type Try } from "@af/chat-cases";
+import { mostTries, standingOf, type Evidence, type Moment, type Try } from "@af/chat-cases";
 import { LEASE_SECONDS } from "@af/core";
 import { type Db, transaction } from "@af/db/connection";
 import type pg from "pg";
@@ -47,6 +47,10 @@ export interface Held extends Verdict {
   /** Of whoever played the person. */
   person?: Tokens;
 }
+
+/** The database takes no text with this character. */
+const storable = (_: string, value: unknown) =>
+  typeof value === "string" ? value.replaceAll("\0", "") : value;
 
 /** $1: the only evaluation that a terminal holds. Null: all those that no terminal holds. */
 const MINE = `CASE WHEN $1::uuid IS NULL THEN e.held_until IS NULL
@@ -121,6 +125,29 @@ export class TrialStore {
       [id, claim, LEASE_SECONDS],
     );
     return !!rowCount;
+  }
+
+  /** Forgets what was told of a trial, because its chat begins anew. */
+  begin(trial: Trial): Promise<boolean> {
+    return this.holding(trial, (db) =>
+      db.query("DELETE FROM moments WHERE trial_id=$1", [trial.id]),
+    );
+  }
+
+  /** Saves what happens in the chat of a trial, by the ID of each moment. Null: it is taken back. */
+  tell(trial: Trial, moments: ReadonlyMap<string, Moment | null>): Promise<boolean> {
+    const there = [...moments.values()].filter((moment) => moment !== null);
+    const gone = [...moments].flatMap(([id, moment]) => (moment ? [] : [id]));
+    return this.holding(trial, async (db) => {
+      await db.query("DELETE FROM moments WHERE trial_id=$1 AND id=ANY($2)", [trial.id, gone]);
+      await db.query(
+        `INSERT INTO moments(trial_id,id,at,moment)
+         SELECT $1,moment->>'id',(moment->>'at')::float8,moment
+         FROM jsonb_array_elements($2::jsonb) moment
+         ON CONFLICT (trial_id,id) DO UPDATE SET at=excluded.at,moment=excluded.moment`,
+        [trial.id, JSON.stringify(there, storable)],
+      );
+    });
   }
 
   /** Keeps a chat that is over, so that it is not held again should its judge not answer. */

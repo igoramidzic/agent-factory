@@ -90,7 +90,7 @@ const CHOICES: { value: ChatRuling; label: string }[] = [
 ];
 
 /** What a person says of a requirement counts in place of the judge's grade. */
-function Overrule({
+export function Overrule({
   grade: { id, verdict, ruling, ruledBecause },
   asked,
 }: {

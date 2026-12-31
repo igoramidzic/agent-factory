@@ -9,7 +9,13 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { ChatEvaluationDetail, ChatRow, ChatSetup, ChatTool } from "@af/admin-api";
+import type {
+  ChatEvaluationDetail,
+  ChatRow,
+  ChatSetup,
+  WatchedChatEvaluation,
+  ChatTool,
+} from "@af/admin-api";
 import { Section } from "@/components/page";
 import { State } from "@/components/state";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
@@ -20,7 +26,7 @@ import { cn } from "@/lib/utils";
 import type { Word } from "@/lib/words";
 
 export const useEvaluation = (id: string) =>
-  useApi<ChatEvaluationDetail>(
+  useApi<WatchedChatEvaluation>(
     `/chat-evaluations/${id}`,
     {},
     { every: (last) => (last?.state === "running" ? LIVE_MS : 6 * LIVE_MS), keep: false },

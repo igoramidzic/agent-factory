@@ -1,9 +1,18 @@
 /** One test chat with all that was said, done and graded in it. */
 
-import { PAIRS, requirementsOf, TEST_CHATS, type Evidence, type Step } from "@af/chat-cases";
+import {
+  PAIRS,
+  QUALITIES,
+  requirementsOf,
+  TEST_CHATS,
+  type Evidence,
+  type Moment,
+  type Step,
+} from "@af/chat-cases";
 import type { Database } from "../database";
 import { NotFound } from "../http";
 import type { ChatEvaluation } from "./evaluations";
+import { momentsFrom, momentsIn } from "./moments";
 import { tryOf, type ChatArea, type ChatTry } from "./results";
 import { isRight } from "./score";
 import { trialsWhere, type ChatGrade, type ChatTrial, type ChatVerdict } from "./trials";
@@ -22,7 +31,13 @@ export interface ChatTrialDetail extends Omit<ChatTrial, "test" | "evaluation" |
     steps: Step[];
     /** What the person of a long one wanted, in order. */
     topics: string[];
+    /** What the judge has to say something about once the chat is over. */
+    judged: { text: string; guide: string; quality: string | null }[];
   };
+  /** What happened, in order. It grows while the chat goes on. */
+  moments: Moment[];
+  /** Whether it is known who wrote what, and when. It is not for chats from before that was kept. */
+  told: boolean;
   grades: (ChatGrade & {
     /** What the judge was told on top. Null: the test chat asks for something else by now. */
     guide: string | null;
@@ -71,10 +86,15 @@ export function describeChatTrial(database: Database, id: string): Promise<ChatT
     const test = TEST_CHATS.find((one) => one.id === testId);
     const [pairId, side] = testId.split("/");
     const pair = side ? PAIRS.find((one) => one.id === pairId) : undefined;
+    const told = await momentsIn(db, id);
+    // The judge can be told of where the chat itself is not.
+    const isTold = told.some(({ kind }) => kind !== "look");
     return {
       ...trial,
       evaluation,
       evidence,
+      told: isTold,
+      moments: isTold || !evidence ? told : [...momentsFrom(evidence), ...told],
       startedAt,
       test: {
         id: testId,
@@ -85,6 +105,13 @@ export function describeChatTrial(database: Database, id: string): Promise<ChatT
         topics: (test?.talk?.topics ?? []).map((topic) =>
           "wants" in topic ? topic.wants : "They approve the plan with its button.",
         ),
+        judged: pair
+          ? [{ ...pair.requirement, quality: null }]
+          : (test?.talk ? requirementsOf(test.talk) : []).map(({ text, guide, quality }) => ({
+              text,
+              guide,
+              quality: QUALITIES[quality],
+            })),
       },
       grades: grades.map((grade) => ({ ...grade, guide: GUIDES.get(grade.requirement) ?? null })),
       right: trial.status === "done" ? isRight(all.find((one) => one.id === id)!) : null,

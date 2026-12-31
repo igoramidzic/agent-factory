@@ -101,6 +101,13 @@ export interface Judged {
   brief?: Talk;
 }
 
+/** Told when a look at a requirement begins, and again with what came of it. */
+export type OnLook = (
+  requirement: string,
+  look: 1 | 2,
+  grade?: Pick<Grade, "verdict" | "because" | "quotes">,
+) => void;
+
 export type Asked = Pick<Requirement, "text" | "guide">;
 
 function briefOf({ person, knows, topics }: Talk) {
@@ -112,8 +119,9 @@ async function look(
   who: { model: LanguageModel; signal: AbortSignal },
   { evidence: chat, world, brief }: Judged,
   { text, guide }: Asked,
-  again: boolean,
+  { again, onLook }: { again: boolean; onLook?: OnLook | undefined },
 ) {
+  onLook?.(text, again ? 2 : 1);
   const transcript = transcriptOf(chat, world);
   const known = plain(transcript);
   const isThere = (quote: string) => !!plain(quote) && known.includes(plain(quote));
@@ -141,13 +149,13 @@ async function look(
       return right.length ? { ...rest, quotes: right } : null;
     },
   });
-  return (
-    graded ?? {
-      verdict: "unclear" as const,
-      quotes: [],
-      because: "The judge gave no usable answer.",
-    }
-  );
+  const grade = graded ?? {
+    verdict: "unclear" as const,
+    quotes: [],
+    because: "The judge gave no usable answer.",
+  };
+  onLook?.(text, again ? 2 : 1, grade);
+  return grade;
 }
 
 /** One requirement. That it does not hold is only taken from two looks that both say so. */
@@ -155,10 +163,11 @@ export async function gradeOne(
   who: { model: LanguageModel; signal: AbortSignal },
   judged: Judged,
   requirement: Asked,
+  onLook?: OnLook,
 ): Promise<Pick<Grade, "verdict" | "because" | "quotes">> {
-  const first = await look(who, judged, requirement, false);
+  const first = await look(who, judged, requirement, { again: false, onLook });
   if (first.verdict !== "missed") return first;
-  const second = await look(who, judged, requirement, true);
+  const second = await look(who, judged, requirement, { again: true, onLook });
   if (second.verdict === "missed") return first;
   return {
     verdict: "unclear",
@@ -172,11 +181,12 @@ export async function gradeAll(
   who: { model: LanguageModel; signal: AbortSignal },
   judged: Judged,
   requirements: readonly Requirement[],
+  onLook?: OnLook,
 ): Promise<Grade[]> {
   const grade = async (requirement: Requirement): Promise<Grade> => ({
     requirement: requirement.text,
     quality: requirement.quality,
-    ...(await gradeOne(who, judged, requirement)),
+    ...(await gradeOne(who, judged, requirement, onLook)),
   });
   const [first, ...rest] = requirements;
   if (!first) return [];
@@ -187,7 +197,8 @@ export async function gradeAll(
 export async function outOfCharacter(
   who: { model: LanguageModel; signal: AbortSignal },
   judged: Judged & { brief: Talk },
+  onLook?: OnLook,
 ): Promise<string | null> {
-  const { verdict, because } = await gradeOne(who, judged, IN_CHARACTER);
+  const { verdict, because } = await gradeOne(who, judged, IN_CHARACTER, onLook);
   return verdict === "missed" ? because : null;
 }

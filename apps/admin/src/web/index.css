@@ -215,4 +215,9 @@
     background-color: var(--selection);
     color: var(--foreground);
   }
+  /* The words of a test chat that the judge goes by, once somebody asks for them. */
+  ::highlight(quote) {
+    background-color: var(--selection);
+    color: var(--foreground);
+  }
 }

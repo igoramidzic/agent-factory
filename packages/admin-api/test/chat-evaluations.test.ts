@@ -4,14 +4,14 @@ import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it } from "vitest";
 import type {
   AppInfo,
-  ChatEvaluationDetail,
+  WatchedChatEvaluation,
   ChatEvaluationList,
   ChatRunner,
   ChatSetup,
   ChatTrialDetail,
   NewChatEvaluation,
 } from "../src";
-import { adminWith } from "../src/testing";
+import { adminWith, insert } from "../src/testing";
 import {
   evaluationWith,
   evaluatorWith,
@@ -40,7 +40,7 @@ async function setup(options?: Parameters<typeof evaluatorWith>[0]) {
   return {
     ...evaluator,
     list: (query = "") => admin.get<ChatEvaluationList>("/chat-evaluations" + query),
-    detail: (id: string) => admin.get<ChatEvaluationDetail>(`/chat-evaluations/${id}`),
+    detail: (id: string) => admin.get<WatchedChatEvaluation>(`/chat-evaluations/${id}`),
     create: async (input: NewChatEvaluation = NEW) => {
       const { status, body } = await admin.ask("/chat-evaluations", input);
       expect(status, JSON.stringify(body)).toBe(201);
@@ -336,6 +336,79 @@ describe.skipIf(!hasTestDatabase)("an evaluation of the chats", () => {
       test: { long: true, topics: expect.arrayContaining([expect.any(String)]) as unknown },
       grades: [{ requirement: "Rule 1", verdict: "unclear", guide: null, quotes: ["Hello"] }],
     });
+  });
+
+  it("shows what goes on in a test chat, as far as it was told", async () => {
+    const { pool, admin, detail } = await setup();
+    const { id, trials } = await evaluationWith(pool, [
+      { test: LONG[0]!, status: "running" },
+      { test: LONG[1]! },
+      { test: "read-file", tools: { read_file: [true] } },
+    ]);
+    await pool.query(
+      `UPDATE trials SET started_at=now(),evidence=NULL,lease_until=now()+interval '1 minute'
+       WHERE status='running'`,
+    );
+    const said = { kind: "person", at: 1000, seconds: 0, turn: 1, by: "test", text: "Hi" };
+    const uses = { kind: "call", at: 2000, seconds: null, turn: 1, tool: "read_file", input: {} };
+    const tell = (moments: object[], trial = trials[0]!) =>
+      insert(
+        pool,
+        "moments",
+        moments.map((moment, index) => ({
+          trial_id: trial,
+          id: `m${index}`,
+          at: (moment as { at: number }).at,
+          moment: { id: `m${index}`, ...moment },
+        })),
+      );
+    const trial = (index: number) =>
+      admin.get<ChatTrialDetail>(`/chat-evaluations/trials/${trials[index]}`);
+    expect((await detail(id)).live).toMatchObject([{ id: trials[0], messages: 0, last: null }]);
+    await tell([uses, said]);
+    const [live] = (await detail(id)).live;
+    expect(live).toMatchObject({ messages: 1, last: { kind: "call", tool: "read_file" } });
+    const watched = await trial(0);
+    expect(watched).toMatchObject({ told: true, moments: [{ text: "Hi" }, { tool: "read_file" }] });
+    expect(watched.test.judged[0]).toMatchObject({
+      text: expect.any(String) as string,
+      guide: expect.any(String) as string,
+      quality: expect.any(String) as string,
+    });
+
+    // One from before this was kept still has what the judge read.
+    const look = { kind: "look", at: 3000, seconds: 1, requirement: "Rule 1", look: 1 };
+    await tell([look], trials[1]);
+    await pool.query("UPDATE trials SET evidence=$2 WHERE id=$1", [
+      trials[1],
+      {
+        turns: [
+          { said: "One?", answer: "1", topic: 1 },
+          { said: "Two?", answer: "2", topic: 2 },
+        ],
+        calls: [],
+        givenUp: [2],
+      },
+    ]);
+    expect(await trial(1)).toMatchObject({
+      told: false,
+      moments: [
+        { kind: "person", text: "One?", topic: 1 },
+        { kind: "answer", text: "1" },
+        { kind: "person", text: "Two?", topic: 2, before: "settled" },
+        { kind: "answer", text: "2" },
+        { kind: "person", leaves: true, before: "givenUp" },
+        { kind: "look" },
+      ],
+    });
+    expect((await trial(2)).moments).toMatchObject([
+      { kind: "person", text: "Hi" },
+      { kind: "call", tool: "read_file", failed: true },
+      { kind: "answer", text: "Hello" },
+    ]);
+    await pool.query("DROP TABLE moments");
+    expect(await trial(0)).toMatchObject({ told: false, moments: [] });
+    expect((await detail(id)).live).toEqual([]);
   });
 
   it("can be stopped, and go on later", async () => {

@@ -2,7 +2,6 @@
 
 import type {
   ChatComparisonAnswer,
-  ChatEvaluationDetail,
   ChatEvaluationRef,
   ChatEvaluationRow,
   ChatGrade,
@@ -22,8 +21,16 @@ import type {
   ChatUse,
   ComparedChats,
   ReportedChats,
+  WatchedChatEvaluation,
 } from "@af/admin-api";
 import type { Json } from "../src/web/lib/api";
+import type {
+  AnswerMoment,
+  CallMoment,
+  LookMoment,
+  PersonMoment,
+  StepMoment,
+} from "../src/web/lib/chat-story";
 import { ago, HOUR, MINUTE } from "./answers";
 
 /** Both have a price, so that their cost can be told. */
@@ -150,8 +157,8 @@ export const tool = (more: Partial<ChatTool> = {}): ChatTool => ({
 });
 
 export const evaluationDetail = (
-  more: Partial<Json<ChatEvaluationDetail>> = {},
-): Json<ChatEvaluationDetail> => ({
+  more: Partial<Json<WatchedChatEvaluation>> = {},
+): Json<WatchedChatEvaluation> => ({
   ...evaluationRow(),
   rows: [
     testRow(),
@@ -166,6 +173,7 @@ export const evaluationDetail = (
   tools: [tool()],
   seconds: 65,
   judged: null,
+  live: [],
   ...more,
 });
 
@@ -266,6 +274,58 @@ export const evidence = (
   ...more,
 });
 
+const when = { at: 0, seconds: 0, turn: 1 };
+export const person = (more: Partial<PersonMoment> = {}): PersonMoment => ({
+  ...when,
+  kind: "person",
+  id: `person ${more.turn ?? 1}`,
+  by: "model",
+  text: "Where is it?",
+  ...more,
+});
+export const call = (more: Partial<CallMoment> = {}): CallMoment => ({
+  ...when,
+  kind: "call",
+  id: `call ${more.tool ?? "read_file"}`,
+  tool: "read_file",
+  input: { path: "price.js" },
+  output: "const price = 5",
+  failed: false,
+  ...more,
+});
+export const step = (more: Partial<StepMoment> = {}): StepMoment => ({
+  ...when,
+  kind: "step",
+  id: "step",
+  model: "claude-sonnet-5-6",
+  text: "",
+  tokens: { input: 10, output: 5, cached: 0 },
+  ...more,
+});
+export const answer = (more: Partial<AnswerMoment> = {}): AnswerMoment => ({
+  ...when,
+  kind: "answer",
+  id: `answer ${more.turn ?? 1}`,
+  text: "It costs 5.",
+  error: null,
+  cites: [],
+  offers: [],
+  took: 8,
+  ...more,
+});
+export const look = (more: Partial<LookMoment> = {}): LookMoment => ({
+  kind: "look",
+  id: `look ${more.look ?? 1} ${more.requirement ?? ""}`,
+  at: 0,
+  seconds: null,
+  requirement: "It says what it changed",
+  look: 1,
+  verdict: null,
+  because: "",
+  quotes: [],
+  ...more,
+});
+
 export const chatTrial = (more: Partial<Json<ChatTrialDetail>> = {}): Json<ChatTrialDetail> => ({
   id: "t1",
   evaluation: {
@@ -284,6 +344,7 @@ export const chatTrial = (more: Partial<Json<ChatTrialDetail>> = {}): Json<ChatT
     long: false,
     steps: [{ say: "Hello" }],
     topics: [],
+    judged: [],
   },
   repeat: 1,
   status: "done",
@@ -301,6 +362,8 @@ export const chatTrial = (more: Partial<Json<ChatTrialDetail>> = {}): Json<ChatT
   right: true,
   expected: null,
   evidence: evidence(),
+  told: false,
+  moments: [person({ by: "test", text: "What does it cost?" }), answer()],
   startedAt: ago(90 * MINUTE),
   seconds: 12,
   tokens: use(),

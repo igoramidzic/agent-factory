@@ -1,3 +1,4 @@
+import { useMemo, useRef } from "react";
 import { useParams } from "react-router";
 import type { ChatTrialDetail } from "@af/admin-api";
 import { CostOf } from "@/components/cost";
@@ -6,7 +7,7 @@ import { Loaded } from "@/components/loaded";
 import { Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
-import { LIVE_MS, useApi, type Json } from "@/lib/api";
+import { LIVE_MS, useApi } from "@/lib/api";
 import {
   CHAT_OBSTACLES,
   chatTitleOf,
@@ -17,15 +18,22 @@ import {
   usedBy,
   VERDICTS,
 } from "@/lib/chat-evaluations";
+import { finderIn, ratedOf, remarksOf } from "@/lib/chat-story";
 import { formatDuration, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { to } from "@/lib/links";
 import { modelName } from "@af/core/model-name";
 import { useAreaName } from "./areas";
-import { Afterwards, Conversation, Text } from "./conversation";
-import { GradeCard } from "./grade";
+import { Afterwards, Text } from "./afterwards";
+import { Cast } from "./cast";
+import { Conversation } from "./conversation";
+import { useFollow, useShown } from "./follow";
+import { Grades } from "./grades";
+import { placeOf, type Trial } from "./trial-parts";
 import { TryLinks } from "./try-links";
 
-type Detail = Json<ChatTrialDetail>;
+/** Somebody watches as it goes on. A chat is small enough to be read whole each time. */
+const WATCHED_MS = 1500;
 
 export function ChatTrialPage() {
   const { id = "" } = useParams();
@@ -33,7 +41,8 @@ export function ChatTrialPage() {
     `/chat-evaluations/trials/${id}`,
     {},
     {
-      every: (last) => (last?.status === "queued" || last?.status === "running" ? LIVE_MS : false),
+      every: (last) =>
+        last?.status === "running" ? WATCHED_MS : last?.status === "queued" && LIVE_MS,
       keep: false,
     },
   );
@@ -53,15 +62,16 @@ export function ChatTrialPage() {
       }
     >
       <Loaded query={query} single>
-        {(trial) => <Trial trial={trial} />}
+        {(trial) => <TrialParts trial={trial} />}
       </Loaded>
     </Page>
   );
 }
 
-function Trial({ trial }: { trial: Detail }) {
+function TrialParts({ trial }: { trial: Trial }) {
   const { id, evaluation, test, status, reason, errors, evidence, expected, recast } = trial;
-  const { startedAt, seconds, messages, tokens, siblings } = trial;
+  const { startedAt, seconds, messages, tokens, siblings, moments } = trial;
+  const waits = status === "queued" || status === "running";
   const unclear = siblings.find((one) => one.id === id)?.unclear ?? 0;
   const roles = test.long && rolesText(evaluation);
   return (
@@ -112,76 +122,83 @@ function Trial({ trial }: { trial: Detail }) {
           </Panel>
         </Section>
       )}
-      <Requirements trial={trial} />
-      {evidence ? (
-        <>
-          <Conversation evidence={evidence} topics={test.topics} />
-          <Afterwards evidence={evidence} />
-        </>
+      {waits || moments.length > 0 ? (
+        <Watched trial={trial} />
       ) : (
-        status === "done" &&
-        !expected && (
-          <Panel>
-            <Nothing>It broke before there was a conversation.</Nothing>
-          </Panel>
-        )
+        <Grades
+          trial={trial}
+          rated={ratedOf(trial)}
+          shown={null}
+          find={() => null}
+          onGo={() => {}}
+        />
+      )}
+      {evidence && <Afterwards evidence={evidence} />}
+      {!evidence && status === "done" && !expected && (
+        <Panel>
+          <Nothing>It broke before there was a conversation.</Nothing>
+        </Panel>
       )}
     </>
   );
 }
 
-/** What somebody has to look at comes first. */
-const ORDER = ["missed", "unclear", "met"];
-
-/** What had to hold: what the test saw by itself, and what the judge had to say. */
-function Requirements({ trial: { expected, ...trial } }: { trial: Detail }) {
-  const grades = trial.grades.toSorted(
-    (a, b) => ORDER.indexOf(a.ruling ?? a.verdict) - ORDER.indexOf(b.ruling ?? b.verdict),
+/** The chat with those who take part in it, and beside it what the judge makes of it. */
+function Watched({ trial }: { trial: Trial }) {
+  const { moments, status, grades } = trial;
+  const rated = useMemo(() => ratedOf(trial), [trial]);
+  const find = useMemo(() => finderIn(moments), [moments]);
+  const remarks = useMemo(() => remarksOf(rated, find), [rated, find]);
+  const { shown, show } = useShown();
+  const end = useRef<HTMLDivElement>(null);
+  // Once it is graded, nothing is added to the chat itself any more.
+  const judging = moments.some(
+    (one) => one.kind === "look" || (one.kind === "person" && one.leaves),
   );
-  const checks = trial.checks.toSorted(
-    (a, b) => Number(a.problem === null) - Number(b.problem === null),
-  );
+  const grows = status === "running" && moments.length > 0 && !judging;
+  const { follows, follow } = useFollow(end, { grows, news: moments });
+  /** Some moments have no place of their own, such as a request that only led to calls. */
+  const goTo = (id: string) => {
+    const index = moments.findIndex((moment) => moment.id === id);
+    const moment = moments[index];
+    if (moment?.kind === "look") return show({ id: moment.requirement });
+    const seen = moments.slice(index).find((one) => document.getElementById(placeOf(one.id)));
+    if (seen) show({ id: seen.id });
+  };
+  const beside = rated.length > 0 || trial.checks.length > 0;
+  const judged =
+    grades.length > 0 || trial.checks.length > 0 || rated.some(({ verdict }) => verdict);
   return (
     <>
-      {grades.length > 0 && (
-        <Section
-          title={expected ? "What the judge said" : "What the judge graded"}
-          description={!expected && "What a person says counts in place of the judge’s grade."}
-        >
-          <Panel>
-            <ul className="divide-y">
-              {grades.map(({ guide, ...grade }) => (
-                <GradeCard key={grade.id} grade={grade} guide={guide} known={!!expected} />
-              ))}
-            </ul>
-          </Panel>
-        </Section>
-      )}
-      {checks.length > 0 && (
-        <Section title={grades.length ? "What the test saw by itself" : "What had to hold"}>
-          <Panel>
-            <ul className="divide-y">
-              {checks.map(({ text, problem, strict }) => {
-                const word = VERDICTS[problem === null ? "met" : "missed"];
-                return (
-                  <li key={text} className="grid gap-1 px-4 py-2.5">
-                    <State word={word}>
-                      <span className="sr-only">{word.label}: </span>
-                      {text}
-                      {strict && <span className="text-muted-foreground">, each time</span>}
-                    </State>
-                    {problem !== null && (
-                      <p className="max-w-3xl pl-5.5 text-muted-foreground [overflow-wrap:anywhere]">
-                        {problem}
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </Panel>
-        </Section>
-      )}
+      {status !== "queued" && <Cast trial={trial} rated={rated} onGo={goTo} />}
+      <div
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)] items-start gap-6",
+          beside && "xl:grid-cols-[minmax(0,1fr)_22rem]",
+        )}
+      >
+        {status !== "queued" && (
+          <Conversation
+            trial={trial}
+            remarks={remarks}
+            shown={shown}
+            end={end}
+            follow={grows && !follows ? follow : null}
+            onGo={show}
+          />
+        )}
+        {beside && (
+          <div
+            className={cn(
+              "grid grid-cols-[minmax(0,1fr)] gap-6 xl:sticky xl:top-17 xl:max-h-[calc(100dvh-6rem)] xl:overflow-y-auto xl:p-px",
+              // Where there is one column, what came out stands before what led to it.
+              judged && "max-xl:order-first",
+            )}
+          >
+            <Grades trial={trial} rated={rated} shown={shown} find={find} onGo={show} />
+          </div>
+        )}
+      </div>
     </>
   );
 }

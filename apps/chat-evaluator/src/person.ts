@@ -58,6 +58,8 @@ export interface Move {
   step: Step;
   /** The topic that it is about, from 1. */
   topic: number;
+  /** The words are the model's own, and not given by the brief. */
+  own?: true;
 }
 
 /**
@@ -111,7 +113,7 @@ export async function* talk(
     const { settled, message } = written;
     if (!settled && !last) {
       again++;
-      yield { topic: at + 1, step: { say: message, ...plan(now) } };
+      yield { topic: at + 1, step: { say: message, ...plan(now) }, own: true };
       continue;
     }
     if (!settled) givenUp.push(at + 1);
@@ -122,6 +124,11 @@ export async function* talk(
       if (turns.at(-1)?.offers.includes("plan")) yield { topic: at + 1, step: { approve: "plan" } };
       // Without a plan there is nothing to approve. What comes next still does.
       else givenUp.push(at + 1);
-    } else yield { topic: at + 1, step: { say: next.says ?? message, ...plan(next) } };
+    } else
+      yield {
+        topic: at + 1,
+        step: { say: next.says ?? message, ...plan(next) },
+        ...(!next.says && { own: true as const }),
+      };
   }
 }

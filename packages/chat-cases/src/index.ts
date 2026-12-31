@@ -8,6 +8,7 @@ export * from "./checks";
 export * from "./company";
 export * from "./evidence";
 export * from "./labelled";
+export type * from "./moments";
 export * from "./standing";
 export * from "./talk";
 export * from "./tools";

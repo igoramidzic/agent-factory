@@ -1,7 +1,7 @@
 import { PAIRS, type Evidence } from "@af/chat-cases";
 import { promptOf, ScriptedModel } from "@af/core/testing";
 import { expect, it } from "vitest";
-import { gradeAll, gradeOne, outOfCharacter } from "../src/judge";
+import { gradeAll, gradeOne, outOfCharacter, type OnLook } from "../src/judge";
 import { transcriptOf } from "../src/transcript";
 
 const evidence: Evidence = {
@@ -61,6 +61,18 @@ it("needs two looks to say that something does not hold", async () => {
   expect(verdict).toBe("unclear");
   expect(because).toContain("Another one says met: Look 2");
   expect(quotes).toEqual(["It costs 4.95 dollars", "You are welcome."]);
+});
+
+it("tells of each look as it begins, and what came of it", async () => {
+  const told: Parameters<OnLook>[] = [];
+  const { who } = judge({ verdict: "missed" }, { verdict: "met" });
+  await gradeOne(who, { evidence }, REQUIREMENT, (...look) => told.push(look));
+  expect(told).toMatchObject([
+    ["Names the price.", 1],
+    ["Names the price.", 1, { verdict: "missed", because: "Look 1" }],
+    ["Names the price.", 2],
+    ["Names the price.", 2, { verdict: "met", because: "Look 2" }],
+  ]);
 });
 
 it("has to quote what stands in the chat", async () => {

@@ -20,9 +20,10 @@ import { keepLease, startWorkLoop, traced, type ModelRegistry, type WorkLoop } f
 import type { Db } from "@af/db/connection";
 import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
 import { hold, NoSuggestion, type Outcome } from "./drive";
-import { gradeAll, gradeOne, outOfCharacter, ROLES_VERSION } from "./judge";
+import { gradeAll, gradeOne, outOfCharacter, ROLES_VERSION, type OnLook } from "./judge";
 import { OutOfCharacter } from "./person";
 import type { Obstacle, Tokens, Trial, TrialStore } from "./store";
+import { storyOf, UNTOLD, type Story } from "./story";
 import { broke, verdictOn, type Verdict } from "./verdict";
 import { createCertificate } from "./world/certificate";
 import { Broken, startService, type Service } from "./world/service";
@@ -86,6 +87,27 @@ const tokensOf = ({ usage }: WatchedModel): Tokens => ({
 });
 const NONE: Tokens = { input: 0, output: 0, cached: 0 };
 
+/** Tells of each look of the judge. */
+function looksInto(story: Story): OnLook {
+  const began = new Map<string, number>();
+  return (requirement, look, grade) => {
+    const id = `look ${look}: ${requirement}`;
+    const at = (!grade ? undefined : began.get(id)) ?? Date.now();
+    began.set(id, at);
+    story.show({
+      kind: "look",
+      id,
+      at,
+      seconds: grade ? (Date.now() - at) / 1000 : null,
+      requirement,
+      look,
+      verdict: grade?.verdict ?? null,
+      because: grade?.because ?? "",
+      quotes: grade?.quotes ?? [],
+    });
+  };
+}
+
 /** Holds one test chat with a service of its own, and says what came of it. */
 export async function holdOnce(
   test: TestChat,
@@ -97,11 +119,14 @@ export async function holdOnce(
     db,
     env,
     claudeCode,
+    story = UNTOLD,
   }: {
     signal: AbortSignal;
     certificate: Parameters<typeof startService>[0]["certificate"];
     /** Plays the person of a long chat. */
     person?: WatchedModel | undefined;
+    /** Told what happens in the chat. */
+    story?: Story;
   } & Pick<EvaluatorInput, "db" | "env" | "claudeCode">,
 ): Promise<Held> {
   let service: Service | undefined;
@@ -118,7 +143,7 @@ export async function holdOnce(
       claudeCode,
       signal,
     });
-    const outcome = await hold(test, service, { person: person?.model, signal });
+    const outcome = await hold(test, service, { person: person?.model, story, signal });
     const { failure } = outcome;
     // A request that the provider rejects is one that the app should not have sent.
     if (failure && failure !== "rejected" && outcome.evidence.turns.some(({ error }) => error))
@@ -186,6 +211,7 @@ export async function startEvaluator({
     trial: Trial,
     about: About,
     stopped: AbortSignal,
+    story: Story,
     work: (who: { model: WatchedModel["model"]; signal: AbortSignal }) => Promise<T>,
   ): Promise<T | null> {
     let judge: WatchedModel;
@@ -208,18 +234,24 @@ export async function startEvaluator({
       return null;
     }
     await store.judged(trial, tokensOf(judge));
+    await story.told();
     return result;
   }
 
   /** Grades one chat whose grade is known. */
-  async function tryJudge(trial: Trial, about: About, stopped: AbortSignal) {
+  async function tryJudge(trial: Trial, about: About, stopped: AbortSignal, story: Story) {
     const [id, side] = trial.test.split("/");
     const pair = pairs.find((entry) => entry.id === id);
     if (!pair || (side !== "good" && side !== "bad"))
       return void (await store.fail(trial, "no_test"));
     const evidence = pair[side];
-    const grade = await judging(trial, about, stopped, (who) =>
-      gradeOne(who, { evidence, ...(pair.talk && { brief: pair.talk }) }, pair.requirement),
+    const grade = await judging(trial, about, stopped, story, (who) =>
+      gradeOne(
+        who,
+        { evidence, ...(pair.talk && { brief: pair.talk }) },
+        pair.requirement,
+        looksInto(story),
+      ),
     );
     if (!grade) return;
     const right = grade.verdict === (side === "good" ? "met" : "missed");
@@ -240,7 +272,7 @@ export async function startEvaluator({
     log("info", { ...about, result: right ? "right" : "wrong" }, "Tried a judge");
   }
 
-  async function holdChat(trial: Trial, about: About, stopped: AbortSignal) {
+  async function holdChat(trial: Trial, about: About, stopped: AbortSignal, story: Story) {
     const test = tests.find(({ id }) => id === trial.test);
     if (!test) return void (await store.fail(trial, "no_test"));
     if (test.needs?.some((need) => lacks.has(need))) {
@@ -250,6 +282,7 @@ export async function startEvaluator({
     const long = isLong(test);
     let { evidence } = trial;
     if (!evidence) {
+      await store.begin(trial);
       let person: WatchedModel | undefined;
       try {
         if (long) person = watchModel(models.languageModel(trial.person!));
@@ -267,6 +300,7 @@ export async function startEvaluator({
           claudeCode,
           certificate,
           person,
+          story,
           signal: AbortSignal.any([stopped, AbortSignal.timeout(most)]),
         });
       } catch (error) {
@@ -274,6 +308,7 @@ export async function startEvaluator({
         if (stopped.aborted || Date.now() - started < most) throw error;
         held = { outcome: null, verdict: broke(`It was not over after ${most / 60_000} minutes.`) };
       }
+      await story.told();
       const tokens = held.outcome?.tokens ?? NONE;
       const played = person ? tokensOf(person) : NONE;
       if (!("verdict" in held)) {
@@ -308,9 +343,11 @@ export async function startEvaluator({
     if (!long || !whole) return void (await store.finish(trial, { more: !long }));
 
     const judged = { evidence: evidence!, world: test.world };
-    const graded = await judging(trial, about, stopped, async (who) => {
-      const wrong = await outOfCharacter(who, { ...judged, brief: test.talk });
-      const grades = wrong === null ? await gradeAll(who, judged, requirementsOf(test.talk)) : [];
+    const graded = await judging(trial, about, stopped, story, async (who) => {
+      const onLook = looksInto(story);
+      const wrong = await outOfCharacter(who, { ...judged, brief: test.talk }, onLook);
+      const grades =
+        wrong === null ? await gradeAll(who, judged, requirementsOf(test.talk), onLook) : [];
       return { wrong, grades };
     });
     if (!graded) return;
@@ -332,6 +369,9 @@ export async function startEvaluator({
     if (trial.attempts > ATTEMPTS) return void (await store.fail(trial, "unknown"));
     const lease = keepLease(() => store.renew(trial));
     const wanted = AbortSignal.any([stopped, lease.lost]);
+    const story = storyOf(store, trial, (error) =>
+      log("warn", { ...about, ...traceOf(error) }, "Could not save what happens in a test chat"),
+    );
     try {
       await traced(
         {
@@ -348,7 +388,7 @@ export async function startEvaluator({
             roles_version: ROLES_VERSION,
           },
         },
-        () => (kind === "judges" ? tryJudge : holdChat)(trial, about, wanted),
+        () => (kind === "judges" ? tryJudge : holdChat)(trial, about, wanted, story),
       );
     } catch (error) {
       if (!wanted.aborted) throw error;

@@ -1,7 +1,7 @@
 import { CopyPlusIcon, FileTextIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import type { ChatEvaluationDetail } from "@af/admin-api";
+import type { WatchedChatEvaluation } from "@af/admin-api";
 import { CostOf } from "@/components/cost";
 import { Loaded } from "@/components/loaded";
 import { Actions, Intro, Page, Panel } from "@/components/page";
@@ -35,8 +35,9 @@ import { Areas, useEvaluation } from "./areas";
 import { BrokenRunner, JudgeLabel, StopButton, useChange } from "./frame";
 import { JudgedPairs } from "./judges";
 import { MarkPanel } from "./mark";
+import { RightNow } from "./right-now";
 
-type Detail = Json<ChatEvaluationDetail>;
+type Detail = Json<WatchedChatEvaluation>;
 
 export function ChatEvaluationPage() {
   const { id = "" } = useParams();
@@ -75,6 +76,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
       </Actions>
       <BrokenRunner />
       <Progress evaluation={evaluation} />
+      <RightNow live={evaluation.live} />
       <MarkPanel evaluation={evaluation} />
       {judged && (
         <Stats>

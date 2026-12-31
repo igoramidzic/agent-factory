@@ -18,6 +18,7 @@ import type { Database, Query } from "../database";
 import { grouped, sum } from "../evaluations/score";
 import { NotFound, Refused, type Listed } from "../http";
 import { judgedOf, type ChatJudgeResult } from "./judges";
+import { liveIn, type ChatLive } from "./moments";
 import {
   longOnes,
   passedOf,
@@ -283,11 +284,19 @@ export async function evaluationIn(
   };
 }
 
+/** An evaluation with what goes on in it right now. */
+export interface WatchedChatEvaluation extends ChatEvaluationDetail {
+  live: ChatLive[];
+}
+
 export const describeChatEvaluation = (
   database: Database,
   which: { id: string; works: boolean },
-): Promise<ChatEvaluationDetail> =>
-  database.read("evaluator", async (db) => (await evaluationIn(db, which)).evaluation);
+): Promise<WatchedChatEvaluation> =>
+  database.read("evaluator", async (db) => ({
+    ...(await evaluationIn(db, which)).evaluation,
+    live: await liveIn(db, which.id),
+  }));
 
 /** The mean of what several trials used. */
 function usual(trials: ChatTrial[]): ChatUse | null {
