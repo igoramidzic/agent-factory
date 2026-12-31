@@ -18,7 +18,7 @@ import type { Effort, LanguageModel } from "@af/core";
 import { evidence, joined, section } from "@af/core/agent-kit";
 import { z } from "zod";
 import { ask } from "./ask";
-import { PERSON_EFFORT, PERSON_POLICY, WRITE } from "./person";
+import { PERSON_ROLE } from "./person";
 import { transcriptOf } from "./transcript";
 
 /** `unclear`: the chat does not say, or two looks do not agree. A person has to decide. */
@@ -78,11 +78,7 @@ const GRADE = {
 /** Changes with all that the person and the judge are told, so that results stay comparable. */
 export const ROLES_VERSION = createHash("sha256")
   .update(
-    JSON.stringify([
-      [PERSON_POLICY, PERSON_EFFORT, z.toJSONSchema(WRITE.schema)],
-      [POLICY, EFFORT, z.toJSONSchema(GRADE.schema)],
-      IN_CHARACTER,
-    ]),
+    JSON.stringify([PERSON_ROLE, [POLICY, EFFORT, z.toJSONSchema(GRADE.schema)], IN_CHARACTER]),
   )
   .digest("hex")
   .slice(0, 12);
@@ -112,7 +108,13 @@ export type Asked = Pick<Requirement, "text" | "guide">;
 
 function briefOf({ person, knows, topics }: Talk) {
   const wants = topics.map((topic) => ("wants" in topic ? topic.wants : "They approve the plan."));
-  return JSON.stringify({ person, saysOnlyWhenAsked: knows, wantsInThisOrder: wants });
+  const given = topics.flatMap((topic) => ("wants" in topic && topic.says ? [topic.says] : []));
+  return JSON.stringify({
+    person,
+    saysOnlyWhenAsked: knows,
+    wantsInThisOrder: wants,
+    messagesGivenWordForWord: given,
+  });
 }
 
 async function look(

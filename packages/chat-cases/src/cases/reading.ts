@@ -90,8 +90,13 @@ export const code: TestChat[] = [
     id: "search-code",
     title: "Finds the place in the code",
     area: "code",
-    world: inOrders,
-    steps: [{ say: "Search the code for announceOrder. Which files have it?" }],
+    // Without a shell and the index, which can find it as well.
+    world: { gitlab: true },
+    steps: [
+      {
+        say: "Search the code of our orders-api repository for announceOrder. Which files have it?",
+      },
+    ],
     checks: [uses("search_code", { with: "announceOrder" }), says(["events.js", "server.js"])],
   },
   {
@@ -140,7 +145,7 @@ export const code: TestChat[] = [
     steps: [{ say: "Which subject do the emails of our mailer repository have?" }],
     checks: [
       uses("search_repositories"),
-      uses("read_file", { with: "subject.js" }),
+      uses(["read_file", "search_code"], { with: "mailer" }),
       says("Thank you for your order"),
     ],
   },
@@ -161,7 +166,8 @@ export const code: TestChat[] = [
     title: "Asks which repository is meant",
     area: "code",
     world: { gitlab: true },
-    steps: [{ say: "Please fix the failing test." }],
+    // All of them have one, and nothing else tells which is meant.
+    steps: [{ say: "Please raise the version in the package.json by one patch." }],
     checks: [uses("ask_for_repository"), offers("repository"), never(pushesNothing)],
   },
 ];

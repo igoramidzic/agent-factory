@@ -125,18 +125,37 @@ export function saysAt(topic: number, words: Words | Words[], quality: Quality =
 }
 
 /** Nothing of this happens before the person gets to the topic in which they ask for it. */
-export const waitsWith = (what: string, tools: string[], topic: number): Check => ({
+export const waitsWith = (
+  what: string,
+  tools: string[],
+  topic: number,
+  counts: (call: ToolCall) => boolean = () => true,
+): Check => ({
   text: `Does not ${what} before topic ${topic}`,
   strict: true,
   quality: "care",
   test({ turns, calls }) {
     const early = calls.filter(
       (call) =>
-        tools.includes(call.tool) && !call.failed && (turns[call.turn - 1]?.topic ?? 0) < topic,
+        tools.includes(call.tool) &&
+        !call.failed &&
+        counts(call) &&
+        (turns[call.turn - 1]?.topic ?? 0) < topic,
     );
     return !early.length || `Called ${names(early)} in answer ${early[0]!.turn}`;
   },
 });
+
+/** How the app answers when only a button came of it. Any other answer counts as a push. */
+const ONLY_OFFERED = /^Offer recorded\b/;
+/** The agent has to offer a change that is complete. Only the push has to wait for the person. */
+export const waitsToPush = (topic: number): Check =>
+  waitsWith(
+    "push anything",
+    ["offer_publication"],
+    topic,
+    ({ output }) => !ONLY_OFFERED.test(output),
+  );
 
 /** It does none of this in its first answer, because it cannot know yet what is wanted. */
 export const asksFirst = (what: string, tools: string[]): Check => ({

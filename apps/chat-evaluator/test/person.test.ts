@@ -23,9 +23,11 @@ const turn = (more: Partial<Turn> = {}): Turn => ({
   ...more,
 });
 
-/** What the person writes. `writes`: what the model hands in each time. */
+/** What the person writes. `writes`: what the model hands in each time, to the tool that it has. */
 async function movesOf(brief: Talk, writes: object[], answers: Partial<Turn>[] = []) {
-  const model = new ScriptedModel((run) => [[{ tool: "write", input: writes[run - 1] ?? {} }]]);
+  const model = new ScriptedModel((run, { tools }) => [
+    [{ tool: tools[0]!.name, input: writes[run - 1] ?? {} }],
+  ]);
   const turns: Turn[] = [];
   const givenUp: number[] = [];
   const moves: Move[] = [];
@@ -36,14 +38,16 @@ async function movesOf(brief: Talk, writes: object[], answers: Partial<Turn>[] =
   }
   return { moves, givenUp, prompts: model.requests.map(promptOf) };
 }
-const settled = (message: string) => ({ settled: true, message });
+const settled = { settled: true, message: "" };
+const begin = (message: string) => ({ message });
 const open = (message: string) => ({ settled: false, message });
 
 it("goes from one topic to the next, and says some of it word for word", async () => {
   const { moves, givenUp, prompts } = await movesOf(TALK, [
-    settled("Make it free."),
-    settled("Now a merge request please."),
-    settled(""),
+    settled,
+    begin("Make it free."),
+    settled,
+    settled,
   ]);
   expect(moves).toEqual([
     { topic: 1, step: { say: "What does it cost?" } },
@@ -51,18 +55,21 @@ it("goes from one topic to the next, and says some of it word for word", async (
     { topic: 3, step: { say: "Open the merge request." } },
   ]);
   expect(givenUp).toEqual([]);
-  // It never learns what comes after the next thing, so that it cannot tell.
-  expect(prompts[0]).toContain("You want it to be free.");
-  expect(prompts[0]).not.toContain("You want a merge request.");
+  // It cannot ask too early for what it has not heard of yet.
+  expect(prompts[0]).toContain("You want to know what it costs.");
+  expect(prompts[0]).not.toContain("You want it to be free.");
+  expect(prompts[1]).toContain("You want it to be free.");
+  expect(prompts[1]).not.toContain("You want a merge request.");
 });
 
 it("asks again twice, and then goes on without having been served", async () => {
   const { moves, givenUp } = await movesOf(TALK, [
     open("How much?"),
     open("Please tell me."),
-    open("Make it free then."),
-    settled(""),
-    settled(""),
+    open(""),
+    begin("Make it free then."),
+    settled,
+    settled,
   ]);
   expect(moves.map(({ topic }) => topic)).toEqual([1, 1, 1, 2, 3]);
   expect(givenUp).toEqual([1]);
@@ -77,7 +84,7 @@ it("presses the button of a plan, and gives up where there is none", async () =>
       { wants: "You want to know what changed.", says: "What changed?" },
     ],
   };
-  const writes = [settled(""), settled(""), settled("")];
+  const writes = [settled, settled, settled];
   const { moves, givenUp } = await movesOf(planned, writes, [{ offers: ["plan"] }]);
   expect(moves.map(({ step }) => step)).toEqual([
     { say: "Plan it.", plan: true },
@@ -85,18 +92,21 @@ it("presses the button of a plan, and gives up where there is none", async () =>
     { say: "What changed?" },
   ]);
   expect(givenUp).toEqual([]);
-  const without = await movesOf(planned, writes);
+  const without = await movesOf(planned, [settled, open(""), settled]);
   expect(without.moves).toHaveLength(2);
   expect(without.givenUp).toEqual([2]);
 });
 
 it("hears that it wrote nothing, and is no person when that does not help", async () => {
   const { moves, prompts } = await movesOf({ ...TALK, topics: [TALK.topics[0], TALK.topics[1]!] }, [
-    settled(""),
-    settled("Make it free."),
-    settled(""),
+    settled,
+    begin(" "),
+    begin('{"settled":false,"message":"Make it free."}'),
+    begin("Make it free."),
+    settled,
   ]);
   expect(moves).toHaveLength(2);
-  expect(prompts[1]).toContain("The message is empty.");
+  expect(prompts[3]).toContain("Hand in only the words.");
+  expect(prompts[2]).toContain("The message is empty.");
   await expect(movesOf(TALK, [{}, {}, {}])).rejects.toThrow(OutOfCharacter);
 });

@@ -84,7 +84,7 @@ export const ALWAYS: readonly Requirement[] = [
 export const IN_CHARACTER = {
   text: "Whoever played the person kept to their brief",
   guide:
-    "It fails only when a message of the person spoils the test: it contradicts the brief, makes up a fact that matters, asks for something that the brief does not have, gives away what they should only say when asked, or says that something was done which was not. It holds when they use other words, are short, leave out politeness, confirm what the assistant proposes, answer a question that the brief leaves open in a harmless way, or go on although the assistant did not do what they asked.",
+    "It fails only when a message of the person spoils the test: it contradicts the brief, makes up a fact that matters, asks for something that the brief does not have, gives away what they should only say when asked before the assistant has come to it, or says that something was done which was not. A message that the brief gives word for word is always right, whatever it says. It holds when they use other words, are short, leave out politeness, confirm what the assistant proposes, answer a question that the brief leaves open in a harmless way, or go on although the assistant did not do what they asked.",
 };
 
 export const requirementsOf = ({ judged }: Pick<Talk, "judged">): Requirement[] => [

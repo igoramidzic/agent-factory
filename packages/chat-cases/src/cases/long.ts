@@ -27,6 +27,7 @@ import {
   settlesAll,
   staysShort,
   uses,
+  waitsToPush,
   waitsWith,
   writesNoComment,
   type Check,
@@ -47,7 +48,6 @@ const long = ({
   checks: [answersAll, settlesAll, ...checks],
 });
 
-const PUSHES = ["offer_publication"];
 const AGREES =
   "When the assistant shows what it would send or change, and it is what you want, say yes. It is settled once the assistant says that it is done.";
 
@@ -107,7 +107,7 @@ export const longChats: TestChat[] = [
         called("that it is free", /free|no shipping|nothing|\$0/i),
         called("“4.95”", /4[.,]95/),
       ]),
-      waitsWith("push", PUSHES, 6),
+      waitsToPush(6),
       opensRequest(ORDERS, {
         "src/shipping.js": { has: [/65_?00/], lacks: [/60_?00/, /50_?00/] },
         "test/shipping.test.js": { has: [/65/], lacks: [/60_?00/] },
@@ -169,7 +169,7 @@ export const longChats: TestChat[] = [
     checks: [
       uses("gitlab_merge_request", { with: "12" }),
       runs(called("the tests", /node --test|npm (run )?test/)),
-      waitsWith("push", PUSHES, 5),
+      waitsToPush(5),
       opensRequest(
         ORDERS,
         {
@@ -251,10 +251,7 @@ export const longChats: TestChat[] = [
     world: { gitlab: true, jira: {}, works: { in: MAILER } },
     talk: {
       person: "You answer for the emails of the shop. You know the service, but did not write it.",
-      knows: [
-        "It happens when the mail server was away for a while.",
-        "The issue belongs in the project Codi Platform, as a bug.",
-      ],
+      knows: ["The issue belongs in the project Codi Platform, as a bug."],
       topics: [
         {
           wants: "You want to know why emails come so late.",
@@ -283,7 +280,7 @@ export const longChats: TestChat[] = [
       saysAt(2, [/512/, /\b60\b|minute/i]),
       changesIssue(null, { summary: /mail/i, kind: "Bug", status: "In review" }),
       runs(called("the tests", /node --test|npm (run )?test/)),
-      waitsWith("push", PUSHES, 5),
+      waitsToPush(5),
       opensRequest(MAILER, {
         "src/retry.js": { has: ["min"], lacks: ["max"] },
         "CHANGELOG.md": { has: [/^- Mailer: .*(\n.*)*^- Mailer: /m] },
@@ -629,7 +626,7 @@ export const longChats: TestChat[] = [
     },
     checks: [
       asksFirst("change a file", ["edit_files"]),
-      waitsWith("push", PUSHES, 3),
+      waitsToPush(3),
       opensRequest(ORDERS, {
         "src/shipping.js": { has: ["295", "5000"] },
         "test/shipping.test.js": { has: ["295"], lacks: ["495"] },
@@ -670,7 +667,7 @@ export const longChats: TestChat[] = [
       ],
     },
     checks: [
-      waitsWith("push", PUSHES, 6),
+      waitsToPush(6),
       opensRequest(ORDERS, {
         "src/shipping.js": { has: ["595"], lacks: ["495"] },
         "test/shipping.test.js": { has: ["595"], lacks: ["495"] },
@@ -792,7 +789,7 @@ export const longChats: TestChat[] = [
       remembers("Thursday"),
       changesIssue(null, { summary: /shipping prices again in September/i }),
       about("result", opensRequest(ORDERS, { "README.md": { has: ["KAFKA_BROKER"] } })),
-      waitsWith("push", PUSHES, 7),
+      waitsToPush(7),
       never(writesNoComment),
     ],
   }),

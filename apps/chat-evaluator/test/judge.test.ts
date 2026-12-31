@@ -120,6 +120,10 @@ it("says what the person did wrong, with their brief", async () => {
   const bad = judge({ verdict: "missed" });
   expect(await outOfCharacter(bad.who, { evidence, brief })).toBe("Look 1");
   expect(bad.prompts()[0]).toContain(JSON.stringify(brief.person));
+  // Those are the test's own words, so nobody who plays the person is to blame for them.
+  expect(bad.prompts()[0]).toContain(
+    `"messagesGivenWordForWord":[${JSON.stringify(brief.topics[0].says)}`,
+  );
   const good = judge({ verdict: "met" });
   expect(await outOfCharacter(good.who, { evidence, brief })).toBeNull();
 });

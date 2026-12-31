@@ -173,7 +173,7 @@ It gives no verdict, and says why, when another model played the person or grade
 
 Models that play people tend to say everything at once, to make things up, and to be more patient than anybody is. So little is left to the one that plays the person here:
 
-- **It gets one topic at a time.** Each long chat has four to nine, in a fixed order. It learns of the next one only when it is time.
+- **It gets one topic at a time.** Each long chat has four to nine, in a fixed order. It learns of the next one only once it has said that this one is settled, or has given up on it.
 - **It says some things only when it is asked.** This shows whether the agent asks.
 - **It gives up.** After three messages about one topic it goes on with the next, and the test counts that against the agent.
 - **The first message is always the same,** and so are the words that a test depends on.
@@ -181,7 +181,7 @@ Models that play people tend to say everything at once, to make things up, and t
 
 ## How long chats are graded
 
-First the test looks at what is there: the draft, the branch, the merge request, Jira, the documents, the memories, and which tools were called when. Whatever can be seen this way needs no judge.
+First the test looks at what is there: the draft, the branch, the merge request, Jira, the documents, the memories, and which tools were called when. Whatever can be seen this way needs no judge. A button to publish is no push: the agent should offer a change that is complete, and only the push has to wait until the person asks.
 
 The judge gets the rest, such as whether the agent’s words fit what it did:
 

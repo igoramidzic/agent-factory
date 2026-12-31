@@ -417,11 +417,9 @@ describe.skipIf(!hasTestDatabase)("a long chat", options, () => {
   ) =>
     new ScriptedModel((_, request) => {
       const prompt = promptOf(request);
-      if (request.tools[0]?.name === "write") {
-        const first = prompt.includes("what shipping costs.\n");
-        const input = { settled: true, message: first ? "And when is it free?" : "" };
-        return [[{ tool: "write", input }]];
-      }
+      const tool = request.tools[0]!.name;
+      if (tool === "react") return [[{ tool, input: { settled: true, message: "" } }]];
+      if (tool === "begin") return [[{ tool, input: { message: "And when is it free?" } }]];
       const asked = [IN_CHARACTER, ...requirements].find(({ text }) => prompt.includes(text))!;
       const input = {
         quotes: ["free from 75"],

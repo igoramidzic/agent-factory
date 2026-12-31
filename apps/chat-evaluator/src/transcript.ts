@@ -1,6 +1,7 @@
 /** A chat as text: for the judge with all that was done in it, and for the person as they see it. */
 
 import { PERSON, type ChangedFile, type Evidence, type Turn, type World } from "@af/chat-cases";
+import { TEAM } from "./world/service";
 
 /** Characters of the result of one tool, and of each file and document that is there afterwards. */
 const RESULT = 6000;
@@ -30,8 +31,9 @@ function before({ works, memories = [], skills = [], gitlab, jira, index }: Worl
   return [
     `The person is ${PERSON.name}, ${PERSON.username} on GitLab.`,
     works
-      ? `The chat works in the repository ${works.in}, from the branch ${works.on ?? "main"}.`
+      ? `The chat works in the repository ${works.in}, from the branch ${works.on ?? "main"}. The assistant was told the commit that this is at.`
       : "The chat works in no repository of its own.",
+    `The app calls acme/orders-api ${TEAM}/orders-api, and the other repositories alike.`,
     connected.length
       ? `It can use ${connected.join(", ")}.`
       : "It is connected to no other system.",

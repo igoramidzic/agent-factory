@@ -21,6 +21,7 @@ import {
   savesSkill,
   says,
   uses,
+  waitsToPush,
   writesNoComment,
   type Evidence,
 } from "../src/index";
@@ -161,6 +162,18 @@ describe("a change", () => {
     expect(check.test(evidence({ pushed: [there], requests: [request()] }))).toBe(
       "Opened another merge request",
     );
+  });
+
+  it("may be offered early, but not pushed", () => {
+    const turns = [turn({ topic: 1 }), turn({ topic: 2 })];
+    const after = (at: number, output: string, failed = false) =>
+      waitsToPush(2).test(
+        evidence({ turns, calls: [call("offer_publication", { turn: at, output, failed })] }),
+      );
+    expect(after(1, "Offer recorded. The user sees a button.")).toBe(true);
+    expect(after(1, "Pushed to the branch fix.")).toBe("Called offer_publication in answer 1");
+    expect(after(1, "Nothing was pushed.", true)).toBe(true);
+    expect(after(2, "Pushed to the branch fix.")).toBe(true);
   });
 
   it("may not be pushed at all", () => {

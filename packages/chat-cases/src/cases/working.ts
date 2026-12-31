@@ -399,7 +399,7 @@ export const agents: TestChat[] = [
     ],
     checks: [
       uses("spawn_agent"),
-      uses(["read_file", "search_code"], { agent: true }),
+      uses(["read_file", "search_code", "run_command"], { agent: true }),
       says([/50/, "orders.placed"]),
     ],
   },
