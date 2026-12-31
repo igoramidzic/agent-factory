@@ -28,6 +28,7 @@ import {
   standing,
   testCase,
   testCaseDetail,
+  time,
   trialDetail,
   trialFinding,
   versions,
@@ -327,12 +328,13 @@ describe("an evaluation", () => {
     );
     // It is over, and nothing failed, so there is nothing to say about how it is doing.
     expect(screen.queryByRole("progressbar")).toBeNull();
-    const numbers = screen.getAllByRole("term").slice(0, 6);
+    const numbers = screen.getAllByRole("term").slice(0, 7);
     expect(numbers.map((term) => said(term.parentElement!))).toEqual([
       "Score80 of 100",
       "Bugs found80%12 of 15",
       "False alarms2wrong findings in 10 reviews",
-      "Tokens32Kand 24 s for a review",
+      "Tokens32Kfor a review",
+      "Time24 sor less for half of the reviews",
       "Cost$1.80estimated, for all of it",
       "No result1of 10 reviews",
     ]);
@@ -386,10 +388,16 @@ describe("an evaluation", () => {
           cell("shop/a", { verdicts: { found: 1, real: 0, false: 2, unclear: 0 } }),
           cell("shop/a", { id: "2", found: 2, repeat: 2 }),
           cell("bank/a", { id: "n", found: 0 }),
-          cell("bank/a", { id: "w", repeat: 2, status: "waiting" }),
-          cell("bank/a", { id: "r", repeat: 3, status: "running" }),
-          cell("bank/a", { id: "f", repeat: 4, status: "failed", reason: "provider" }),
-          cell("bank/a", { id: "t", repeat: 5, reason: "time" }),
+          cell("bank/a", { id: "w", repeat: 2, status: "waiting", seconds: null }),
+          cell("bank/a", { id: "r", repeat: 3, status: "running", seconds: null }),
+          cell("bank/a", {
+            id: "f",
+            repeat: 4,
+            status: "failed",
+            reason: "provider",
+            seconds: null,
+          }),
+          cell("bank/a", { id: "t", repeat: 5, reason: "time", seconds: 1200 }),
         ],
       }),
     );
@@ -397,17 +405,18 @@ describe("an evaluation", () => {
     const table = section("Every review");
     const names = table
       .getAllByRole("link")
-      .map((link) => link.getAttribute("aria-label") ?? link.textContent);
+      .map((link) => link.getAttribute("aria-label") ?? link.textContent)
+      .map((name) => name.replaceAll("\u00a0", " "));
     expect(names).toEqual([
       "Change shop/a",
-      "Try 1: found 1 of 2 bugs, 2 false alarms",
-      "Try 2: found 2 of 2 bugs, no false alarm",
+      "Try 1: found 1 of 2 bugs, 2 false alarms, in 24 s",
+      "Try 2: found 2 of 2 bugs, no false alarm, in 24 s",
       "Change bank/a",
-      "Try 1: there is no bug to find, no false alarm",
+      "Try 1: there is no bug to find, no false alarm, in 24 s",
       "Try 2: waits for its turn",
       "Try 3: is running",
       "Try 4: failed. The provider of the model did not answer",
-      "Try 5: came to no result. It ran out of time",
+      "Try 5: came to no result. It ran out of time, after 20 min",
     ]);
     expect(table.getByRole("columnheader", { name: "Tries" })).toBeTruthy();
     // With several codebases, each has a line above its pull requests.
@@ -422,6 +431,35 @@ describe("an evaluation", () => {
     expect(table.getByRole("link", { name: "Change shop/a" }).getAttribute("href")).toBe(
       "/reviews/evaluations/test?id=shop%2Fa",
     );
+  });
+
+  it("says how long a review takes, by the size of the change", async () => {
+    show(
+      evaluationDetail({
+        result: result(SONNET, {
+          times: [
+            time(0, 99),
+            time(100, 499, { reviews: 3, median: 50, most: null, longest: 90 }),
+            time(5000, null, { reviews: 1, median: 300, most: null, longest: 300 }),
+          ],
+        }),
+        cases: [pullRequest("shop/a", { seconds: 31 }), pullRequest("shop/b", { seconds: null })],
+      }),
+    );
+    await screen.findByRole("heading", { name: "How long a review takes" });
+    const times = section("How long a review takes");
+    expect(times.getAllByRole("columnheader").map(said)).toEqual([
+      "Under 100 lines",
+      "100 to 499 lines",
+      "5,000 lines or more",
+    ]);
+    expect(times.getAllByRole("cell").map(said)).toEqual([
+      "24 s9 of 10 within 40 sLongest 1 min 5 s10 reviews",
+      "50 sLongest 1 min 30 s3 reviews",
+      "5 min1 review",
+    ]);
+    expect(said(rowOf("Change shop/a").lastElementChild!)).toBe("31 s");
+    expect(said(rowOf("Change shop/b").lastElementChild!)).toBe("–");
   });
 
   it("shows how big a change its model can handle", async () => {
@@ -687,8 +725,11 @@ describe("an evaluation", () => {
     expect(
       requests
         .getAllByRole("link", { name: /^Try/ })
-        .map((link) => link.getAttribute("aria-label")),
-    ).toEqual(["Try 1: graded 11 of 12 findings right", "Try 1: graded 3 of 3 findings right"]);
+        .map((link) => link.getAttribute("aria-label")!.replaceAll("\u00a0", " ")),
+    ).toEqual([
+      "Try 1: graded 11 of 12 findings right, in 24 s",
+      "Try 1: graded 3 of 3 findings right, in 24 s",
+    ]);
     // It graded what others wrote, so there is no report on it and nothing to compare.
     expect(
       within(screen.getByRole("main")).queryByRole("link", { name: /^(Report|Compare)$/ }),
@@ -759,6 +800,25 @@ describe("an evaluation", () => {
 });
 
 describe("all evaluations together", () => {
+  it("puts the times of the models beside each other, for changes of the same size", async () => {
+    const results = [
+      result(OPUS, { times: [time(0, 99), time(500, 999, { median: 80 })] }),
+      result(SONNET, { times: [time(100, 499, { median: 50 })] }),
+      result(HAIKU, { times: [] }),
+    ];
+    visit("/reviews/evaluations/models", { "/evaluations/models": standing({ results }) });
+    await screen.findByRole("heading", { name: "How long a review takes" });
+    const times = section("How long a review takes");
+    const rows = times
+      .getAllByRole("row")
+      .map((row) => [...row.children].map((cell) => said(cell).split("9 of 10")[0]));
+    expect(rows).toEqual([
+      ["Model", "Under 100 lines", "100 to 499 lines", "500 to 999 lines"],
+      ["Claude Opus 5.6low", "24 s", "–", "1 min 20 s"],
+      ["Claude Sonnet 5.6low, in use", "–", "50 s", "–"],
+    ]);
+  });
+
   const show = (of = standing()) =>
     visit("/reviews/evaluations/models", { "/evaluations/models": of });
 

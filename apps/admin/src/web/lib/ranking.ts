@@ -16,6 +16,7 @@ import {
   sizesTable,
   textOf,
   times,
+  timesSection,
   versionOf,
   type Decision,
   type ReportDocument,
@@ -273,6 +274,7 @@ export function rankingOf(data: Data, nameOf: NameOf): ReportDocument {
                       },
                     ]
                   : []),
+                ...timesSection(all),
                 ...(grown.length
                   ? [
                       {

@@ -91,6 +91,25 @@ describe("what the trials say about a model", () => {
       one(all.map((value) => trial({ seconds: value }))).seconds;
     expect([seconds(3, 1, 900), seconds(1, 3), seconds(7)]).toEqual([3, 2, 7]);
   });
+
+  it("tells the time apart by the size of the change", () => {
+    const { times } = one([
+      ...Array.from({ length: 10 }, (_, index) => trial({ lines: 99, seconds: 10 * (index + 1) })),
+      trial({ lines: 100, seconds: 50 }),
+      trial({ lines: 499, seconds: 70 }),
+      // One that is a test of size counts, and so does one that ran out of time.
+      trial({ lines: 5000, size: 8, seconds: 300 }),
+      trial({ lines: 9000, size: 8, seconds: 1200, reason: "time", found: [] }),
+      trial({ lines: 700, seconds: null }),
+      trial({ lines: 700, seconds: 5, status: "failed", reason: "provider" }),
+    ]);
+    expect(times).toEqual([
+      { from: 0, to: 99, reviews: 10, median: 55, most: 90, longest: 100 },
+      // Of so few, nobody can say what nine of ten take.
+      { from: 100, to: 499, reviews: 2, median: 60, most: null, longest: 70 },
+      { from: 5000, to: null, reviews: 2, median: 750, most: null, longest: 1200 },
+    ]);
+  });
 });
 
 describe("the order of the models", () => {

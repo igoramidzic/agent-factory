@@ -21,6 +21,7 @@ import {
   sizesTable,
   textOf,
   times,
+  timesSection,
   versionOf,
   weakestGroup,
   weakestKind,
@@ -459,6 +460,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
                 },
               ]
             : []),
+          ...timesSection([{ label: it, result }]),
           // Where there is nothing else to show, they are on the first page.
           ...(result.reviews ? sizes : []),
           {

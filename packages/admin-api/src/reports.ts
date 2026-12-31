@@ -13,7 +13,7 @@ export const MOST_COMPARED = 4;
  * How the content is laid out now. Whoever changes what a report is made of raises this, and keeps
  * those readable that were saved before. Nobody can save them again.
  */
-const FORMAT = 1;
+const FORMAT = 2;
 /** Each comes with all that it says. */
 const LIST = 10;
 

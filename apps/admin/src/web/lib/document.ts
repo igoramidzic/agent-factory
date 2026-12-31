@@ -14,8 +14,16 @@ import type {
 } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import type { Json } from "./api";
-import { calledAlone, handledBy, handledIn, listOf, titleOf } from "./evaluations";
-import { count, formatDate, formatNumber, formatShort } from "./format";
+import {
+  calledAlone,
+  handledBy,
+  handledIn,
+  linesIn,
+  listOf,
+  timedIn,
+  titleOf,
+} from "./evaluations";
+import { count, formatDate, formatDuration, formatNumber, formatShort } from "./format";
 import type { NameOf } from "./instructions";
 import { BUG_GROUPS, CASE_GROUPS, type Tone } from "./words";
 
@@ -145,6 +153,77 @@ export function sizesTable(rows: { label: string; result: Result }[]): ReportTab
       result.sizes.length > 1 ? foundIn(result.sizes.at(-1)!) : "–",
     ]),
   };
+}
+
+const TIMES_TITLE = "How long a review takes";
+const lasted = (seconds: number) => formatDuration(1000 * seconds);
+/**
+ * How long reviews took, by the size of the change. A report that was saved before these times were in
+ * it has no such section.
+ */
+export function timesSection(all: { label: string; result: Result }[]): ReportSection[] {
+  const sizes = timedIn(all.map(({ result }) => result));
+  if (!sizes.length) return [];
+  const timed = (result: Result, from: number) => result.times?.find((one) => one.from === from);
+  const text = textOf(
+    "Bigger changes take longer, so these times are apart by how many lines were changed.",
+    "The time of the judge is not in them.",
+  );
+  if (all.length > 1)
+    return [
+      {
+        title: TIMES_TITLE,
+        parts: [
+          text,
+          {
+            table: {
+              columns: [
+                { label: "Half of the reviews are done within" },
+                ...all.map(({ label }) => ({ label, number: true })),
+              ],
+              rows: sizes.map((size) => [
+                capital(linesIn(size)),
+                ...all.map(({ result }) => {
+                  const mine = timed(result, size.from);
+                  return mine ? lasted(mine.median) : "–";
+                }),
+              ]),
+            },
+          },
+        ],
+      },
+    ];
+  const { times = [] } = all[0]!.result;
+  const [first, last] = [times[0]!, times.at(-1)!];
+  return [
+    {
+      title: TIMES_TITLE,
+      brief: listOf(
+        [...new Set([first, last])].map((one) => `${lasted(one.median)} (${linesIn(one)})`),
+      ),
+      parts: [
+        text,
+        {
+          table: {
+            columns: [
+              { label: "Changed lines" },
+              { label: "Reviews", number: true },
+              { label: "Half are done within", number: true },
+              { label: "9 of 10 are done within", number: true },
+              { label: "The longest", number: true },
+            ],
+            rows: times.map((one) => [
+              capital(linesIn(one)),
+              formatNumber(one.reviews),
+              lasted(one.median),
+              one.most === null ? "Too few to say" : lasted(one.most),
+              lasted(one.longest),
+            ]),
+          },
+        },
+      ],
+    },
+  ];
 }
 
 /** Of each type of bug, how many each of these found. */

@@ -14,7 +14,7 @@ import {
   type JudgeResult,
   type Misjudged,
 } from "./judges";
-import { resultIn, type Handled, type ModelResult, type Share } from "./results";
+import { median, resultIn, type Handled, type ModelResult, type Share } from "./results";
 import { grouped } from "./score";
 import {
   allTokens,
@@ -86,6 +86,8 @@ export interface EvaluationCase {
   lines: number;
   bugs: number;
   size: number | null;
+  /** That half of its tries took, or less. Null: none is over. */
+  seconds: number | null;
   /** It is not the same any more, or gone. */
   changed: boolean;
 }
@@ -100,6 +102,8 @@ export interface TrialCell {
   planted: number;
   found: number;
   verdicts: Record<Verdict, number>;
+  /** That its model took. */
+  seconds: number | null;
   /** Of the grades that were known, those that a judge gave as well. Null when the model reviews. */
   agreed: Share | null;
 }
@@ -229,6 +233,9 @@ function casesOf(trials: Trial[]): EvaluationCase[] {
     .map(([id, tries]) => {
       const tested = tries.find((trial) => trial.tested)?.tested;
       const test = now.get(id);
+      const seconds = tries.flatMap((trial) =>
+        trial.status === "done" ? (trial.seconds ?? []) : [],
+      );
       const { added, removed } = tested?.lines ?? test?.lines ?? { added: 0, removed: 0 };
       return {
         id,
@@ -237,6 +244,7 @@ function casesOf(trials: Trial[]): EvaluationCase[] {
         codebase: test?.codebase.name ?? id.split("/")[0]!,
         bugs: (tested ?? test)?.bugs.length ?? 0,
         size: tested?.size ?? test?.size ?? null,
+        seconds: seconds.length ? median(seconds) : null,
         changed: !test || (!!tested && tested.version !== test.version),
       };
     })
@@ -273,17 +281,20 @@ export async function describeEvaluation(
       result: judging ? null : resultIn(trials),
       judged: judging ? judgedIn(trials, known) : null,
       cases: casesOf(trials),
-      cells: trials.map(({ id, caseId, repeat, status, reason, tested, found, verdicts }) => ({
-        id,
-        caseId,
-        repeat,
-        status,
-        reason,
-        verdicts,
-        planted: tested?.bugs.length ?? 0,
-        found: found.length,
-        agreed: agreed.get(id) ?? null,
-      })),
+      cells: trials.map(
+        ({ id, caseId, repeat, status, reason, tested, found, verdicts, seconds }) => ({
+          id,
+          caseId,
+          repeat,
+          status,
+          reason,
+          verdicts,
+          seconds: status === "done" ? seconds : null,
+          planted: tested?.bugs.length ?? 0,
+          found: found.length,
+          agreed: agreed.get(id) ?? null,
+        }),
+      ),
       misjudged: misjudgedOf(known, trials),
       modelTokens: allTokens(trials.map(({ tokens }) => tokens)),
       judgeTokens: allTokens(trials.map(({ judgeTokens }) => judgeTokens)),

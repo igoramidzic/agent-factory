@@ -24,6 +24,7 @@ import {
   sizesTable,
   textOf,
   times,
+  timesSection,
   versionOf,
   weakestGroup,
   weakestKind,
@@ -550,6 +551,10 @@ export function comparisonOf(data: Data, nameOf: NameOf): ReportDocument {
                       },
                     ]
                   : []),
+                ...timesSection([
+                  { label: labels.base, result: results.base },
+                  { label: labels.next, result: results.next },
+                ]),
                 ...(grown.length
                   ? [
                       {

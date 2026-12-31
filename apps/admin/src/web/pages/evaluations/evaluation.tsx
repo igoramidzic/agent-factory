@@ -29,6 +29,7 @@ import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
 import { JudgeNumbers, MistakeKinds } from "./judges";
 import { Matrix } from "./matrix";
+import { ReviewTimes } from "./review-times";
 
 type Detail = Json<EvaluationDetail>;
 
@@ -106,6 +107,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
             <Numbers result={result} cost={<RunCost evaluation={evaluation} />} />
           )}
           <ByGroup result={result} />
+          <ReviewTimes results={[result]} />
           {result.bugs.of > 0 && <FoundBy results={[result]} />}
           <ChangeSize results={[result]} />
         </>
@@ -203,10 +205,11 @@ function Numbers({ result, cost }: { result: Json<ModelResult>; cost: ReactNode 
         value={formatNumber(Math.round(falseAlarms * reviews))}
         hint={`wrong findings in ${count(reviews, "review")}`}
       />
+      <Stat label="Tokens" value={formatShort(tokensOf(result))} hint="for a review" />
       <Stat
-        label="Tokens"
-        value={formatShort(tokensOf(result))}
-        hint={`and ${formatDuration(seconds * 1000)} for a review`}
+        label="Time"
+        value={formatDuration(seconds * 1000)}
+        hint="or less for half of the reviews"
       />
       <Stat label="Cost" value={cost} hint="estimated, for all of it" />
       <Stat

@@ -14,6 +14,7 @@ import {
   share,
   size,
   SONNET,
+  time,
   versions,
 } from "./evaluation-answers";
 
@@ -154,6 +155,19 @@ describe("two models side by side", () => {
     expect(section(without, "By kind of pull request")[1]).toBe(
       "Standard | 10 | – | 80% (12 of 15) | – | 2 | – and 32K",
     );
+  });
+
+  it("puts the times beside each other, for changes of the same size", () => {
+    const [base, next] = [
+      result(SONNET, { times: [time(0, 99), time(100, 499, { median: 50 })] }),
+      result(OPUS, { times: [time(0, 99, { median: 70 })] }),
+    ];
+    const results = { base: base, next: next };
+    expect(section(compared({ results }), "How long a review takes").slice(1)).toEqual([
+      "Half of the reviews are done within | Claude Sonnet 5.6 | Claude Opus 5.6",
+      "Under 100 lines | 24 s | 1 min 10 s",
+      "100 to 499 lines | 50 s | –",
+    ]);
   });
 
   it("shows how big a change each can handle, if both were tried on that", () => {

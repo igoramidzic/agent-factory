@@ -15,6 +15,7 @@ import {
   share,
   size,
   SONNET,
+  time,
   versions,
 } from "./evaluation-answers";
 
@@ -90,6 +91,32 @@ describe("how well a model reviews", () => {
       "Reviews that failed | 0% (0 of 30)",
       "Tokens and time for a review | 32K (tokens, in 24 s)",
     ]);
+  });
+});
+
+describe("how long a review takes", () => {
+  const title = "How long a review takes";
+
+  it("is told by the size of the change", () => {
+    const times = [
+      time(0, 99),
+      time(1000, 4999, { reviews: 2, median: 90, most: null, longest: 100 }),
+    ];
+    const document = documentOf({ result: result(SONNET, { times }) });
+    expect(under(document, title)).toEqual([
+      "Bigger changes take longer, so these times are apart by how many lines were changed. The time of the judge is not in them.",
+      "Changed lines | Reviews | Half are done within | 9 of 10 are done within | The longest",
+      "Under 100 lines | 10 | 24 s | 40 s | 1 min 5 s",
+      "1,000 to 4,999 lines | 2 | 1 min 30 s | Too few to say | 1 min 40 s",
+    ]);
+    expect(briefsOf(document)[title]!.replaceAll("\u00a0", " ")).toBe(
+      "24 s (under 100 lines) and 1 min 30 s (1,000 to 4,999 lines)",
+    );
+  });
+
+  it("is left out of a report that was saved before it was in there", () => {
+    const { times: _, ...before } = result(SONNET);
+    expect(section(title, { result: before })).toBeUndefined();
   });
 });
 

@@ -12,6 +12,7 @@ import { to } from "@/lib/links";
 import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
 import { Ranking } from "./ranking";
+import { ReviewTimes } from "./review-times";
 import { TokensAndScore } from "./tokens-and-score";
 import { Trend } from "./trend";
 
@@ -67,6 +68,7 @@ function Models({ standing }: { standing: Json<Standing> }) {
       )}
       <ChangeSize results={results} inUse={inUse} />
       <TokensAndScore results={ranked} />
+      <ReviewTimes results={results} inUse={inUse} />
       {past.length > 0 && <Trend past={past} inUse={inUse} />}
       {ranked.length > 0 && <FoundBy results={ranked} />}
     </>

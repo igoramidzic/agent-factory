@@ -44,7 +44,7 @@ export type {
   ReviewPreview,
   ReviewReport,
 } from "./report";
-export type { GroupResult, Handled, ModelResult, Share, SizeResult } from "./results";
+export type { GroupResult, Handled, ModelResult, Share, SizeResult, TimeResult } from "./results";
 export type { EvaluationWorker, Runner, TrialWorker } from "./runner";
 export type { Lead, Score } from "./score";
 export type {

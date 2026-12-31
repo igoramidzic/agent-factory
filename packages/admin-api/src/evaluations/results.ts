@@ -49,6 +49,19 @@ export interface SizeResult {
   seconds: number;
 }
 
+/** How long the reviews of changes of about one size took, in seconds. */
+export interface TimeResult {
+  /** Added and removed lines: this many or more, and up to so many. Null: there is no upper end. */
+  from: number;
+  to: number | null;
+  reviews: number;
+  /** Half of them took this long, or less. */
+  median: number;
+  /** Nine of ten took this long, or less. Null: there are too few to say. */
+  most: number | null;
+  longest: number;
+}
+
 /** Up to which size a model finds about as much as in the smallest change. */
 export interface Handled {
   lines: number;
@@ -91,6 +104,11 @@ export interface ModelResult extends Contender {
   tokens: Tokens;
   /** Of half of the reviews, or less. */
   seconds: number;
+  /**
+   * How long all of its reviews took, by the size of the change, the smallest first. Those that are a
+   * test of size count here. Left out in reports that were saved before this was in them.
+   */
+  times?: TimeResult[];
   sizes: SizeResult[];
   /** Null: it was not tried on these, or found too little in the smallest to say. */
   handles: Handled | null;
@@ -103,11 +121,15 @@ const ENOUGH_FOUND = 3;
 const ENOUGH_OF_THEM = 0.25;
 /** Of what it finds in the smallest, a model still has to find so much. */
 const STILL = 0.8;
+/** Where the sizes begin that a time is told for. Bigger ones than the last are not read in full. */
+const TIMED_FROM = [0, 100, 500, 1000, 5000];
+/** With fewer reviews, nine of ten of them would be all of them. */
+const ENOUGH_TIMED = 10;
 /** Of the cases that others had, a model needs so many to be ranked among them. */
 const NEARLY_ALL = 0.8;
 
 const mean = (values: number[]) => (values.length ? sum(values) / values.length : 0);
-const median = (values: number[]) => {
+export const median = (values: number[]) => {
   const sorted = values.toSorted((a, b) => a - b);
   const half = sorted.length / 2;
   return sorted.length
@@ -176,6 +198,29 @@ function sizesOf(trials: Trial[], given: Given): SizeResult[] {
       };
     })
     .sort((a, b) => a.step - b.step);
+}
+
+/** A few slow reviews would pull an average up, so this says how long most of them took. */
+function timesOf(trials: Trial[]): TimeResult[] {
+  return TIMED_FROM.flatMap((from, index) => {
+    const next = TIMED_FROM[index + 1];
+    const seconds = trials
+      .filter((trial) => linesOf(trial) >= from && linesOf(trial) < (next ?? Infinity))
+      .flatMap(({ seconds }) => seconds ?? [])
+      .sort((a, b) => a - b);
+    const reviews = seconds.length;
+    if (!reviews) return [];
+    return [
+      {
+        from,
+        to: next ? next - 1 : null,
+        reviews,
+        median: median(seconds),
+        most: reviews < ENOUGH_TIMED ? null : seconds[Math.ceil(0.9 * reviews) - 1]!,
+        longest: seconds.at(-1)!,
+      },
+    ];
+  });
 }
 
 /**
@@ -272,6 +317,7 @@ function resultOf(
     ),
     steady: again.length ? share(ever) : null,
     seconds: median(usual.map(({ seconds }) => seconds ?? 0)),
+    times: timesOf(done),
     sizes,
     handles: handles(sizes),
     replaced: [...grouped(others.flat(), (name) => name)].map(([model, reviews]) => ({

@@ -12,10 +12,10 @@ import type { EvaluationCase, TrialCell } from "@af/admin-api";
 import { LINK } from "@/components/code";
 import { shadeOf } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
-import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
+import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
 import { grouped } from "@/lib/evaluations";
-import { count, formatNumber } from "@/lib/format";
+import { count, formatDuration, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { reasonWords } from "@/lib/words";
@@ -38,6 +38,7 @@ export function Matrix({
   judging?: boolean;
 }) {
   const several = new Set(cases.map(({ codebase }) => codebase)).size > 1;
+  const again = cells.some(({ repeat }) => repeat > 1);
   const tries = grouped(cells, ({ caseId }) => caseId);
   return (
     <Section
@@ -71,7 +72,13 @@ export function Matrix({
           <Head>
             <Row>
               <Column>Pull request</Column>
-              <Column>{cells.some(({ repeat }) => repeat > 1) ? "Tries" : "Result"}</Column>
+              <Column>{again ? "Tries" : "Result"}</Column>
+              <Column
+                className={NUMBER}
+                title={again ? "Half of the tries took this long, or less" : undefined}
+              >
+                Time
+              </Column>
             </Row>
           </Head>
           <Body>
@@ -81,7 +88,7 @@ export function Matrix({
                   <Row className="bg-muted/50 hover:bg-muted/50">
                     <th
                       scope="rowgroup"
-                      colSpan={2}
+                      colSpan={3}
                       className="px-4 py-2 font-normal text-muted-foreground"
                     >
                       {test.codebase}
@@ -105,6 +112,9 @@ export function Matrix({
                         <Try key={cell.id} trial={cell} bugs={test.bugs} />
                       ))}
                     </span>
+                  </Cell>
+                  <Cell className={cn(NUMBER, "whitespace-nowrap")}>
+                    {test.seconds === null ? "–" : formatDuration(1000 * test.seconds)}
                   </Cell>
                 </Row>
               </Fragment>
@@ -138,11 +148,13 @@ function sentenceOf({ status, reason, found, verdicts, agreed }: Trial, bugs: nu
 }
 
 function Try({ trial, bugs }: { trial: Trial; bugs: number }) {
-  const { id, status, reason, verdicts, repeat, agreed } = trial;
+  const { id, status, reason, verdicts, repeat, agreed, seconds } = trial;
   // For a judge it is the findings that it graded right, and those that it did not.
   const { count: found, of } = agreed ?? { count: trial.found, of: bugs };
   const wrong = agreed ? of - found : verdicts.false;
-  const sentence = `Try ${repeat}: ${sentenceOf(trial, bugs)}`;
+  const took =
+    seconds === null ? "" : `, ${reason ? "after" : "in"} ${formatDuration(1000 * seconds)}`;
+  const sentence = `Try ${repeat}: ${sentenceOf(trial, bugs)}${took}`;
   const other = ICONS[status];
   return (
     <Link

@@ -9,6 +9,7 @@ import type {
   PastScore,
   Setup,
   Standing,
+  TimeResult,
   Tokens,
   TrialStatus,
   Usual,
@@ -154,6 +155,22 @@ export function handledBy({ sizes, handles }: Pick<Result, "sizes" | "handles">)
 /** The same in a list: `up to 1,200 lines`. */
 export const handledIn = (handles: Handled) =>
   handles.all ? `${linesOf(handles)} or more` : `up to ${linesOf(handles)}`;
+
+/** The sizes of changes that a time is told for: `under 100 lines`, `100 to 499 lines`. */
+export const linesIn = ({ from, to }: Pick<TimeResult, "from" | "to">) =>
+  to === null
+    ? `${formatNumber(from)} lines or more`
+    : from
+      ? `${formatNumber(from)} to ${formatNumber(to)} lines`
+      : `under ${formatNumber(to + 1)} lines`;
+
+/** Every size of a change that any of them has a time for, the smallest first. */
+export const timedIn = (results: Pick<Result, "times">[]) =>
+  [
+    ...new Map(
+      results.flatMap(({ times = [] }) => times.map(({ from, to }) => [from, { from, to }])),
+    ).values(),
+  ].sort((a, b) => a.from - b.from);
 
 type Past = Json<PastScore>;
 

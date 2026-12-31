@@ -34,6 +34,7 @@ import type {
   Standing,
   TestCase,
   TestCaseDetail,
+  TimeResult,
   TrialCell,
   TrialDetail,
   TrialFinding,
@@ -62,6 +63,12 @@ export const group = (
   tokens: { input: 30_000, cached: 20_000, output: 2000 },
   ...more,
 });
+
+export const time = (
+  from: number,
+  to: number | null,
+  more: Partial<TimeResult> = {},
+): TimeResult => ({ from, to, reviews: 10, median: 24, most: 40, longest: 65, ...more });
 
 export const result = (
   contender: Contender,
@@ -95,6 +102,7 @@ export const result = (
   unfinished: 0,
   tokens: { input: 30_000, cached: 20_000, output: 2000 },
   seconds: 24,
+  times: [time(0, 99)],
   groups: [group("standard")],
   sizes: [],
   handles: null,
@@ -129,6 +137,7 @@ export const pullRequest = (
   lines: 40,
   bugs: 2,
   size: null,
+  seconds: 24,
   changed: false,
   ...more,
 });
@@ -142,6 +151,7 @@ export const cell = (caseId: string, more: Partial<Json<TrialCell>> = {}): Json<
   planted: 2,
   found: 1,
   verdicts: { found: 1, real: 0, false: 0, unclear: 0 },
+  seconds: 24,
   agreed: null,
   ...more,
 });

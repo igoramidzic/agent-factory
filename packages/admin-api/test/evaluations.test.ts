@@ -329,6 +329,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
         title: SMALL.request.title,
         bugs: SMALL.bugs.length,
         size: 0,
+        seconds: 20,
         lines: SMALL.lines.added + SMALL.lines.removed,
         changed: false,
         codebase: "Change size",
@@ -345,9 +346,12 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
       planted: FIRST.bugs.length,
       found: 1,
       verdicts: { found: 1, real: 0, false: 1, unclear: 1 },
+      seconds: 20,
       agreed: null,
     });
-    expect(evaluation.cells.slice(-1)).toMatchObject([{ status: "waiting", planted: 0 }]);
+    expect(evaluation.cells.slice(-1)).toMatchObject([
+      { status: "waiting", planted: 0, seconds: null },
+    ]);
   });
 
   it("says when its cases or its reviewer are not the same all through", async () => {
