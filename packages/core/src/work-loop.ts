@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 /** How often to ask the database whether something is due. */
 const TICK_MS = 15_000;
 /** What is due already can be held by another service for a moment. It is not asked for without a pause. */
@@ -95,4 +97,24 @@ export function startWorkLoop<T>({
       await Promise.all(active);
     },
   };
+}
+
+/**
+ * For a process that is there only for what waits now: lets the loop work until nothing waits or
+ * runs any more. `open`: whether something still does.
+ */
+export async function workOff(
+  loop: WorkLoop,
+  {
+    open,
+    stopped,
+    everyMs = 1000,
+  }: { open: () => Promise<boolean>; stopped: AbortSignal; everyMs?: number },
+): Promise<void> {
+  try {
+    while (!stopped.aborted && (await open()))
+      await sleep(everyMs, undefined, { signal: stopped }).catch(() => undefined);
+  } finally {
+    await loop.stop();
+  }
 }

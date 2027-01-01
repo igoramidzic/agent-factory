@@ -11,12 +11,13 @@ import {
   type TestChat,
   type World,
 } from "@af/chat-cases";
-import type { ModelRegistry } from "@af/core";
+import { workOff, type ModelRegistry } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedRequest } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { claudeStandIn } from "@af/models/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { holdOnce, workOff, type EvaluatorInput, type Held } from "../src/run";
+import { holdOnce, type Held } from "../src/hold-once";
+import { startEvaluator, type EvaluatorInput } from "../src/run";
 import { type Certificate, createCertificate } from "../src/world/certificate";
 import { sweep } from "../src/world/service";
 import { addEvaluation, evaluatorDatabase, type Finished } from "./database";
@@ -73,24 +74,21 @@ async function worked(
   }: Partial<EvaluatorInput> & { models?: ModelRegistry; stopped?: AbortSignal } = {},
 ) {
   const said: string[] = [];
-  await workOff(
-    {
-      store,
-      db: pool,
-      env: machine(databaseUrl, modelUrl),
-      models,
-      tests: TEST_CHATS,
-      pairs: PAIRS,
-      lacks: new Set(),
-      atOnce: 1,
-      revision: null,
-      log: (level, fields, message) => said.push(`${level} ${message} ${String(fields.test)}`),
-      tickMs: 50,
-      ...more,
-    },
-    stopped,
-    50,
-  );
+  const evaluator = await startEvaluator({
+    store,
+    db: pool,
+    env: machine(databaseUrl, modelUrl),
+    models,
+    tests: TEST_CHATS,
+    pairs: PAIRS,
+    lacks: new Set(),
+    atOnce: 1,
+    revision: null,
+    log: (level, fields, message) => said.push(`${level} ${message} ${String(fields.test)}`),
+    tickMs: 50,
+    ...more,
+  });
+  await workOff(evaluator, { open: () => store.open(), stopped, everyMs: 50 });
   return said;
 }
 

@@ -1,13 +1,13 @@
 /** Runs the trials of all evaluations, a few at a time. */
 
 import { createHash } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   AgentError,
   keepLease,
   startSpan,
   startWorkLoop,
   traced,
+  traceOf,
   type LanguageModel,
   type Span,
   type WorkLoop,
@@ -67,20 +67,6 @@ function shortfallOf(error: unknown): Shortfall | null {
   if (error.reason === "refusal") return "refused";
   const full = error.diagnostic === "context_limit" || error.diagnostic === "output_limit";
   return full ? "size" : "invalid";
-}
-
-/** What an error is and where it came from, without its words, which can be a provider's. */
-function traceOf(error: unknown): Record<string, unknown> {
-  if (!(error instanceof Error)) return { error: typeof error };
-  const { name, message, stack = "", cause } = error;
-  const { code } = error as { code?: unknown };
-  const at = stack.slice(stack.indexOf(message) + message.length).match(/(?<=^ +at ).+/gm);
-  return {
-    error: name,
-    ...(typeof code === "string" && { code }),
-    ...(at && { at: at.slice(0, 3) }),
-    ...(cause !== undefined && { cause: traceOf(cause) }),
-  };
 }
 
 /**
@@ -268,17 +254,6 @@ export function startEvaluations({
     failed: () => log("warn", {}, "Could not save how a trial ended"),
     ...(tickMs !== undefined && { tickMs }),
   });
-}
-
-/** Runs what waits, and ends when nothing waits or runs any more. */
-export async function workOff(input: EvaluationsInput, stopped: AbortSignal, everyMs = 1000) {
-  const trials = startEvaluations(input);
-  try {
-    while (!stopped.aborted && (await input.store.open()))
-      await sleep(everyMs, undefined, { signal: stopped }).catch(() => undefined);
-  } finally {
-    await trials.stop();
-  }
 }
 
 /** Of the request. With one number for all, a provider would know the whole text from the last trial. */

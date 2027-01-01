@@ -303,7 +303,7 @@ What makes a good one:
 
 When people correct the judge more than once for the same reason, add [a pair](../packages/chat-cases/src/labelled.ts) that shows it, so that judges are tried on it.
 
-A new tool also belongs in [the list of tools](../packages/chat-cases/src/tools.ts). A test fails until it is there. If a test chat asks the simulated GitLab something that it does not know, the evaluation says which address is missing in [`gitlab.ts`](../apps/chat-evaluator/src/world/gitlab.ts).
+A new tool also belongs in [the list of tools](../packages/chat-cases/src/tools.ts). A test fails until it is there. If a test chat asks the simulated GitLab something that it does not know, the evaluation says which address is missing. Add it in [`gitlab-rest.ts`](../apps/chat-evaluator/src/world/gitlab-rest.ts) or [`gitlab-graphql.ts`](../apps/chat-evaluator/src/world/gitlab-graphql.ts).
 
 After a change to what the [person](../apps/chat-evaluator/src/person.ts) or the [judge](../apps/chat-evaluator/src/judge.ts) is told, long chats from before cannot be compared with later ones. A report on both says so.
 

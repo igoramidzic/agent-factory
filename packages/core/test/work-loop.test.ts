@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startWorkLoop } from "../src/work-loop";
+import { startWorkLoop, workOff } from "../src/work-loop";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -103,5 +103,25 @@ describe("the work loop", () => {
     for (const end of running) end();
     places = 0;
     await loop.stop();
+  });
+});
+
+describe("working off what waits", () => {
+  it("stops the loop once nothing waits or runs any more", async () => {
+    vi.useRealTimers();
+    const loop = { wake: vi.fn(), stop: vi.fn(async () => {}) };
+    const open = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    await workOff(loop, { open, stopped: new AbortController().signal, everyMs: 1 });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(loop.stop).toHaveBeenCalledOnce();
+  });
+
+  it("stops the loop when it cannot tell, and says why", async () => {
+    vi.useRealTimers();
+    const loop = { wake: vi.fn(), stop: vi.fn(async () => {}) };
+    const open = vi.fn().mockRejectedValue(new Error("The database is gone."));
+    const stopped = new AbortController().signal;
+    await expect(workOff(loop, { open, stopped })).rejects.toThrow("The database is gone.");
+    expect(loop.stop).toHaveBeenCalledOnce();
   });
 });

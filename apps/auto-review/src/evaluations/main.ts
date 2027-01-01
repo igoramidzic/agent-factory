@@ -6,7 +6,7 @@
  * are there. Nothing that waits starts to run.
  */
 
-import { loadDotEnvAtStart } from "@af/core";
+import { loadDotEnvAtStart, workOff } from "@af/core";
 import { CLAUDE_CODE } from "@af/core/model-name";
 import { createModelRegistry } from "@af/models";
 import { createClaudeCode } from "@af/models/claude-code";
@@ -15,7 +15,7 @@ import { startTracing } from "@af/tracing";
 import { z } from "zod";
 import { openDatabase } from "../database";
 import { readSettings, reviewModel } from "../settings";
-import { workOff, type EvaluationsInput } from "./run";
+import { startEvaluations, type EvaluationsInput } from "./run";
 import { TrialStore } from "./store";
 
 /** One line of JSON each, as the admin app reads them. */
@@ -43,21 +43,19 @@ async function main(stopped: AbortSignal) {
     const atOnce = settings.AF_AUTO_REVIEW_EVALUATIONS || 1;
     const models = createModelRegistry(settings);
     log("info", { atOnce }, "Running evaluations");
-    await workOff(
-      {
-        store,
-        cases: reviewCases(),
-        // Only here: a service must not work on the plan of a person.
-        model: (name) =>
-          name.startsWith(CLAUDE_CODE)
-            ? claude.languageModel(name.slice(CLAUDE_CODE.length))
-            : models.languageModel(name),
-        atOnce,
-        scarce: { prefix: CLAUDE_CODE, atOnce: settings.AF_CLAUDE_CODE_MAX },
-        log,
-      },
-      stopped,
-    );
+    const trials = startEvaluations({
+      store,
+      cases: reviewCases(),
+      // Only here: a service must not work on the plan of a person.
+      model: (name) =>
+        name.startsWith(CLAUDE_CODE)
+          ? claude.languageModel(name.slice(CLAUDE_CODE.length))
+          : models.languageModel(name),
+      atOnce,
+      scarce: { prefix: CLAUDE_CODE, atOnce: settings.AF_CLAUDE_CODE_MAX },
+      log,
+    });
+    await workOff(trials, { open: () => store.open(), stopped });
     log("info", {}, stopped.aborted ? "Stopped" : "Nothing is left to run");
   } finally {
     claude.stop();

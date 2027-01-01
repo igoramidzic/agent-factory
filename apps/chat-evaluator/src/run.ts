@@ -3,11 +3,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   isLong,
-  MERGE_REQUESTS,
-  REPOSITORIES,
   requirementsOf,
   versionOf,
   versionOfPair,
@@ -15,18 +12,21 @@ import {
   type Pair,
   type TestChat,
 } from "@af/chat-cases";
-import { ApiError } from "@af/client";
-import { keepLease, startWorkLoop, traced, type ModelRegistry, type WorkLoop } from "@af/core";
-import type { Db } from "@af/db/connection";
-import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
-import { hold, NoSuggestion, type Outcome } from "./drive";
+import {
+  keepLease,
+  startWorkLoop,
+  traced,
+  traceOf,
+  type ModelRegistry,
+  type WorkLoop,
+} from "@af/core";
+import { watchModel, type WatchedModel } from "@af/models/watched";
+import { holdOnce, refusal, type Held, type Kept, type Machine } from "./hold-once";
 import { gradeAll, gradeOne, outOfCharacter, ROLES_VERSION, type OnLook } from "./judge";
-import { OutOfCharacter } from "./person";
-import type { Obstacle, Tokens, Trial, TrialStore } from "./store";
-import { storyOf, UNTOLD, type Story } from "./story";
-import { broke, verdictOn, type Verdict } from "./verdict";
-import { certificatesIn, type Certificate } from "./world/certificate";
-import { Broken, startService, type Service } from "./world/service";
+import type { Tokens, Trial, TrialStore } from "./store";
+import { storyOf, type Story } from "./story";
+import { broke } from "./verdict";
+import { certificatesIn } from "./world/certificate";
 
 /** A provider that is busy gets longer pauses each time. */
 const ATTEMPTS = 4;
@@ -36,16 +36,10 @@ const LONG_MS = 60 * 60_000;
 /** Its grades may take so long after that. */
 const GRADES_MS = 20 * 60_000;
 
-export interface EvaluatorInput {
+export interface EvaluatorInput extends Machine {
   store: TrialStore;
-  /** For the scratch schemas of the services. */
-  db: Db;
-  /** The settings of this machine. */
-  env: Record<string, string | undefined>;
   /** Those that play the person and grade. The one that is tested is asked by the app itself. */
   models: ModelRegistry;
-  /** What starts Claude Code; for tests. */
-  claudeCode?: string[] | undefined;
   tests: readonly TestChat[];
   /** Chats whose grade is known, to try a judge with. */
   pairs: readonly Pair[];
@@ -60,27 +54,6 @@ export interface EvaluatorInput {
   log: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
   tickMs?: number;
 }
-
-/** What kept a test chat from saying anything. */
-interface Kept {
-  obstacle: Obstacle;
-  /** Another one of the same evaluation would meet the same. */
-  pause?: "limit" | "key";
-  /** A second attempt would meet the same. */
-  lasts?: true;
-  cause?: unknown;
-}
-/** What came of a test chat, or what kept it from saying anything. */
-export type Held = ({ verdict: Verdict } | Kept) & { outcome: Outcome | null };
-
-/** The database had no place left for another service, which says nothing about the app. */
-const CROWDED = /too many clients|remaining connection slots/;
-
-const refusal = (failure: ModelFailure): Kept => ({
-  obstacle: failure === "unknown_model" ? failure : "provider",
-  ...((failure === "limit" || failure === "key") && { pause: failure }),
-  ...(failure === "unknown_model" && { lasts: true }),
-});
 
 const tokensOf = ({ usage }: WatchedModel): Tokens => ({
   input: usage.inputTokens,
@@ -108,63 +81,6 @@ function looksInto(story: Story): OnLook {
       quotes: grade?.quotes ?? [],
     });
   };
-}
-
-/** Holds one test chat with a service of its own, and says what came of it. */
-export async function holdOnce(
-  test: TestChat,
-  model: string,
-  {
-    signal,
-    certificate,
-    person,
-    db,
-    env,
-    claudeCode,
-    story = UNTOLD,
-  }: {
-    signal: AbortSignal;
-    certificate: Certificate;
-    /** Plays the person of a long chat. */
-    person?: WatchedModel | undefined;
-    /** Told what happens in the chat. */
-    story?: Story;
-  } & Pick<EvaluatorInput, "db" | "env" | "claudeCode">,
-): Promise<Held> {
-  let service: Service | undefined;
-  const hide = secretsOf(env);
-  try {
-    service = await startService({
-      db,
-      env,
-      certificate,
-      repositories: REPOSITORIES,
-      requests: MERGE_REQUESTS,
-      world: test.world,
-      model,
-      claudeCode,
-      signal,
-    });
-    const outcome = await hold(test, service, { person: person?.model, story, signal });
-    const { failure } = outcome;
-    // A request that the provider rejects is one that the app should not have sent.
-    if (failure && failure !== "rejected" && outcome.evidence.turns.some(({ error }) => error))
-      return { outcome, ...refusal(failure) };
-    return { outcome, verdict: verdictOn(test, outcome) };
-  } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof OutOfCharacter) return { outcome: null, obstacle: "person", cause: error };
-    if (person?.failure) return { outcome: null, ...refusal(person.failure) };
-    const message = error instanceof Error ? hide(error.message) : "";
-    const known =
-      error instanceof Broken || error instanceof ApiError || error instanceof NoSuggestion;
-    if (!known || CROWDED.test(message + (service?.output() ?? "")))
-      return { outcome: null, obstacle: "unknown", cause: error };
-    const refused = error instanceof ApiError ? `The app refused a step: ${message}` : message;
-    return { outcome: null, verdict: broke(refused) };
-  } finally {
-    await service?.stop();
-  }
 }
 
 export async function startEvaluator({
@@ -418,34 +334,4 @@ export async function startEvaluator({
       await rm(directory, { recursive: true, force: true });
     },
   };
-}
-
-/** Holds what waits, and ends when nothing waits or runs any more. */
-export async function workOff(input: EvaluatorInput, stopped: AbortSignal, everyMs = 1000) {
-  const evaluator = await startEvaluator(input);
-  try {
-    while (!stopped.aborted && (await input.store.open()))
-      await sleep(everyMs, undefined, { signal: stopped }).catch(() => undefined);
-  } finally {
-    await evaluator.stop();
-  }
-}
-
-/** What an error is and where it came from, without its words, which can be a provider's. */
-export function traceOf(error: unknown): Record<string, unknown> {
-  if (!(error instanceof Error)) return {};
-  const { name, message, stack = "" } = error;
-  const at = stack.slice(stack.indexOf(message) + message.length).match(/(?<=^ +at ).+/gm);
-  return { error: name, ...(at && { at: at.slice(0, 3) }) };
-}
-
-/** Takes the secrets of the environment out of a text, should what a service wrote have one in it. */
-function secretsOf(env: Record<string, string | undefined>): (text: string) => string {
-  const secrets = Object.entries(env)
-    .flatMap(([name, value = ""]) => [
-      /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|DATABASE_URL/i.test(name) ? value : "",
-      URL.canParse(value) ? new URL(value).password : "",
-    ])
-    .filter((secret) => secret.length >= 8);
-  return (text) => secrets.reduce((clean, secret) => clean.replaceAll(secret, "[hidden]"), text);
 }

@@ -1,7 +1,8 @@
 /** The evaluator as a service, beside the chats of a deployment: it stays, and takes whatever waits. */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { startEvaluator, traceOf, type EvaluatorInput } from "./run";
+import { traceOf } from "@af/core";
+import { startEvaluator, type EvaluatorInput } from "./run";
 import { sweep } from "./world/service";
 
 /** How often it says that it is there. The admin app takes three times as long for gone. */

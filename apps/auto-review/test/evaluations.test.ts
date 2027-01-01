@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { LanguageModel } from "@af/core";
+import { workOff, type LanguageModel } from "@af/core";
 import { ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { createPool, migrate } from "@af/db/connection";
 import { createEmptyDatabase, hasTestDatabase } from "@af/db/testing";
@@ -10,12 +10,7 @@ import { createModelRegistry } from "@af/models";
 import { recordTraces } from "@af/tracing/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { migrations } from "../src/database";
-import {
-  knownFindings,
-  startEvaluations,
-  workOff,
-  type EvaluationsInput,
-} from "../src/evaluations/run";
+import { knownFindings, startEvaluations, type EvaluationsInput } from "../src/evaluations/run";
 import { JUDGE } from "../src/evaluations/judge";
 import { TrialStore, type TrialRun } from "../src/evaluations/store";
 import { REVIEWER } from "../src/reviewer";
@@ -696,15 +691,20 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
       tickMs: 20,
       model: (name) => models.languageModel(name),
     };
+    const open = () => store.open();
     const never = new AbortController();
-    await workOff(input, never.signal, 20);
+    await workOff(startEvaluations(input), { open, stopped: never.signal, everyMs: 20 });
     expect((await trials()).map(({ status }) => status)).toEqual(["done", "done"]);
 
     // Or when it is told to.
     await add([{ model: "one", case: CASE.id }]);
     const slow = unanswered();
     const stop = new AbortController();
-    const working = workOff({ ...input, model: slow.model }, stop.signal, 20);
+    const working = workOff(startEvaluations({ ...input, model: slow.model }), {
+      open,
+      stopped: stop.signal,
+      everyMs: 20,
+    });
     await vi.waitFor(() => expect(slow.wait).toHaveBeenCalledOnce());
     stop.abort();
     await working;
