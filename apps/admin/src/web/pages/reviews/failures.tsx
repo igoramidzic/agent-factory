@@ -12,10 +12,10 @@ import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
-import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
+import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/review-words";
 
 type Data = Json<ReviewFailures>;
 type Period = Data["periods"][number];

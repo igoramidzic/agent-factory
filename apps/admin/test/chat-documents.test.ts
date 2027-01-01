@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { chatComparisonFileOf, chatComparisonOf } from "../src/web/lib/chat-comparison";
-import { chatDocumentOf, chatFileOf } from "../src/web/lib/chat-report";
-import { markdownOf as written, type ReportDocument } from "../src/web/lib/document";
+import { chatComparisonFileOf, chatComparisonOf } from "../src/web/lib/chat-evaluations/comparison";
+import { chatDocumentOf, chatFileOf } from "../src/web/lib/chat-evaluations/report";
+import type { ReportDocument } from "../src/web/lib/evaluations/document";
+import { markdownOf as written } from "../src/web/lib/evaluations/markdown";
 import {
   chatReport,
   compared,

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/textarea";
 import { post, type Json } from "@/lib/api";
-import { VERDICTS } from "@/lib/chat-evaluations";
+import { VERDICTS } from "@/lib/chat-evaluations/words";
 import { useChange } from "./frame";
 
 type Grade = Json<ChatGrade>;

@@ -3,8 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { KnownVersion } from "@af/admin-api";
-import { get, type Json } from "./api";
-import { formatDate } from "./format";
+import { get, type Json } from "../api";
+import { formatDate } from "../format";
 
 export type NameOf = (version: string) => string;
 

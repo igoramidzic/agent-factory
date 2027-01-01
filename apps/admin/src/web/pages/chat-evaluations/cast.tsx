@@ -1,16 +1,16 @@
 import { BotIcon, ScaleIcon, UserIcon, type LucideIcon } from "lucide-react";
+import { Model } from "@/components/chat-bits";
 import { CostOf } from "@/components/cost";
 import { Panel } from "@/components/page";
-import { Model } from "@/components/chat-bits";
 import {
   doingOf,
   spanOf,
   stretchesOf,
-  type Rated,
   type Role,
   type Stretch,
-} from "@/lib/chat-story";
-import { costParts } from "@/lib/chat-evaluations";
+} from "@/lib/chat-evaluations/doing";
+import type { Rated } from "@/lib/chat-evaluations/rated";
+import { costParts } from "@/lib/chat-evaluations/use";
 import { formatDuration, formatRunning } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { cn } from "@/lib/utils";

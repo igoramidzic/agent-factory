@@ -7,9 +7,9 @@ import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
 import { Nothing, Page, Section } from "@/components/page";
 import { useApi } from "@/lib/api";
-import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { OUTCOME_WORDS, SEVERITY_WORDS } from "@/lib/words";
+import { count } from "@/lib/format";
+import { OUTCOME_WORDS, SEVERITY_WORDS } from "@/lib/review-words";
 
 const SORTS: { value: FindingSort; label: string }[] = [
   { value: "newest", label: "Newest first" },

@@ -1,6 +1,7 @@
 /** What a document about evaluations says, as plain lines with plain spaces. */
 
-import { figuresTable, type ReportDocument, type ReportPart } from "../src/web/lib/document";
+import type { ReportDocument, ReportPart } from "../src/web/lib/evaluations/document";
+import { figuresTable } from "../src/web/lib/evaluations/markdown";
 
 /** A line for each sentence, list item and row. */
 const linesOf = (parts: ReportPart[]) =>

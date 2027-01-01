@@ -1,4 +1,4 @@
-/** What the pages say of the evaluations of the chats: names, states in words, and what a new one takes. */
+/** The states and results of the chats' evaluations, in words. */
 
 import {
   ActivityIcon,
@@ -17,51 +17,17 @@ import {
 } from "lucide-react";
 import type {
   ChatEvaluation,
-  ChatEvaluationRow,
   ChatObstacle,
   ChatRow,
-  ChatSetup,
   ChatStanding,
   ChatStop,
   ChatTally,
   ChatTool,
   ChatTry,
-  ChatUse,
   ChatVerdict,
-  Tokens,
 } from "@af/admin-api";
-import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
-import { listOf } from "./evaluations";
-import { count, formatNumber } from "./format";
-import type { Word } from "./words";
-
-type Named = Pick<ChatEvaluation, "name" | "kind" | "model" | "judge">;
-
-/** The model that an evaluation is about. */
-export const subjectOf = ({ kind, model, judge }: Omit<Named, "name">): string =>
-  (kind === "judges" ? judge : model) ?? "";
-/** An evaluation without a name of its own is called after its model. */
-export const chatTitleOf = ({ name, ...rest }: Named): string => name || modelName(subjectOf(rest));
-
-/** "57 short and 14 long chats". */
-export function chatsOf({ short, long }: { short: number; long: number }): string {
-  if (short && long) return `${formatNumber(short)} short and ${count(long, "long chat")}`;
-  return long ? count(long, "long chat") : count(short, "short chat");
-}
-
-/** What it takes in: "Claude Opus 5.6, 57 short and 14 long chats, 3 tries each". */
-export const chatSizeOf = (
-  row: Pick<Json<ChatEvaluationRow>, "short" | "long" | "tries" | "trials"> & Named,
-): string =>
-  [
-    // Else it is called like this already.
-    ...(row.name ? [modelName(subjectOf(row))] : []),
-    row.kind === "judges"
-      ? count(row.trials.of / row.tries, "graded chat")
-      : chatsOf({ short: row.short?.tests ?? 0, long: row.long?.tests ?? 0 }),
-    ...(row.tries > 1 ? [`${row.tries} tries each`] : []),
-  ].join(", ");
+import { count, formatNumber } from "../format";
+import type { Word } from "../words";
 
 const RUNNING: Word = { label: "Running", icon: ActivityIcon, tone: "busy" };
 const STANDINGS: Record<ChatStanding, Word> = {
@@ -256,61 +222,3 @@ export const shortText = ({ works, unsteady, broken, skipped, unknown }: ChatTal
     : []),
   ...(unknown ? [`${count(unknown, "short chat")} came to no result.`] : []),
 ];
-
-export interface ChatPart {
-  label: string;
-  model: string;
-  tokens: Tokens;
-}
-/** Who used which tokens, for what they cost. Whoever had no part is left out. */
-export const costParts = (
-  { model, person, judge }: Pick<ChatEvaluation, "model" | "person" | "judge">,
-  use: ChatUse,
-): ChatPart[] =>
-  (
-    [
-      ["Agent", model, use.agent],
-      ["Person", person, use.person],
-      ["Judge", judge, use.judge],
-    ] as const
-  ).flatMap(([label, model, tokens]) => (model ? [{ label, model, tokens }] : []));
-export const usedBy = ({ agent, person, judge }: ChatUse): number =>
-  [agent, person, judge].reduce((sum, { input, output }) => sum + input + output, 0);
-
-const NOTHING: Tokens = { input: 0, cached: 0, output: 0 };
-const summed = (all: Tokens[], times: number): Tokens =>
-  all.reduce(
-    (sum, { input, cached, output }) => ({
-      input: sum.input + times * input,
-      cached: sum.cached + times * cached,
-      output: sum.output + times * output,
-    }),
-    NOTHING,
-  );
-/**
- * What an evaluation will take, from what the same test chats took the last times, whichever model it
- * was. `unknown`: test chats that nobody has held yet.
- */
-export function chatEstimate(
-  tests: Pick<Json<ChatSetup>["tests"][number], "use">[],
-  tries: number,
-): { use: ChatUse; unknown: number } {
-  const uses = tests.flatMap(({ use }) => use ?? []);
-  const of = (role: keyof ChatUse) =>
-    summed(
-      uses.map((use) => use[role]),
-      tries,
-    );
-  return {
-    use: { agent: of("agent"), person: of("person"), judge: of("judge") },
-    unknown: tests.length - uses.length,
-  };
-}
-
-/** "The person is played by Claude Sonnet 5.6 and Claude Opus 5.6 grades." */
-export const rolesText = ({ person, judge }: Pick<ChatEvaluation, "person" | "judge">): string =>
-  person && judge
-    ? person === judge
-      ? `${modelName(person)} plays the person and grades`
-      : listOf([`${modelName(person)} plays the person`, `${modelName(judge)} grades`])
-    : "";

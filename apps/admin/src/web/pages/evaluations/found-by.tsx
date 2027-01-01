@@ -5,10 +5,10 @@ import { Segments } from "@/components/filters";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey } from "@/lib/evaluations";
 import { formatShare } from "@/lib/format";
+import { contenderKey } from "@/lib/review-evaluations/names";
+import { BUG_GROUPS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
-import { BUG_GROUPS } from "@/lib/words";
 
 type Group = keyof typeof BUG_GROUPS;
 const GROUPS = Object.keys(BUG_GROUPS) as Group[];

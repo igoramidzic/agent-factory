@@ -11,11 +11,11 @@ import { Columns, Nothing, Page, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import type { Series } from "@/components/timeline";
 import { useApi, type Json } from "@/lib/api";
-import { count, formatMinutes, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { count, formatMinutes, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { coveredWords } from "@/lib/words";
+import { coveredWords } from "@/lib/review-words";
 
 type Data = Json<ReviewUsage>;
 type Period = Data["periods"][number];

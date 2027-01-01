@@ -1,9 +1,9 @@
 /** Whether an evaluation of the chats went well, as one of three marks. */
 
 import type { ChatEvaluationRow } from "@af/admin-api";
-import type { Json } from "./api";
-import { count } from "./format";
-import type { Tone } from "./words";
+import type { Json } from "../api";
+import { count } from "../format";
+import type { Tone } from "../words";
 
 /** How much of the long chats has to be done right. They are meant to be hard, so not all of it. */
 export const LONG_PASS = 80;

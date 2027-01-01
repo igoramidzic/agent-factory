@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import type { ChatSetup } from "@af/admin-api";
-import { FilterRow, Choice } from "@/components/filters";
+import { Choice, FilterRow } from "@/components/filters";
 import { Fold } from "@/components/fold";
 import { Loaded } from "@/components/loaded";
 import { Page, Panel, Section } from "@/components/page";
 import { useApi, type Json } from "@/lib/api";
-import { grouped, listOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
-import { count } from "@/lib/format";
+import { count, listOf } from "@/lib/format";
+import { grouped } from "@/lib/utils";
 
 type Test = Json<ChatSetup>["tests"][number];
 

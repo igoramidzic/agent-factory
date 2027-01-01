@@ -1,10 +1,11 @@
 import type { EvaluationRef } from "@af/admin-api";
 import { SubjectSelect } from "@/components/document";
 import type { Json } from "@/lib/api";
-import { versionOf } from "@/lib/document";
-import { calledAlone, grouped, titleOf } from "@/lib/evaluations";
 import { formatDate } from "@/lib/format";
-import type { NameOf } from "@/lib/instructions";
+import { calledAlone, titleOf } from "@/lib/review-evaluations/names";
+import { versionOf } from "@/lib/review-evaluations/tables";
+import type { NameOf } from "@/lib/review-evaluations/versions";
+import { grouped } from "@/lib/utils";
 
 /** Chooses an evaluation, under the version of the instructions that it tried. */
 export const EvaluationSelect = <T extends Json<EvaluationRef>>({

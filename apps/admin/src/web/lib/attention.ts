@@ -3,8 +3,8 @@
 import type { Area, Overview } from "@af/admin-api";
 import type { Json } from "@/lib/api";
 import { noticeOf } from "@/lib/areas";
-import { count, formatAgo, formatShare } from "@/lib/format";
 import { HOSTS, to } from "@/lib/links";
+import { count, formatAgo, formatShare } from "./format";
 
 export interface Item {
   area: Area;

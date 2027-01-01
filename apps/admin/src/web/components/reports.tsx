@@ -26,10 +26,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
-import { dayOf } from "@/lib/document";
+import { dayOf } from "@/lib/evaluations/document";
+import { kept, MOST, type Made } from "@/lib/evaluations/reports";
 import { useFilters } from "@/lib/filters";
 import { count } from "@/lib/format";
-import { kept, MOST, type Made } from "@/lib/reports";
 import { cn } from "@/lib/utils";
 
 /** An evaluation that a report can be on, with what it has in common with those chosen before. */

@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useFilters } from "@/lib/filters";
-import { ALL_KINDS, KINDS } from "@/lib/words";
+import { ALL_KINDS, KINDS } from "@/lib/index-words";
 
 type Tool = Question["tool"];
 

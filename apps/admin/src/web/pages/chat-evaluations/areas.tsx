@@ -13,15 +13,14 @@ import type {
   ChatEvaluationDetail,
   ChatRow,
   ChatSetup,
-  WatchedChatEvaluation,
   ChatTool,
+  WatchedChatEvaluation,
 } from "@af/admin-api";
 import { Section } from "@/components/page";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { areaWord, toolsWord } from "@/lib/chat-evaluations";
-import { grouped } from "@/lib/evaluations";
+import { areaWord, toolsWord } from "@/lib/chat-evaluations/words";
 import { to } from "@/lib/links";
-import { cn } from "@/lib/utils";
+import { cn, grouped } from "@/lib/utils";
 import type { Tone, Word } from "@/lib/words";
 
 export const useEvaluation = (id: string) =>

@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Written } from "@/components/written";
 import { post, type Json } from "@/lib/api";
-import { VERDICT_WORDS } from "@/lib/words";
+import { VERDICT_WORDS } from "@/lib/review-evaluations/words";
 import { useChange } from "./actions";
 
 type Finding = Json<TrialFinding>;

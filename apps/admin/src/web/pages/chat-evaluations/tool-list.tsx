@@ -3,9 +3,9 @@ import type { ChatTool } from "@af/admin-api";
 import { Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import type { Json } from "@/lib/api";
-import { TOOL_WORDS } from "@/lib/chat-evaluations";
-import { grouped } from "@/lib/evaluations";
+import { TOOL_WORDS } from "@/lib/chat-evaluations/words";
 import { count, formatNumber } from "@/lib/format";
+import { grouped } from "@/lib/utils";
 
 type Tool = Json<ChatTool>;
 

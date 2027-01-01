@@ -8,9 +8,7 @@ import type {
   NamedChatRef,
 } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
-import { chatsOf, chatTitleOf } from "./chat-evaluations";
-import { chatFileOf, chatSettings } from "./chat-report";
+import type { Json } from "../api";
 import {
   barOf,
   dayOf,
@@ -20,9 +18,10 @@ import {
   type ReportCell,
   type ReportDocument,
   type ReportTable,
-} from "./document";
-import { listOf } from "./evaluations";
-import { count, formatDuration, formatNumber, formatShort } from "./format";
+} from "../evaluations/document";
+import { count, formatDuration, formatNumber, formatShort, listOf } from "../format";
+import { chatsOf, chatTitleOf } from "./names";
+import { chatFileOf, chatSettings } from "./report";
 
 type Data = Json<ComparedChats>;
 type Labels = Record<"base" | "next", string>;

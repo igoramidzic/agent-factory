@@ -7,8 +7,8 @@ import type {
   ReviewDetail,
   ReviewReason,
   ReviewService,
-  SeverityCounts,
   Severity,
+  SeverityCounts,
 } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Panel } from "@/components/page";
@@ -20,8 +20,8 @@ import type { Json } from "@/lib/api";
 import { glyphOf, mostGiven, spokenOf } from "@/lib/feedback";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
+import { OMITTED, REASONS, SEVERITY_WORDS } from "@/lib/review-words";
 import { cn } from "@/lib/utils";
-import { OMITTED, REASONS, SEVERITY_WORDS } from "@/lib/words";
 
 /** Bars, as with the strength of a signal: more of them for a graver finding. */
 export function SeverityMark({

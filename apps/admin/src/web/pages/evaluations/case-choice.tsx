@@ -5,7 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Json } from "@/lib/api";
 import { count, formatNumber } from "@/lib/format";
-import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/words";
+import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/review-evaluations/words";
 
 type Test = Json<Setup>["cases"][number];
 

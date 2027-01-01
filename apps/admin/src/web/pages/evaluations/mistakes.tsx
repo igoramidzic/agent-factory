@@ -9,10 +9,12 @@ import { Prose } from "@/components/prose";
 import { State } from "@/components/state";
 import { Written } from "@/components/written";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { grouped, mistakeOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
-import { ALL_MISTAKES, MISTAKES, VERDICT_WORDS } from "@/lib/words";
+import { titleOf } from "@/lib/review-evaluations/names";
+import { mistakeOf } from "@/lib/review-evaluations/results";
+import { ALL_MISTAKES, MISTAKES, VERDICT_WORDS } from "@/lib/review-evaluations/words";
+import { grouped } from "@/lib/utils";
 
 type Detail = Json<EvaluationDetail>;
 

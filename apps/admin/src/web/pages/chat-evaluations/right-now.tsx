@@ -4,7 +4,7 @@ import type { ChatLive } from "@af/admin-api";
 import { Panel, Section } from "@/components/page";
 import { Running } from "@/components/time";
 import type { Json } from "@/lib/api";
-import { doingNow } from "@/lib/chat-story";
+import { doingNow } from "@/lib/chat-evaluations/doing";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 import { Pulse, ROLES } from "./cast";

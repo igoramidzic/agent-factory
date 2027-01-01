@@ -8,12 +8,11 @@ import { Nothing, Page, Panel, Section } from "@/components/page";
 import { SeverityMark } from "@/components/review-bits";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
-import { grouped } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { cn } from "@/lib/utils";
-import { CASE_GROUPS } from "@/lib/words";
+import { CASE_GROUPS } from "@/lib/review-evaluations/words";
+import { cn, grouped } from "@/lib/utils";
 
 type Test = Json<TestCase>;
 

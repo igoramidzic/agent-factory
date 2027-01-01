@@ -8,10 +8,10 @@ import { OfArea } from "@/components/of-area";
 import { Nothing, Page } from "@/components/page";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi } from "@/lib/api";
-import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { count } from "@/lib/format";
+import { ALL_KINDS, KINDS } from "@/lib/index-words";
 import { to } from "@/lib/links";
-import { ALL_KINDS, KINDS } from "@/lib/words";
 
 export function NamesPage() {
   const filters = useFilters();

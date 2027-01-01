@@ -1,4 +1,4 @@
-/** Numbers, times and sizes as people read them. */
+/** Numbers, times, lists and names as people read them. */
 
 const whole = new Intl.NumberFormat("en-US");
 const short = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -104,3 +104,17 @@ export const plain = (text: string) => text.replace(/\*\*|`/g, "").trim();
 export const shortSha = (sha: string) => sha.slice(0, 8);
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+/** `anthropic:claude-opus-5-6` without who serves it. */
+export const shortName = (model: string) => model.slice(model.indexOf(":") + 1);
+/** Whose model it is: what its full name has before the short one. */
+export const providerOf = (model: string) =>
+  model.slice(0, -shortName(model).length).replace(/:$/, "");
+
+const and = new Intl.ListFormat("en-GB");
+export const listOf = (names: string[]) => and.format(names);
+
+export const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
+export const points = (by: number) =>
+  by < 0.5 ? "less than a point" : count(Math.round(by), "point");

@@ -7,19 +7,12 @@ import { ContenderName } from "@/components/evaluation-bits";
 import { Plot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import {
-  contenderKey,
-  differenceOf,
-  grouped,
-  listOf,
-  namesOf,
-  runsOf,
-  tokensOf,
-} from "@/lib/evaluations";
-import { formatDate, formatNumber, formatShort } from "@/lib/format";
+import { formatDate, formatNumber, formatShort, listOf } from "@/lib/format";
 import { to } from "@/lib/links";
+import { contenderKey, namesOf } from "@/lib/review-evaluations/names";
+import { differenceOf, runsOf, tokensOf } from "@/lib/review-evaluations/results";
 import { inOrder, zoomed } from "@/lib/scale";
-import { cn } from "@/lib/utils";
+import { cn, grouped } from "@/lib/utils";
 
 type Past = Json<PastScore>;
 

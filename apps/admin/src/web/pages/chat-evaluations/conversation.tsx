@@ -8,36 +8,32 @@ import {
 import { memo, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { modelName } from "@af/core/model-name";
-import { Markdown } from "@/components/markdown";
 import { TEXT_LINK } from "@/components/code";
+import { Markdown } from "@/components/markdown";
 import { Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { doingNow, doingOf, type Doing, type Role } from "@/lib/chat-evaluations/doing";
 import {
   blocksOf,
-  doingNow,
-  doingOf,
   gistOf,
-  tallyOf,
   wordsIn,
   writerOf,
   type AnswerMoment,
   type Block,
   type CallMoment,
-  type Doing,
   type PersonMoment,
-  type Rated,
-  type Role,
   type StepMoment,
-} from "@/lib/chat-story";
-import { tryWord } from "@/lib/chat-evaluations";
+} from "@/lib/chat-evaluations/moments";
+import { tallyOf, type Rated } from "@/lib/chat-evaluations/rated";
+import { tryWord } from "@/lib/chat-evaluations/words";
 import { count, formatDuration, formatRunning } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { cn } from "@/lib/utils";
 import { Code } from "./afterwards";
-import { Pulse, ROLES } from "./cast";
 import { useArrivals } from "./arrivals";
+import { Pulse, ROLES } from "./cast";
 import { placeOf, type Shown, type Trial } from "./trial-parts";
 
 /** What somebody can press under an answer. */

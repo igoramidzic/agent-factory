@@ -8,14 +8,14 @@ import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
 import { Columns, Nothing, Page, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
-import type { Series } from "@/components/timeline";
 import { Ago } from "@/components/time";
+import type { Series } from "@/components/timeline";
 import { useApi, type Json } from "@/lib/api";
-import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
+import { COMMAND_FAILURES, FAILURES } from "@/lib/chat-words";
 import { useFilters } from "@/lib/filters";
+import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { COMMAND_FAILURES, FAILURES } from "@/lib/words";
 
 type Data = Json<Failures>;
 type Period = Data["periods"][number];

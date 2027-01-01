@@ -14,11 +14,11 @@ import { Stat, Stats } from "@/components/stat";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
-import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
+import { COMPLAINTS, FEATURES, STEPS } from "@/lib/chat-words";
 import { useFilters } from "@/lib/filters";
+import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { COMPLAINTS, FEATURES, STEPS } from "@/lib/words";
 
 /** So many rows of a ranking show at first. */
 const FIRST = 10;

@@ -10,8 +10,8 @@ import { TONES } from "@/components/state";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApi, type Json } from "@/lib/api";
+import { chatStatusOf, reviewStatusOf, type Status } from "@/lib/evaluations/latest";
 import { count } from "@/lib/format";
-import { chatStatusOf, reviewStatusOf, type Status } from "@/lib/latest";
 import { cn } from "@/lib/utils";
 
 /** An evaluation takes minutes, and a change to the app is seen as soon as somebody looks. */

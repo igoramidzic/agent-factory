@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { bestOf, distinct, type ReportDocument } from "../src/web/lib/document";
-import { chatRankingOf } from "../src/web/lib/chat-ranking";
-import { versionNames } from "../src/web/lib/instructions";
-import { rankingOf } from "../src/web/lib/ranking";
-import { chatReportOf, kept, reviewReportOf } from "../src/web/lib/reports";
+import { chatRankingOf } from "../src/web/lib/chat-evaluations/ranking";
+import { bestOf, distinct, type ReportDocument } from "../src/web/lib/evaluations/document";
+import { chatReportOf, kept, reviewReportOf } from "../src/web/lib/evaluations/reports";
+import { rankingOf } from "../src/web/lib/review-evaluations/ranking";
+import { versionNames } from "../src/web/lib/review-evaluations/versions";
 import * as chats from "./chat-answers";
 import { under } from "./documents";
 import {

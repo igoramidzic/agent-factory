@@ -14,10 +14,12 @@ import type { Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { noticeOf } from "@/lib/areas";
 import type { Item } from "@/lib/attention";
+import { CHAT_WORDS } from "@/lib/chat-words";
 import { count, formatMinutes, formatNumber } from "@/lib/format";
+import { RUN_WORDS } from "@/lib/index-words";
 import { useOverview } from "@/lib/overview";
 import { homeOf, PARTS } from "@/lib/places";
-import { CHAT_WORDS, REVIEW_WORDS, RUN_WORDS } from "@/lib/words";
+import { REVIEW_WORDS } from "@/lib/review-words";
 
 type Reviews = NonNullable<Json<Overview>["reviews"]["data"]>;
 

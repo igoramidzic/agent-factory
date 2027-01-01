@@ -13,11 +13,10 @@ import { shadeOf } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { grouped } from "@/lib/evaluations";
 import { count, formatDuration, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { cn } from "@/lib/utils";
-import { reasonWords } from "@/lib/words";
+import { reasonWords } from "@/lib/review-evaluations/words";
+import { cn, grouped } from "@/lib/utils";
 
 type Trial = Json<TrialCell>;
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { rangeOf } from "@/lib/chat-story";
+import { rangeOf } from "@/lib/chat-evaluations/quotes";
 import { placeOf, type Shown } from "./trial-parts";
 
 /** What scrolls the page. */

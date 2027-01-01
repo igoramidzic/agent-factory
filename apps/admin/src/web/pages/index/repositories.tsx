@@ -15,10 +15,10 @@ import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { useApi } from "@/lib/api";
-import { count, formatNumber, plain } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { count, formatNumber, plain } from "@/lib/format";
+import { REPOSITORY_WORDS } from "@/lib/index-words";
 import { to } from "@/lib/links";
-import { REPOSITORY_WORDS } from "@/lib/words";
 
 const SORTS: { value: RepositorySort; label: string }[] = [
   { value: "name", label: "By name" },

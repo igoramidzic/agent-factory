@@ -3,9 +3,9 @@ import { ContenderName } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { capital } from "@/lib/document";
-import { contenderKey, linesIn, timedIn } from "@/lib/evaluations";
-import { count, formatDuration } from "@/lib/format";
+import { capital, count, formatDuration } from "@/lib/format";
+import { contenderKey } from "@/lib/review-evaluations/names";
+import { linesIn, timedIn } from "@/lib/review-evaluations/results";
 
 const lasted = (seconds: number) => formatDuration(1000 * seconds);
 

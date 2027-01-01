@@ -8,7 +8,7 @@ import { State } from "@/components/state";
 import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
-import { UNTRIED } from "@/lib/words";
+import { UNTRIED } from "@/lib/review-evaluations/words";
 
 /** What reviews real requests now, and whether an evaluation has tried just that. */
 export function InUse() {

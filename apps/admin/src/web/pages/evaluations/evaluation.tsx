@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import type { EvaluationDetail, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
+import { Cost } from "@/components/cost";
 import {
   InstructionsLink,
   KindLabel,
@@ -10,19 +11,19 @@ import {
   RunnerNotice,
   ScorePanel,
 } from "@/components/evaluation-bits";
-import { Cost } from "@/components/cost";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
+import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { countsOf, sizeOf, titleOf, tokensOf } from "@/lib/evaluations";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
-import { evaluationWord } from "@/lib/words";
+import { sizeOf, titleOf } from "@/lib/review-evaluations/names";
+import { countsOf, tokensOf } from "@/lib/review-evaluations/results";
+import { evaluationWord } from "@/lib/review-evaluations/words";
 import { Continue, EvaluationActions } from "./actions";
 import { ByGroup } from "./by-group";
 import { ChangeSize } from "./change-size";

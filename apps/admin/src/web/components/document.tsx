@@ -3,8 +3,8 @@
 import { ChevronRightIcon, DownloadIcon, FileTextIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { TEXT_LINK } from "@/components/code";
 import { ShareBar } from "@/components/bars";
+import { TEXT_LINK } from "@/components/code";
 import { Panel } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { TONES } from "@/components/state";
@@ -19,16 +19,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  markdownOf,
-  type Decision,
-  type Figure,
-  type ReportCell,
-  type ReportDocument,
-  type ReportPart,
-  type ReportSection,
-  type ReportTable,
-} from "@/lib/document";
+import type {
+  Decision,
+  Figure,
+  ReportCell,
+  ReportDocument,
+  ReportPart,
+  ReportSection,
+  ReportTable,
+} from "@/lib/evaluations/document";
+import { markdownOf } from "@/lib/evaluations/markdown";
 import { cn } from "@/lib/utils";
 
 /** Chooses what a document is about. */

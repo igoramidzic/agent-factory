@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { markOf } from "../src/web/lib/chat-marks";
+import { markOf } from "../src/web/lib/chat-evaluations/marks";
 import { going } from "./answers";
 import { evaluationDetail, evaluationRow, tally } from "./chat-answers";
 import { open, rowOf, said } from "./open";

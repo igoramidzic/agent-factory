@@ -1,12 +1,9 @@
-/**
- * The report on one evaluation of the chats, in words: whether everything works, how well a model
- * handles long chats, and how far that can be trusted.
- */
+/** The report on one evaluation of the chats, in words: whether everything works, how well a model
+ * handles long chats, and how far that can be trusted. */
 
 import type { ChatMiss, ChatReport, ReportedChats } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
-import { CHAT_OBSTACLES, chatsOf, chatTitleOf, shortText, standingWord } from "./chat-evaluations";
+import type { Json } from "../api";
 import {
   barOf,
   dayOf,
@@ -21,9 +18,11 @@ import {
   type ReportPart,
   type ReportSection,
   type ReportTable,
-} from "./document";
-import { count, formatDuration, formatNumber, formatShare, formatShort } from "./format";
-import { to } from "./links";
+} from "../evaluations/document";
+import { count, formatDuration, formatNumber, formatShare, formatShort } from "../format";
+import { to } from "../links";
+import { chatsOf, chatTitleOf } from "./names";
+import { CHAT_OBSTACLES, shortText, standingWord } from "./words";
 
 type Data = Json<ChatReport>;
 type Long = NonNullable<Data["long"]>;

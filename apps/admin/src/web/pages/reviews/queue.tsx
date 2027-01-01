@@ -11,7 +11,7 @@ import { Ago, Running, Until } from "@/components/time";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { count, formatNumber } from "@/lib/format";
 import { HOSTS } from "@/lib/links";
-import { REVIEW_WORDS, TRIES } from "@/lib/words";
+import { REVIEW_WORDS, TRIES } from "@/lib/review-words";
 
 type Queued = Json<QueuedReview>;
 

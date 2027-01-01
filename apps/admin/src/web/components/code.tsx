@@ -10,9 +10,9 @@ import { GitlabIcon } from "@/components/gitlab-icon";
 import { Parts, Written } from "@/components/written";
 import { useApp } from "@/lib/app-info";
 import { count } from "@/lib/format";
+import { KINDS } from "@/lib/index-words";
 import { codeUrl, HOSTS, repositoryUrl, to, webUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { KINDS } from "@/lib/words";
 
 /** Inside a row that is a link itself, others lie above it. */
 export const LINK =

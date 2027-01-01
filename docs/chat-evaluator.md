@@ -142,7 +142,7 @@ A finished evaluation has a coloured box, in the list and at the top of its page
 | Partly | Yellow | All work, some not each time | 50% to 79%            |
 | Fail   | Red    | At least one is broken       | Less than 50%         |
 
-There is no box while an evaluation goes on or was stopped, or when chats without a result leave it open. The limits are in `apps/admin/src/web/lib/chat-marks.ts`. Claude chose them, so change them when you know what your chats need.
+There is no box while an evaluation goes on or was stopped, or when chats without a result leave it open. The limits are in `apps/admin/src/web/lib/chat-evaluations/marks.ts`. Claude chose them, so change them when you know what your chats need.
 
 Behind each card, what is broken comes first, with what went wrong. There are two kinds:
 

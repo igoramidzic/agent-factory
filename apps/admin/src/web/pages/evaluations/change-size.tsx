@@ -4,8 +4,9 @@ import { ContenderName, formatRate, ShareOf } from "@/components/evaluation-bits
 import { Plot, type Dot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, handledBy, namesOf } from "@/lib/evaluations";
 import { formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
+import { contenderKey, namesOf } from "@/lib/review-evaluations/names";
+import { handledBy } from "@/lib/review-evaluations/results";
 import { manifold, PERCENT } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 

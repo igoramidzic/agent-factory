@@ -10,19 +10,18 @@ import { Prose } from "@/components/prose";
 import { SeverityMark } from "@/components/review-bits";
 import { State, TONES } from "@/components/state";
 import type { Json } from "@/lib/api";
-import { grouped } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { cn } from "@/lib/utils";
 import {
   ALL_CASE_OUTCOMES,
   BUG_GROUPS,
   CASE_OUTCOMES,
   PROBLEMS,
   type CaseOutcome,
-  type Word,
-} from "@/lib/words";
+} from "@/lib/review-evaluations/words";
+import { cn, grouped } from "@/lib/utils";
+import type { Word } from "@/lib/words";
 import { Legend, Requests } from "./matrix";
 
 type Detail = Json<EvaluationDetail>;

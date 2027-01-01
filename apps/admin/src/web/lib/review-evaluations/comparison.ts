@@ -1,4 +1,4 @@
-/** Two evaluations head to head, in words. */
+/** Two evaluations of auto review head to head, in words. */
 
 import type {
   Check,
@@ -10,34 +10,37 @@ import type {
   ModelResult,
 } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
+import type { Json } from "../api";
 import {
   barOf,
-  bugsTable,
-  capital,
-  exactly,
-  fileOf,
-  MEASURES,
-  partsOf,
   percent,
-  settingsTable,
-  sizesTable,
   textOf,
   times,
-  timesSection,
-  versionOf,
-  weakestGroup,
-  weakestKind,
   type Decision,
   type ReportCell,
   type ReportDocument,
   type ReportPart,
   type ReportTable,
-} from "./document";
-import { calledAlone, listOf, namesOf, titleOf, tokensOf } from "./evaluations";
-import { count, formatDuration, formatNumber } from "./format";
-import type { NameOf } from "./instructions";
-import { CASE_GROUPS, INSTRUCTION_KINDS, SEVERITY_WORDS } from "./words";
+} from "../evaluations/document";
+import { capital, count, formatDuration, formatNumber, listOf } from "../format";
+import { SEVERITY_WORDS } from "../review-words";
+import { calledAlone, namesOf, titleOf } from "./names";
+import { tokensOf } from "./results";
+import {
+  bugsTable,
+  exactly,
+  fileOf,
+  MEASURES,
+  partsOf,
+  settingsTable,
+  sizesTable,
+  timesSection,
+  versionOf,
+  weakestGroup,
+  weakestKind,
+} from "./tables";
+import type { NameOf } from "./versions";
+import { CASE_GROUPS, INSTRUCTION_KINDS } from "./words";
 
 type Data = Json<Compared>;
 type Result = Json<ModelResult>;

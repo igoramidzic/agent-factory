@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatStatusOf, reviewStatusOf } from "../src/web/lib/latest";
+import { chatStatusOf, reviewStatusOf } from "../src/web/lib/evaluations/latest";
 import { ago, HOUR } from "./answers";
 import { chatRef, latestChats, savedChatReport } from "./chat-answers";
 import { evaluationRef, latestReviews, OPUS } from "./evaluation-answers";

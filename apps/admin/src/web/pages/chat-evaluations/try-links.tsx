@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { ChatTry } from "@af/admin-api";
 import { TONES } from "@/components/state";
 import type { Json } from "@/lib/api";
-import { tryWord } from "@/lib/chat-evaluations";
+import { tryWord } from "@/lib/chat-evaluations/words";
 import { to, type ChatTrialTab } from "@/lib/links";
 import { cn } from "@/lib/utils";
 

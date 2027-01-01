@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Model } from "@/components/chat-bits";
 import { cardGrid, OptionCard } from "@/components/option-cards";
-import { providerOf } from "@/lib/evaluations";
+import { providerOf } from "@/lib/format";
 
 /** One of the models, as cards. */
 export function ModelCards({

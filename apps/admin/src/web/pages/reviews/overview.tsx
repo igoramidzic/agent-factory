@@ -16,7 +16,7 @@ import { count, formatDuration, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { useOverview } from "@/lib/overview";
 import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { REVIEW_WORDS } from "@/lib/words";
+import { REVIEW_WORDS } from "@/lib/review-words";
 import { InUse } from "../evaluations/in-use";
 
 type Reviews = NonNullable<Json<Overview>["reviews"]["data"]>;

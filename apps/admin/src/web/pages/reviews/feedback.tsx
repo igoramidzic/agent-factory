@@ -2,10 +2,10 @@ import type {
   Feedback,
   FeedbackPeriod,
   FeedbackSegment,
-  TimeUnit,
   SegmentBy,
   Severity,
   Tally,
+  TimeUnit,
 } from "@af/admin-api";
 import { modelName, modelNames } from "@af/core/model-name";
 import { Link } from "react-router";
@@ -39,9 +39,9 @@ import { useFilters, type Filters } from "@/lib/filters";
 import { count, formatDate, formatDay, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
 import { calendar, nameOf, QUARTER, timeOf } from "@/lib/periods";
+import { OBJECTIONS, SEVERITY_WORDS } from "@/lib/review-words";
 import { overTime, PERCENT } from "@/lib/scale";
 import { cn } from "@/lib/utils";
-import { OBJECTIONS, SEVERITY_WORDS } from "@/lib/words";
 
 /** What a segment is, and the filter that a click on one sets. */
 const SEGMENTS: { value: SegmentBy; label: string; filter: string }[] = [

@@ -17,12 +17,12 @@ import { Panel } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { Ago } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
-import { countsOf } from "@/lib/evaluations";
 import { formatNumber, formatShare } from "@/lib/format";
-import { useVersionNames } from "@/lib/instructions";
 import { to } from "@/lib/links";
+import { countsOf } from "@/lib/review-evaluations/results";
+import { useVersionNames } from "@/lib/review-evaluations/versions";
+import { EVALUATION_KINDS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
-import { EVALUATION_KINDS } from "@/lib/words";
 
 /** A model that takes part, with how much it thinks. */
 export function ContenderName({

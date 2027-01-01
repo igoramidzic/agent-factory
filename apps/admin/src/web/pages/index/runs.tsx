@@ -2,7 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { OctagonXIcon, PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { JobPlan, JobView } from "../../../server/job";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
 import { AttentionHere } from "@/components/attention";
 import { Model } from "@/components/chat-bits";
@@ -17,6 +16,7 @@ import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogClose,
@@ -26,14 +26,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { count, formatDuration, formatNumber } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { count, formatDuration, formatNumber } from "@/lib/format";
+import { RUN_WORDS } from "@/lib/index-words";
 import { FOLLOW_MS, goesOn, JOB, useJob } from "@/lib/job";
 import { to } from "@/lib/links";
-import { RUN_WORDS } from "@/lib/words";
+import type { JobPlan, JobView } from "../../../server/job";
 import { ResetDialog, ResetIcon } from "./reset-dialog";
 import { StartDeployed, useStarting } from "./start-deployed";
 

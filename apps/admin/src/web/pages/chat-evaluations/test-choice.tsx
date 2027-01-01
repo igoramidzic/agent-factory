@@ -4,7 +4,7 @@ import { Panel } from "@/components/page";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Json } from "@/lib/api";
-import { listOf } from "@/lib/evaluations";
+import { listOf } from "@/lib/format";
 
 type Setup = Json<ChatSetup>;
 

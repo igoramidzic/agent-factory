@@ -1,31 +1,34 @@
-/** Three or four evaluations beside each other, in words. */
+/** Three or four evaluations of auto review beside each other, in words. */
 
 import type { RankedReviews } from "@af/admin-api";
-import type { Json } from "./api";
+import type { Json } from "../api";
 import {
   barOf,
   behindCell,
   bestOf,
-  bugsTable,
-  capital,
   dayOf,
   distinct,
+  textOf,
+  times,
+  type Decision,
+  type ReportDocument,
+  type ReportTable,
+} from "../evaluations/document";
+import { capital, count, formatDuration, formatNumber, formatShort, listOf } from "../format";
+import { SEVERITY_WORDS } from "../review-words";
+import { namesOf, titleOf } from "./names";
+import { tokensOf } from "./results";
+import {
+  bugsTable,
   failedOf,
   MEASURES,
   settingsTable,
   sizesTable,
-  textOf,
-  times,
   timesSection,
   versionOf,
-  type Decision,
-  type ReportDocument,
-  type ReportTable,
-} from "./document";
-import { listOf, namesOf, titleOf, tokensOf } from "./evaluations";
-import { count, formatDuration, formatNumber, formatShort } from "./format";
-import type { NameOf } from "./instructions";
-import { CASE_GROUPS, SEVERITY_WORDS } from "./words";
+} from "./tables";
+import type { NameOf } from "./versions";
+import { CASE_GROUPS } from "./words";
 
 type Data = Json<RankedReviews>;
 type Result = NonNullable<Data["ranked"][number]["result"]>;

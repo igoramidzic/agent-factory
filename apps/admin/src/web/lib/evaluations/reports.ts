@@ -1,18 +1,19 @@
 /** Reports as the two evaluators keep them, made into documents. */
 
 import type { ChatContent, MOST_COMPARED, ReviewReport } from "@af/admin-api";
-import type { Json } from "./api";
-import { chatComparisonFileOf, chatComparisonOf } from "./chat-comparison";
-import { chatTitleOf } from "./chat-evaluations";
-import { chatRankingOf } from "./chat-ranking";
-import { chatDocumentOf, chatFileOf } from "./chat-report";
-import { comparisonFileOf, comparisonOf } from "./comparison";
-import { dayOf, fileOf, slugOf, type ReportDocument } from "./document";
-import { titleOf } from "./evaluations";
-import { count } from "./format";
-import { versionNames } from "./instructions";
-import { rankingOf } from "./ranking";
-import { documentOf, fileNameOf } from "./report";
+import type { Json } from "../api";
+import { chatComparisonFileOf, chatComparisonOf } from "../chat-evaluations/comparison";
+import { chatTitleOf } from "../chat-evaluations/names";
+import { chatRankingOf } from "../chat-evaluations/ranking";
+import { chatDocumentOf, chatFileOf } from "../chat-evaluations/report";
+import { count } from "../format";
+import { comparisonFileOf, comparisonOf } from "../review-evaluations/comparison";
+import { titleOf } from "../review-evaluations/names";
+import { rankingOf } from "../review-evaluations/ranking";
+import { documentOf, fileNameOf } from "../review-evaluations/report";
+import { fileOf } from "../review-evaluations/tables";
+import { versionNames } from "../review-evaluations/versions";
+import { dayOf, slugOf, type ReportDocument } from "./document";
 
 /** So many evaluations fit beside each other in one report. */
 export const MOST: typeof MOST_COMPARED = 4;

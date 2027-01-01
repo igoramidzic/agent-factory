@@ -1,41 +1,43 @@
-/**
- * The report on one evaluation, in words: how well one model reviews, and how far that can be
- * trusted.
- */
+/** The report on one evaluation, in words: how well one model reviews, and how far that can be
+ * trusted. */
 
 import type { Report, ReportedBug, Share } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
+import type { Json } from "../api";
 import {
   barOf,
-  bugsTable,
   dayOf,
-  failedOf,
   figureOf,
-  fileOf,
-  MEASURES,
-  partsOf,
   percent,
-  settingsTable,
   shareOf,
-  sizesTable,
   textOf,
   times,
-  timesSection,
-  versionOf,
-  weakestGroup,
-  weakestKind,
   type Decision,
   type Figure,
   type ReportDocument,
   type ReportPart,
   type ReportTable,
-} from "./document";
-import { calledAlone, contenderKey, handledBy, listOf, titleOf, tokensOf } from "./evaluations";
-import { count, formatDuration, formatNumber, formatShare, formatShort } from "./format";
-import type { NameOf } from "./instructions";
-import { to } from "./links";
-import { CASE_GROUPS, OBJECTIONS, OBSTACLES, SEVERITY_WORDS, SHORTFALLS } from "./words";
+} from "../evaluations/document";
+import { count, formatDuration, formatNumber, formatShare, formatShort, listOf } from "../format";
+import { to } from "../links";
+import { OBJECTIONS, SEVERITY_WORDS } from "../review-words";
+import { calledAlone, contenderKey, titleOf } from "./names";
+import { handledBy, tokensOf } from "./results";
+import {
+  bugsTable,
+  failedOf,
+  fileOf,
+  MEASURES,
+  partsOf,
+  settingsTable,
+  sizesTable,
+  timesSection,
+  versionOf,
+  weakestGroup,
+  weakestKind,
+} from "./tables";
+import type { NameOf } from "./versions";
+import { CASE_GROUPS, OBSTACLES, SHORTFALLS } from "./words";
 
 type Data = Json<Report>;
 

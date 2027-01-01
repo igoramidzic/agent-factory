@@ -4,7 +4,7 @@ import type { Instruction, InstructionLine, InstructionsDetail } from "@af/admin
 import { VersionId } from "@/components/evaluation-bits";
 import { Fold } from "@/components/fold";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Intro, Panel, Section } from "@/components/page";
+import { Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import {
   Select,
   SelectContent,
@@ -15,9 +15,9 @@ import {
 import { useApi, type Json } from "@/lib/api";
 import { useFilters } from "@/lib/filters";
 import { formatNumber, formatTime } from "@/lib/format";
-import { useVersionNames, type NameOf } from "@/lib/instructions";
+import { useVersionNames, type NameOf } from "@/lib/review-evaluations/versions";
+import { INSTRUCTION_KINDS, TOLD } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
-import { INSTRUCTION_KINDS, TOLD } from "@/lib/words";
 import { Tried } from "./instructions";
 
 type Detail = Json<InstructionsDetail>;

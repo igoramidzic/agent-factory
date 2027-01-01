@@ -21,14 +21,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { post, type Json } from "@/lib/api";
-import {
-  chatSizeOf,
-  chatTitleOf,
-  chatWord,
-  costParts,
-  rolesText,
-  usedBy,
-} from "@/lib/chat-evaluations";
+import { chatSizeOf, chatTitleOf, rolesText } from "@/lib/chat-evaluations/names";
+import { costParts, usedBy } from "@/lib/chat-evaluations/use";
+import { chatWord } from "@/lib/chat-evaluations/words";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { Areas, useEvaluation } from "./areas";

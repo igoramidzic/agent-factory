@@ -11,8 +11,8 @@ import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
+import { RUN_WORDS } from "@/lib/index-words";
 import { to } from "@/lib/links";
-import { RUN_WORDS } from "@/lib/words";
 import { ResetDialog, ResetIcon } from "./reset-dialog";
 
 const START = "/index/start";

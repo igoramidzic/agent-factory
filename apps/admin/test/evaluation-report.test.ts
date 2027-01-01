@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Report } from "@af/admin-api";
 import type { Json } from "../src/web/lib/api";
-import { markdownOf } from "../src/web/lib/document";
-import { versionNames } from "../src/web/lib/instructions";
-import * as words from "../src/web/lib/report";
+import { markdownOf } from "../src/web/lib/evaluations/markdown";
+import { versionNames } from "../src/web/lib/review-evaluations/versions";
+import * as words from "../src/web/lib/review-evaluations/report";
 import { briefsOf, under } from "./documents";
 import {
   group,

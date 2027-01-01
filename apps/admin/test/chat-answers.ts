@@ -33,7 +33,7 @@ import type {
   LookMoment,
   PersonMoment,
   StepMoment,
-} from "../src/web/lib/chat-story";
+} from "../src/web/lib/chat-evaluations/moments";
 import { ago, HOUR, MINUTE } from "./answers";
 
 /** Both have a price, so that their cost can be told. */

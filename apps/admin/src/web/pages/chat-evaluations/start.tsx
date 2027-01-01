@@ -3,7 +3,8 @@ import { modelName } from "@af/core/model-name";
 import { CostOf } from "@/components/cost";
 import { StartBox, StartLine } from "@/components/start-box";
 import type { Json } from "@/lib/api";
-import { chatEstimate, chatsOf, costParts, usedBy } from "@/lib/chat-evaluations";
+import { chatsOf } from "@/lib/chat-evaluations/names";
+import { chatEstimate, costParts, usedBy } from "@/lib/chat-evaluations/use";
 import { count, formatNumber, formatShort } from "@/lib/format";
 
 type Test = Json<ChatSetup>["tests"][number];

@@ -7,17 +7,17 @@ import { Fact, Facts } from "@/components/facts";
 import { Choice, FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { LinkTabs } from "@/components/link-tabs";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Intro, Panel, Actions } from "@/components/page";
+import { Actions, Intro, Nothing, Page, Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { formatNumber, plain, shortSha } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { formatNumber, plain, shortSha } from "@/lib/format";
+import { KINDS, REPOSITORY_WORDS } from "@/lib/index-words";
 import { codeUrl, to, webUrl, type RepositoryTab } from "@/lib/links";
-import { KINDS, REPOSITORY_WORDS } from "@/lib/words";
 
 type Detail = Json<RepositoryDetail>;
 

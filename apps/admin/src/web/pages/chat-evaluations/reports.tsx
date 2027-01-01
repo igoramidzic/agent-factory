@@ -4,8 +4,8 @@ import type { ChatContent, ChatEvaluationRef } from "@af/admin-api";
 import { LatestPanel, useChatStatus } from "@/components/latest";
 import { NewReportPage, ReportPage, ReportsPage, type Evaluator } from "@/components/reports";
 import type { Json } from "@/lib/api";
+import { chatReportOf } from "@/lib/evaluations/reports";
 import { to } from "@/lib/links";
-import { chatReportOf } from "@/lib/reports";
 import { ChatSelect } from "./chat-select";
 
 const CHATS: Evaluator = {

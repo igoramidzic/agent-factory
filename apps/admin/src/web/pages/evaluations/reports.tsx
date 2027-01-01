@@ -10,9 +10,9 @@ import {
   type SubjectChoice,
 } from "@/components/reports";
 import type { Json } from "@/lib/api";
-import { useVersionNames } from "@/lib/instructions";
+import { reviewReportOf } from "@/lib/evaluations/reports";
 import { to } from "@/lib/links";
-import { reviewReportOf } from "@/lib/reports";
+import { useVersionNames } from "@/lib/review-evaluations/versions";
 import { EvaluationSelect } from "./evaluation-select";
 import { TargetsButton } from "./targets";
 

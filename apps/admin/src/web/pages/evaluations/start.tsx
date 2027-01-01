@@ -4,8 +4,10 @@ import { Cost } from "@/components/cost";
 import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
 import { StartBox, StartLine } from "@/components/start-box";
 import type { Json } from "@/lib/api";
-import { allOf, calledAlone, estimate } from "@/lib/evaluations";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
+import { estimate } from "@/lib/review-evaluations/estimate";
+import { calledAlone } from "@/lib/review-evaluations/names";
+import { allOf } from "@/lib/review-evaluations/results";
 
 /** What is chosen in the form. */
 export interface Chosen {

@@ -16,14 +16,9 @@ import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import {
-  chatSizeOf,
-  chatTitleOf,
-  chatWord,
-  costParts,
-  shortWord,
-  tallyText,
-} from "@/lib/chat-evaluations";
+import { chatSizeOf, chatTitleOf } from "@/lib/chat-evaluations/names";
+import { costParts } from "@/lib/chat-evaluations/use";
+import { chatWord, shortWord, tallyText } from "@/lib/chat-evaluations/words";
 import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";

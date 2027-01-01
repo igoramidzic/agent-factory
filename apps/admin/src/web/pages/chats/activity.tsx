@@ -10,9 +10,9 @@ import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table
 import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { get, LIVE_MS, useApi, type Json } from "@/lib/api";
-import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
+import { CHAT_WORDS, DOING, FAILURES, TURN_WORDS } from "@/lib/chat-words";
 import { useFilters } from "@/lib/filters";
-import { CHAT_WORDS, DOING, FAILURES, TURN_WORDS } from "@/lib/words";
+import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
 
 /** What the chats' service does now, and how its latest answers went. */
 export function ActivityPage() {

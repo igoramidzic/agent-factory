@@ -1,11 +1,11 @@
 import { ChevronRightIcon, QuoteIcon } from "lucide-react";
 import { useState } from "react";
-import { PARAGRAPH, Prose } from "@/components/prose";
 import { Panel, Section } from "@/components/page";
+import { PARAGRAPH, Prose } from "@/components/prose";
 import { State } from "@/components/state";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { VERDICTS } from "@/lib/chat-evaluations";
-import { characterOf, tallyOf, type Rated } from "@/lib/chat-story";
+import { characterOf, tallyOf, type Rated } from "@/lib/chat-evaluations/rated";
+import { VERDICTS } from "@/lib/chat-evaluations/words";
 import { cn } from "@/lib/utils";
 import { Overrule } from "./grade";
 import { placeOf, type Shown, type Trial } from "./trial-parts";

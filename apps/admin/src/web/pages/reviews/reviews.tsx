@@ -11,9 +11,9 @@ import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useApi } from "@/lib/api";
-import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { REVIEW_WORDS } from "@/lib/words";
+import { count } from "@/lib/format";
+import { REVIEW_WORDS } from "@/lib/review-words";
 
 const FILTERS: { value: ReviewFilter | "all"; label: string }[] = [
   { value: "all", label: "All" },

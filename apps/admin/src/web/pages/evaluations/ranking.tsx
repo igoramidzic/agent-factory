@@ -12,8 +12,9 @@ import { Panel } from "@/components/page";
 import { Explained, Hint } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { contenderKey, tokensOf } from "@/lib/evaluations";
 import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
+import { contenderKey } from "@/lib/review-evaluations/names";
+import { tokensOf } from "@/lib/review-evaluations/results";
 import { cn } from "@/lib/utils";
 
 type Result = Json<ModelResult>;

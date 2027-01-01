@@ -5,7 +5,7 @@ import { Model } from "@/components/chat-bits";
 import { ModelCards } from "@/components/model-cards";
 import { cardGrid, OptionCard } from "@/components/option-cards";
 import type { Json } from "@/lib/api";
-import { providerOf } from "@/lib/evaluations";
+import { providerOf } from "@/lib/format";
 
 type Effort = NonNullable<Contender["effort"]>;
 

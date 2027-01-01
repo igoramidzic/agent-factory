@@ -19,7 +19,7 @@ import { WITH_START } from "@/components/start-box";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { chatsOf } from "@/lib/chat-evaluations";
+import { chatsOf } from "@/lib/chat-evaluations/names";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";

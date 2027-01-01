@@ -8,11 +8,11 @@ import { Nothing, Page, Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
-import { titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { INSTRUCTION_KINDS, TOLD, UNTRIED } from "@/lib/words";
+import { titleOf } from "@/lib/review-evaluations/names";
+import { INSTRUCTION_KINDS, TOLD, UNTRIED } from "@/lib/review-evaluations/words";
 
 type Version = Json<InstructionsVersion>;
 

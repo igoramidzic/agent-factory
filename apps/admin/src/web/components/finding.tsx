@@ -9,7 +9,7 @@ import { Written } from "@/components/written";
 import type { Json } from "@/lib/api";
 import { count } from "@/lib/format";
 import { webUrl } from "@/lib/links";
-import { OBJECTIONS, OUTCOME_WORDS } from "@/lib/words";
+import { OBJECTIONS, OUTCOME_WORDS } from "@/lib/review-words";
 
 /** What auto review wrote in a comment, and what people made of it. */
 export function FindingCard({

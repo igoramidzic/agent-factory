@@ -12,9 +12,9 @@ import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
+import { RUN_WORDS } from "@/lib/index-words";
 import { to } from "@/lib/links";
 import { useOverview } from "@/lib/overview";
-import { RUN_WORDS } from "@/lib/words";
 
 /** Whether chats can rely on the index. */
 export function IndexOverviewPage() {

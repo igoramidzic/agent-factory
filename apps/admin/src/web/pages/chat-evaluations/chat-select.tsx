@@ -2,9 +2,9 @@ import type { ChatEvaluationRef } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { SubjectSelect } from "@/components/document";
 import type { Json } from "@/lib/api";
-import { chatsOf, chatTitleOf } from "@/lib/chat-evaluations";
-import { grouped } from "@/lib/evaluations";
+import { chatsOf, chatTitleOf } from "@/lib/chat-evaluations/names";
 import { formatDate } from "@/lib/format";
+import { grouped } from "@/lib/utils";
 
 /** Chooses an evaluation, under the model that answered in it. */
 export const ChatSelect = <T extends Json<ChatEvaluationRef>>({

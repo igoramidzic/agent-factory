@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Compared } from "@af/admin-api";
 import type { Json } from "../src/web/lib/api";
-import { comparisonFileOf, comparisonOf } from "../src/web/lib/comparison";
-import { versionNames } from "../src/web/lib/instructions";
+import { comparisonFileOf, comparisonOf } from "../src/web/lib/review-evaluations/comparison";
+import { versionNames } from "../src/web/lib/review-evaluations/versions";
 import { briefsOf, under } from "./documents";
 import {
   check,

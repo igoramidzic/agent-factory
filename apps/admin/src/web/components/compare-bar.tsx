@@ -4,8 +4,8 @@ import { FilePlusIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MOST } from "@/lib/evaluations/reports";
 import { count } from "@/lib/format";
-import { MOST } from "@/lib/reports";
 
 export interface Selection {
   chosen: string[];

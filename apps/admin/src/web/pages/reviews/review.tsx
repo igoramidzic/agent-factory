@@ -5,7 +5,7 @@ import { HostIcon, OutLink } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
+import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { Omitted } from "@/components/review-bits";
 import { State } from "@/components/state";
@@ -13,7 +13,7 @@ import { Ago, Running, Until } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatDuration, shortSha } from "@/lib/format";
 import { HOSTS, webUrl } from "@/lib/links";
-import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
+import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/review-words";
 
 type Detail = Json<ReviewDetail>;
 

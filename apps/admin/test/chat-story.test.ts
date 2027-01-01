@@ -1,16 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import {
-  doingNow,
-  finderIn,
-  gistOf,
-  rangeOf,
-  ratedOf,
-  seenAt,
-  spanOf,
-  stretchesOf,
-  type LookMoment,
-} from "../src/web/lib/chat-story";
+import { doingNow, spanOf, stretchesOf } from "../src/web/lib/chat-evaluations/doing";
+import { gistOf, seenAt, type LookMoment } from "../src/web/lib/chat-evaluations/moments";
+import { finderIn, rangeOf } from "../src/web/lib/chat-evaluations/quotes";
+import { ratedOf } from "../src/web/lib/chat-evaluations/rated";
 import { answer, call, chatTrial, look, person, step } from "./chat-answers";
 
 describe("what goes on right now", () => {

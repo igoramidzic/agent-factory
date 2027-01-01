@@ -10,11 +10,11 @@ import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
-import { grouped, mistakeOf } from "@/lib/evaluations";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
-import { cn } from "@/lib/utils";
-import { ALL_MISTAKES, MISTAKES } from "@/lib/words";
+import { mistakeOf } from "@/lib/review-evaluations/results";
+import { ALL_MISTAKES, MISTAKES } from "@/lib/review-evaluations/words";
+import { cn, grouped } from "@/lib/utils";
 
 /** How often each judge was right about findings whose grade was known. */
 export function JudgeTable({

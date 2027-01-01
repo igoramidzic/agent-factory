@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { limitOf, limitText } from "../src/web/components/limit-input";
-import * as evaluations from "../src/web/lib/evaluations";
 import { formatDollars } from "../src/web/lib/format";
 import { costOf } from "../src/web/lib/prices";
+import { estimate, quickOf } from "../src/web/lib/review-evaluations/estimate";
+import { namesOf, sizeOf, titleOf } from "../src/web/lib/review-evaluations/names";
+import {
+  differenceOf,
+  handledBy,
+  handledIn,
+  mistakeOf,
+  runsOf,
+  standingOf,
+} from "../src/web/lib/review-evaluations/results";
+import { evaluationWord, trialWord } from "../src/web/lib/review-evaluations/words";
 import {
   beside,
   fromZero,
@@ -13,15 +23,13 @@ import {
   scores,
   zoomed,
 } from "../src/web/lib/scale";
-import { evaluationWord, trialWord } from "../src/web/lib/words";
 import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./evaluation-answers";
 
-const { standingOf, handledBy, estimate } = evaluations;
 const high = { ...OPUS, effort: "high" as const };
 
 describe("the name of a model", () => {
   it("says no more than it takes to tell it from the others", () => {
-    const names = (...models: (typeof OPUS)[]) => models.map(evaluations.namesOf(models));
+    const names = (...models: (typeof OPUS)[]) => models.map(namesOf(models));
     expect(names(OPUS, SONNET)).toEqual(["Claude Opus 5.6", "Claude Sonnet 5.6"]);
     expect(names(OPUS, high, SONNET)).toEqual([
       "Claude Opus 5.6 (low)",
@@ -36,7 +44,7 @@ describe("the name of a model", () => {
   });
 
   it("makes the title of an evaluation that has none", () => {
-    const title = (more = {}) => evaluations.titleOf({ name: "", ...high, ...more });
+    const title = (more = {}) => titleOf({ name: "", ...high, ...more });
     // Nothing stands beside it to tell the effort from, so that is always there.
     expect(title()).toBe("Claude Opus 5.6 (high)");
     expect(title({ effort: null })).toBe("Claude Opus 5.6");
@@ -44,8 +52,7 @@ describe("the name of a model", () => {
   });
 
   it("is in what an evaluation takes in, unless that is its title", () => {
-    const size = (name: string, repeats: number) =>
-      evaluations.sizeOf({ ...OPUS, name, cases: 12, repeats });
+    const size = (name: string, repeats: number) => sizeOf({ ...OPUS, name, cases: 12, repeats });
     expect(size("Mine", 1)).toBe("Claude Opus 5.6 (low), 12 pull requests");
     expect(size("", 3)).toBe("12 pull requests, 3 tries each");
   });
@@ -111,7 +118,7 @@ describe("what came out of evaluations", () => {
     expect(handledBy({ sizes, handles: null })).toMatch(/^It finds too little in the smallest/);
     expect(handledBy({ sizes: sizes.slice(0, 1), handles: null })).toMatch(/only tried on the/);
     expect(handledBy({ sizes: sizes.slice(1), handles: null })).toMatch(/not tried on the small/);
-    expect(evaluations.handledIn({ lines: 1190, all: false })).toBe("up to 1,200 lines");
+    expect(handledIn({ lines: 1190, all: false })).toBe("up to 1,200 lines");
   });
 
   it("joins only scores that can be compared", () => {
@@ -121,8 +128,8 @@ describe("what came out of evaluations", () => {
       past(OPUS, 3, 80, { differs: ["reviewer"] }),
       past(OPUS, 1, 81),
     ];
-    expect(evaluations.runsOf(scores).map((run) => run.length)).toEqual([2, 2]);
-    expect(evaluations.differenceOf({ differs: ["cases", "reviewer", "judge"] })).toBe(
+    expect(runsOf(scores).map((run) => run.length)).toEqual([2, 2]);
+    expect(differenceOf({ differs: ["cases", "reviewer", "judge"] })).toBe(
       "other pull requests, other instructions for the reviewer and another way of grading",
     );
   });
@@ -148,7 +155,7 @@ describe("a quick selection", () => {
       // A size says how much a model can handle, and nothing about how well it reviews.
       ...some("large", 1, () => 8).map((test) => ({ ...test, size: 3 })),
     ];
-    const quick = evaluations.quickOf(cases);
+    const quick = quickOf(cases);
     expect(quick.map(({ group }) => group).join(" ")).toBe(
       `${"standard ".repeat(10)}${"infrastructure ".repeat(4)}`.trim(),
     );
@@ -157,13 +164,13 @@ describe("a quick selection", () => {
     expect(Math.min(...places)).toBeLessThan(6);
     expect(Math.max(...places)).toBeGreaterThan(33);
     // Whoever picks it again gets the same, so that two evaluations can be compared.
-    expect(evaluations.quickOf(cases)).toEqual(quick);
+    expect(quickOf(cases)).toEqual(quick);
   });
 
   it("takes all there are of a small group", () => {
     const cases = some("standard", 3, () => 1);
-    expect(evaluations.quickOf(cases)).toEqual(cases);
-    expect(evaluations.quickOf([])).toEqual([]);
+    expect(quickOf(cases)).toEqual(cases);
+    expect(quickOf([])).toEqual([]);
   });
 });
 
@@ -177,7 +184,7 @@ describe("a mistake of a judge", () => {
     ["twice", "unclear", "unsure"],
     [null, "unclear", "unsure"],
   ] as const)("about %s that it called %s is %s", (bug, verdict, kind) => {
-    expect(evaluations.mistakeOf({ bug, verdict })).toBe(kind);
+    expect(mistakeOf({ bug, verdict })).toBe(kind);
   });
 });
 

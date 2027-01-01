@@ -9,13 +9,13 @@ import {
 } from "lucide-react";
 import type { LatestChats, LatestReviews, LatestState } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import type { Json } from "./api";
-import { chatTitleOf } from "./chat-evaluations";
-import { changeLine } from "./comparison";
-import { calledAlone, listOf, titleOf } from "./evaluations";
-import { count, formatDate, formatNumber } from "./format";
-import { to } from "./links";
-import type { Word } from "./words";
+import type { Json } from "../api";
+import { chatTitleOf } from "../chat-evaluations/names";
+import { count, formatDate, formatNumber, listOf } from "../format";
+import { to } from "../links";
+import { changeLine } from "../review-evaluations/comparison";
+import { calledAlone, titleOf } from "../review-evaluations/names";
+import type { Word } from "../words";
 
 export interface Status {
   word: Word;

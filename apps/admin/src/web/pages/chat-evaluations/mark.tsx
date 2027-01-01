@@ -1,7 +1,7 @@
 import type { ChatEvaluationRow } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import type { Json } from "@/lib/api";
-import { LONG_PARTLY, LONG_PASS, markOf, MARKS, type Mark } from "@/lib/chat-marks";
+import { LONG_PARTLY, LONG_PASS, markOf, MARKS, type Mark } from "@/lib/chat-evaluations/marks";
 import { cn } from "@/lib/utils";
 
 type Row = Pick<Json<ChatEvaluationRow>, "state" | "tries" | "short" | "long">;

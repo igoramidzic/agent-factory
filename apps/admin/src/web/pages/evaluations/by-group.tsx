@@ -4,10 +4,10 @@ import { Panel, Section } from "@/components/page";
 import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
-import { tokensOf } from "@/lib/evaluations";
 import { count, formatShare, formatShort } from "@/lib/format";
+import { tokensOf } from "@/lib/review-evaluations/results";
+import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
-import { ALL_CASE_GROUPS, CASE_GROUPS } from "@/lib/words";
 
 /** How a model does with small, large and infrastructure changes, and in a large repository. */
 export function ByGroup({ result }: { result: Json<ModelResult> }) {

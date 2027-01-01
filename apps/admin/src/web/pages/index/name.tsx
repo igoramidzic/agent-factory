@@ -4,13 +4,13 @@ import type { Listed, NameOverview, NamePlaceRow, Role } from "@af/admin-api";
 import { Evidence, KindIcon, RepositoryLink } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Intro } from "@/components/page";
+import { Intro, Nothing, Page } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
-import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { KINDS } from "@/lib/words";
+import { count } from "@/lib/format";
+import { KINDS } from "@/lib/index-words";
 
 const ROLES: Record<Role, string> = { provides: "Defines it", uses: "Uses it" };
 

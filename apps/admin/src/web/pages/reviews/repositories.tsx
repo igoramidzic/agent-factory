@@ -4,17 +4,18 @@ import { HostIcon, ROW_LINK, Slug } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, Panel, Section, Actions } from "@/components/page";
+import { Actions, Nothing, Page, Panel, Section } from "@/components/page";
 import { NotRunning } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { useApi, type Json } from "@/lib/api";
-import { formatNumber } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
+import { formatNumber } from "@/lib/format";
 import { HOSTS, to } from "@/lib/links";
-import { REVIEW_WORDS, type Word } from "@/lib/words";
+import { REVIEW_WORDS } from "@/lib/review-words";
+import type { Word } from "@/lib/words";
 
 export function WatchedRepositoriesPage() {
   const query = useApi<Watched>("/reviews/watched", {}, { every: 15_000 });
