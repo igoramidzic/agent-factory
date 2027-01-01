@@ -109,6 +109,10 @@ export function Exports({ document: made, name }: { document: ReportDocument; na
 /**
  * The answers and what they rest on, and below them the rest, closed until somebody asks for it.
  * On paper all of it is open, and begins on the second page.
+ *
+ * On paper, nothing that can go on over several pages may be in a grid: the browser does not make
+ * a row of a grid larger when a page ends within it, and prints what follows on top of it.
+ * Browsers leave out backgrounds too, unless told otherwise, and the bars are nothing else.
  */
 export function Document({ document }: { document: ReportDocument }) {
   const { title, about, decisions, summary, details } = document;
@@ -118,9 +122,9 @@ export function Document({ document }: { document: ReportDocument }) {
   return (
     <article
       aria-label={title}
-      className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:[&_code]:whitespace-nowrap print:block"
+      className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:[&_code]:whitespace-nowrap print:block print:[print-color-adjust:exact]"
     >
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 print:block print:space-y-6">
         <header className="grid gap-1">
           <h2 className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h2>
           <p className="max-w-3xl leading-relaxed text-muted-foreground">{about}</p>
@@ -134,13 +138,14 @@ export function Document({ document }: { document: ReportDocument }) {
           <Chapter key={section.title} section={section} />
         ))}
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 print:break-before-page">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 print:block print:break-before-page print:space-y-10">
         {details.map(({ title, sections }, index) => (
-          <section key={title} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-            <div className="flex items-end justify-between gap-4">
-              <h2 className="text-sm font-medium break-after-avoid print:text-lg print:font-semibold">
-                {title}
-              </h2>
+          <section
+            key={title}
+            className="grid grid-cols-[minmax(0,1fr)] gap-3 print:block print:space-y-4"
+          >
+            <div className="flex items-end justify-between gap-4 break-after-avoid">
+              <h2 className="text-sm font-medium print:text-lg print:font-semibold">{title}</h2>
               {!index && (
                 <button
                   type="button"
@@ -151,7 +156,7 @@ export function Document({ document }: { document: ReportDocument }) {
                 </button>
               )}
             </div>
-            <Panel className="divide-y print:mx-0 print:grid print:gap-8 print:divide-y-0 print:border-0 print:bg-transparent print:ring-0">
+            <Panel className="divide-y print:mx-0 print:space-y-8 print:divide-y-0 print:border-0 print:bg-transparent print:ring-0">
               {sections.map((section) => (
                 <Detail
                   key={section.title}
@@ -218,7 +223,7 @@ function Detail({
         )}
       >
         <div className="min-h-0 overflow-hidden print:overflow-visible">
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-1 pb-5 md:pl-11 print:p-0">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-1 pb-5 md:pl-11 print:block print:space-y-3 print:p-0">
             <Parts parts={parts} link={link} />
           </div>
         </div>
@@ -251,7 +256,7 @@ function Answer({ decision: { question, answer, tone, text } }: { decision: Deci
 }
 
 const Chapter = ({ section: { title, parts, link } }: { section: ReportSection }) => (
-  <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
+  <section className="grid grid-cols-[minmax(0,1fr)] gap-3 print:block print:space-y-3">
     <h3 className="text-sm font-medium break-after-avoid">{title}</h3>
     <Parts parts={parts} link={link} />
   </section>
@@ -275,7 +280,7 @@ function Part({ part }: { part: ReportPart }): ReactNode {
   if ("table" in part) return <Numbers table={part.table} />;
   if ("list" in part)
     return (
-      <ul className="grid max-w-3xl list-disc gap-1.5 pl-5 leading-relaxed">
+      <ul className="grid max-w-3xl list-disc gap-1.5 pl-5 leading-relaxed print:block print:space-y-1.5">
         {part.list.map((line) => (
           <li key={line} className="[overflow-wrap:anywhere] print:break-inside-avoid">
             <Prose>{line}</Prose>
@@ -284,7 +289,8 @@ function Part({ part }: { part: ReportPart }): ReactNode {
       </ul>
     );
   return (
-    <p className="max-w-3xl leading-relaxed [overflow-wrap:anywhere]">
+    // What it says is about what follows, such as a table.
+    <p className="max-w-3xl leading-relaxed [overflow-wrap:anywhere] not-last:break-after-avoid print:break-inside-avoid">
       <Prose>{part.text}</Prose>
     </p>
   );
@@ -333,7 +339,7 @@ const Figures = ({ figures }: { figures: Figure[] }) => (
 );
 
 /** On paper, a table with no more rows than this is not split over two pages. */
-const SHORT = 8;
+const SHORT = 12;
 
 function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
   return (
@@ -347,7 +353,7 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
     >
       <Table>
         <Head>
-          <Row>
+          <Row className="print:last:border-b">
             {columns.map(({ label, number }, index) => (
               <Column
                 key={index}
