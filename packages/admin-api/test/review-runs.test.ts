@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReviewFailures, ReviewUsage } from "../src/review-runs";
 import { adminWith, insert, openAdmin, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
-const NOW = Date.now();
+/** It is always noon here. Close to midnight, tries that are minutes apart are on two days. */
+const NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (ms: number) => new Date(NOW + ms).toISOString();
 const SHA = "a".repeat(40);
 const MODEL = "test:reviewer";
@@ -124,6 +125,11 @@ const runs = [
 ];
 
 const TIME = "last=7&unit=day&zone=UTC";
+
+beforeAll(() => {
+  vi.setSystemTime(NOW);
+  return () => vi.useRealTimers();
+});
 
 describe.skipIf(!hasTestDatabase)("the tries of auto review", () => {
   let admin: Admin;

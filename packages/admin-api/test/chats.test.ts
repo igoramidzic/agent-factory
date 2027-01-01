@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Failures } from "../src/chat-failures";
 import type { Adoption, Usage } from "../src/chat-usage";
 import { failureKind, type ActiveChat, type EndedTurn } from "../src/chats";
@@ -12,6 +12,8 @@ const DAY = 1440 * MINUTE;
 /** One moment for all rows, so that the time between two of them is exact. */
 const NOW = Date.now();
 const at = (ms: number) => new Date(NOW + ms).toISOString();
+/** Noon, so many days ago. What follows within minutes is on the same day, whatever time it is. */
+const noon = (days: number) => DAY / 2 - (NOW % DAY) - days * DAY;
 const OPUS = "anthropic:claude-opus-5-6";
 /** In every text that people or the agent wrote. No answer of the app may have it. */
 const PRIVATE = "PRIVATE";
@@ -61,11 +63,11 @@ const works = (lease: number, more: object = {}) => ({
   ...more,
 });
 const answered = chat(ada, -2 * 60 * MINUTE);
-const failed = chat(ben, -3 * DAY, {
+const failed = chat(ben, noon(3), {
   status: "failed",
   options: { workflow: "conversation" },
 });
-const long = chat(ada, -40 * DAY);
+const long = chat(ada, noon(40));
 const active = chat(ada, -30 * MINUTE, works(MINUTE));
 const waiting = chat(ben, -20 * MINUTE, { status: "queued", queued_at: at(-5 * MINUTE) });
 const execution = randomUUID();
@@ -91,10 +93,10 @@ const usageOf = (inputTokens: number, cachedInputTokens: number, outputTokens: n
   usage: { inputTokens, cachedInputTokens, outputTokens },
 });
 const events = [
-  event(long, "task.created", -40 * DAY),
-  event(long, "task.completed", -40 * DAY + MINUTE, usageOf(9, 9, 9)),
-  event(failed, "task.created", -3 * DAY),
-  event(failed, "task.failed", -3 * DAY + 20_000, {
+  event(long, "task.created", noon(40)),
+  event(long, "task.completed", noon(40) + MINUTE, usageOf(9, 9, 9)),
+  event(failed, "task.created", noon(3)),
+  event(failed, "task.failed", noon(3) + 20_000, {
     error: "The request to the model failed. Please try again.",
   }),
   event(answered, "task.created", -120 * MINUTE),
@@ -142,6 +144,12 @@ const push = (phase: string, more: object = {}, of = answered) => ({
   policy: {},
   previous_status: "completed",
   receipt: { phase, message: PRIVATE, branch: PRIVATE, updatedAt: at(-90 * MINUTE), ...more },
+});
+
+// It must not become another day while they run.
+beforeAll(() => {
+  vi.setSystemTime(NOW);
+  return () => vi.useRealTimers();
 });
 
 describe.skipIf(!hasTestDatabase)("the chats", () => {
@@ -366,7 +374,7 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       expect(hours.reduce((sum, { turns }) => sum + turns, 0)).toBe(4);
       return hours.map(({ weekday, hour }) => `${weekday} ${hour}`).sort();
     };
-    const moments = [-3 * DAY + 20_000, -119 * MINUTE, -99 * MINUTE, -60 * MINUTE];
+    const moments = [noon(3) + 20_000, -119 * MINUTE, -99 * MINUTE, -60 * MINUTE];
     const inUtc = moments.map((ms) => {
       const date = new Date(NOW + ms);
       return `${date.getUTCDay() || 7} ${date.getUTCHours()}`;
