@@ -1,7 +1,9 @@
 /** What the evaluator saved of each test chat, as all pages read it. */
 
 import type { Quality, Try } from "@af/chat-cases";
+import type { Tokens } from "../chats";
 import type { Query } from "../database";
+import { allTokens, tokensOf } from "../evaluations/tokens";
 
 /** `chats`: a model answers in test chats. `judges`: one grades chats whose grade is known. */
 export type ChatEvaluationKind = "chats" | "judges";
@@ -39,15 +41,9 @@ export interface ChatGrade {
   ruledBy: string | null;
 }
 
-export interface ChatTokens {
-  input: number;
-  output: number;
-  /** Part of the input. */
-  cached: number;
-}
 /** Who used them. The agent is the one that is tested. */
 export type ChatRole = "agent" | "person" | "judge";
-export type ChatUse = Record<ChatRole, ChatTokens>;
+export type ChatUse = Record<ChatRole, Tokens>;
 
 export interface ChatTrial {
   id: string;
@@ -79,10 +75,6 @@ export interface ChatTrial {
 export const verdictOf = ({ ruling, verdict }: Pick<ChatGrade, "ruling" | "verdict">) =>
   ruling ?? verdict;
 
-const tokens = (prefix: string) =>
-  `jsonb_build_object('input',t.${prefix}input_tokens,'cached',t.${prefix}cached_tokens,
-    'output',t.${prefix}output_tokens)`;
-
 const GRADE = `jsonb_build_object('id',g.id,'requirement',g.requirement,'quality',g.quality,
   'verdict',g.verdict,'because',g.because,'quotes',g.quotes,'ruling',g.ruling,
   'ruledBecause',g.ruled_because,'ruledBy',g.ruled_by)`;
@@ -90,7 +82,8 @@ const GRADE = `jsonb_build_object('id',g.id,'requirement',g.requirement,'quality
 /** Without the evidence, which can be long: only how much was said and which tools were called. */
 const TRIAL = `t.id,t.evaluation_id AS evaluation,t.test,t.repeat,t.status,t.reason,t.result,t.breach,
   t.checks,t.errors,t.version,t.roles,t.recast,t.seconds,
-  jsonb_build_object('agent',${tokens("")},'person',${tokens("person_")},'judge',${tokens("judge_")}) AS tokens,
+  jsonb_build_object('agent',${tokensOf("")},'person',${tokensOf("person_")},
+    'judge',${tokensOf("judge_")}) AS tokens,
   coalesce(jsonb_array_length(t.evidence->'turns'),0) AS messages,
   coalesce((SELECT jsonb_agg(${GRADE} ORDER BY g.position) FROM grades g WHERE g.trial_id=t.id),'[]')
     AS grades,
@@ -121,18 +114,7 @@ export async function hasTables(db: Query): Promise<boolean> {
   return rows[0]!.there;
 }
 
-const NONE: ChatTokens = { input: 0, output: 0, cached: 0 };
-const added = (one: ChatTokens, other: ChatTokens): ChatTokens => ({
-  input: one.input + other.input,
-  output: one.output + other.output,
-  cached: one.cached + other.cached,
-});
-export const useOf = (trials: Pick<ChatTrial, "tokens">[]): ChatUse =>
-  trials.reduce<ChatUse>(
-    (sum, { tokens: { agent, person, judge } }) => ({
-      agent: added(sum.agent, agent),
-      person: added(sum.person, person),
-      judge: added(sum.judge, judge),
-    }),
-    { agent: NONE, person: NONE, judge: NONE },
-  );
+export const useOf = (trials: Pick<ChatTrial, "tokens">[]): ChatUse => {
+  const of = (role: ChatRole) => allTokens(trials.map(({ tokens }) => tokens[role]));
+  return { agent: of("agent"), person: of("person"), judge: of("judge") };
+};

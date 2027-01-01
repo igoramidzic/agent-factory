@@ -1,10 +1,17 @@
 /** The trials of evaluations, as auto review keeps them: one model on one test case, once. */
 
 import type { Effort } from "@af/core";
-import type { BugKind, CaseGroup, CaseSeverity, Reach } from "@af/review-cases";
+import {
+  reviewCases,
+  type BugKind,
+  type CaseGroup,
+  type CaseSeverity,
+  type Reach,
+} from "@af/review-cases";
 import type { Tokens } from "../chats";
 import { AreaError, type Query } from "../database";
-import { sum, type Outcome } from "./score";
+import { tokensOf } from "../evaluations/tokens";
+import type { Outcome } from "./score";
 
 /** `reviews`: models review, and a judge grades that. `judges`: models grade what has a grade. */
 export type EvaluationKind = "reviews" | "judges";
@@ -80,9 +87,6 @@ export interface Trial extends Contender {
 export const VERDICT = "coalesce(f.ruling,f.verdict)";
 export const BUGS = "CASE WHEN f.ruling IS NULL THEN f.bugs ELSE f.ruled_bugs END";
 const count = (verdict: Verdict) => `'${verdict}',count(*) FILTER (WHERE ${VERDICT}='${verdict}')`;
-const tokens = (prefix: string) =>
-  `jsonb_build_object('input',t.${prefix}input_tokens,'cached',t.${prefix}cached_tokens,
-    'output',t.${prefix}output_tokens)`;
 
 /** One whose process went away is back in line. */
 export const TRIAL_STATUS = `CASE WHEN t.status='queued' OR t.status='running' AND t.lease_until<=now()
@@ -91,7 +95,7 @@ export const TRIAL_STATUS = `CASE WHEN t.status='queued' OR t.status='running' A
 const TRIAL = `t.id,t.evaluation_id AS evaluation,t.model,t.effort,t.case_id AS "caseId",t.repeat,
   ${TRIAL_STATUS} AS status,t.reason,t.tested,t.reviewer_version AS reviewer,
   t.judge_version AS judge,e.judge AS "judgeModel",t.finished_at AS "finishedAt",t.seconds,
-  ${tokens("")} AS tokens,${tokens("judge_")} AS "judgeTokens",
+  ${tokensOf("")} AS tokens,${tokensOf("judge_")} AS "judgeTokens",
   coalesce(t.review->'served','[]') AS served,(t.review->>'shown')::float8 AS shown,
   ARRAY(SELECT DISTINCT bug FROM trial_findings f,unnest(${BUGS}) AS bug
     WHERE f.trial_id=t.id ORDER BY 1) AS found,
@@ -161,6 +165,16 @@ export const trialsWhere = (db: Query, condition: string, values?: unknown[]): P
     values,
   );
 
+/** For `trialsWhere`: a model came to a result, or showed that it cannot. */
+export const FINISHED = "t.status='done' AND t.tested IS NOT NULL";
+
+/** The one that ended last. */
+export const newestOf = (trials: Trial[]) =>
+  trials.reduce<Trial | undefined>(
+    (last, trial) => (last && last.finishedAt! >= trial.finishedAt! ? last : trial),
+    undefined,
+  );
+
 /** How many of them are where. */
 export function statusesOf(trials: Trial[]): Record<TrialStatus, number> {
   const counts = { waiting: 0, running: 0, done: 0, failed: 0 };
@@ -168,11 +182,20 @@ export function statusesOf(trials: Trial[]): Record<TrialStatus, number> {
   return counts;
 }
 
-export const allTokens = (parts: Tokens[]): Tokens => ({
-  input: sum(parts.map(({ input }) => input)),
-  cached: sum(parts.map(({ cached }) => cached)),
-  output: sum(parts.map(({ output }) => output)),
-});
+/** The case of a review that is over, as it was then. */
+export const versionedCase = ({ caseId, tested }: Trial) => `${caseId} ${tested!.version}`;
+
+/** Reviews that say something about a model: they are over, and no test of size. */
+export const usual = (trials: Trial[]) =>
+  trials.filter(({ status, tested }) => status === "done" && tested?.size === null);
+
+/** Those that should have come to say something, whatever became of them. */
+export function wanted(trials: Trial[]): Trial[] {
+  const sizes = new Set(reviewCases().flatMap(({ id, size }) => (size === null ? [] : [id])));
+  return trials.filter(({ caseId, tested }) =>
+    tested ? tested.size === null : !sizes.has(caseId),
+  );
+}
 
 export const groupOf = ({ tested }: Pick<Trial, "tested">): CaseGroup =>
   tested?.group ?? "standard";

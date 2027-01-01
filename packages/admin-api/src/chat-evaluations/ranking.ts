@@ -3,9 +3,10 @@
  * that all of them have held and that asked for the same in all.
  */
 
-import { ENOUGH, gapOf, grouped, type Lead } from "../evaluations/score";
+import { ENOUGH, grouped, leadBetween, type Lead, type Share } from "../evaluations/statistics";
 import {
   compareChats,
+  countOf,
   sharedBy,
   shareOf,
   usually,
@@ -17,12 +18,11 @@ import { isLongTrial, longOnes, shortOnes } from "./results";
 import {
   chatScoreOf,
   paceOf,
-  rightParts,
+  partsOfChats,
+  rightPart,
   type ChatPace,
   type ChatScore,
-  type ChatShare,
 } from "./score";
-import type { ChatTrial } from "./trials";
 
 /** One of them, on what all have held. */
 export interface RankedChats {
@@ -30,7 +30,7 @@ export interface RankedChats {
   score: ChatScore | null;
   pace: ChatPace | null;
   /** Short chats that it did right most of the time. Null: there is none that all have. */
-  short: ChatShare | null;
+  short: Share | null;
   /** How far the best one is ahead of it in long chats done right. Null for the best itself. */
   behind: Lead | null;
 }
@@ -39,7 +39,7 @@ export interface DividingChat {
   id: string;
   long: boolean;
   /** How often each did it right, in the order of the ranking. */
-  tries: ChatShare[];
+  tries: Share[];
 }
 
 export interface ChatRanking {
@@ -70,7 +70,6 @@ export function rankChats<T extends ChatSide>(
     trials,
     long: longOnes(trials),
   }));
-  const countOf = (trials: ChatTrial[]) => new Set(trials.map(({ test }) => test)).size;
   const shared = { short: countOf(shortOnes(all[0]!.trials)), long: countOf(all[0]!.long) };
   const said = new Set(pairs.map(({ unknown }) => unknown));
   const unknown =
@@ -92,7 +91,7 @@ export function rankChats<T extends ChatSide>(
   }));
   const right = tests.filter(({ tries }) => tries.every(usually));
   const wrong = tests.filter(({ tries }) => !tries.some(usually));
-  const best = rightParts(ordered[0]!.long);
+  const best = partsOfChats(ordered[0]!.long, rightPart);
   return {
     differs: DIFFERENCES.filter((what) => pairs.some(({ differs }) => differs.includes(what))),
     unknown,
@@ -100,14 +99,13 @@ export function rankChats<T extends ChatSide>(
     same: { right: right.length, wrong: wrong.length },
     some: tests.filter((one) => !right.includes(one) && !wrong.includes(one)),
     ranked: ordered.map(({ side, trials, long, score }, index) => {
-      const gap = unknown || !index ? null : gapOf(best, rightParts(long));
       const short = [...grouped(shortOnes(trials), ({ test }) => test).values()].map(shareOf);
       return {
         side,
         score,
         pace: paceOf(long),
         short: short.length ? { count: short.filter(usually).length, of: short.length } : null,
-        behind: gap && { by: 100 * gap.by, tied: gap.tied },
+        behind: unknown || !index ? null : leadBetween(best, partsOfChats(long, rightPart)),
       };
     }),
   };

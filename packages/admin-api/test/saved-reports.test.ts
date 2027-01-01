@@ -15,7 +15,7 @@ import type {
 } from "../src";
 import { adminWith, insert } from "../src/testing";
 import * as chats from "./chat-trials";
-import { evaluationWith, settingsRow, type TrialRow } from "./trials";
+import { evaluationWith, settingsRow, type TrialRow } from "./review-trials";
 
 const WITH_BUGS = reviewCases()
   .filter(({ size, group, bugs }) => size === null && group === "standard" && bugs.length)

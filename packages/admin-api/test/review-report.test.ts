@@ -3,7 +3,7 @@ import { reviewCases } from "@af/review-cases";
 import { describe, expect, it } from "vitest";
 import type { GradedFinding, Listed, ReviewPreview } from "../src";
 import { adminWith, insert } from "../src/testing";
-import { BIG, evaluationWith, settingsRow, SMALL, type TrialRow } from "./trials";
+import { BIG, evaluationWith, settingsRow, SMALL, type TrialRow } from "./review-trials";
 
 const USUAL = reviewCases().filter(({ size, group }) => size === null && group === "standard");
 const WITH_BUGS = USUAL.filter(({ bugs }) => bugs.length).slice(0, 8);

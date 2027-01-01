@@ -1,21 +1,27 @@
 /** Who runs the trials: auto review where it is deployed, or a process of this machine. */
 
-import type { Database } from "../database";
-import { reviewerSettings } from "./standing";
+import type { Effort } from "@af/core";
+import type { Database, Query } from "../database";
+import type { TrialWorker } from "../evaluations/worker";
+import { trialRows, type Contender } from "./trials";
 
-/** What the admin app has on one machine to work off what waits. */
-export interface TrialWorker {
-  look(): {
-    running: boolean;
-    /** Trials at once. */
-    atOnce: number;
-    /** What it said last, if it ended with an error. */
-    said: string[] | null;
-  };
-  /** Makes the tables. Where auto review runs, it has done so. */
-  prepare(): Promise<void>;
-  /** Runs what waits, until nothing does. */
-  wake(): void;
+/** What auto review said about itself last. */
+export interface ReviewerSettings extends Contender {
+  effort: Effort;
+  /** Trials that it runs at once. 0: none. */
+  evaluations: number;
+  seenAt: Date;
+  /** It said so in the last minutes. */
+  there: boolean;
+}
+
+export async function reviewerSettings(db: Query): Promise<ReviewerSettings | null> {
+  const [settings] = await trialRows<ReviewerSettings>(
+    db,
+    `SELECT model,effort,evaluations,seen_at AS "seenAt",seen_at>now()-interval '3 minutes' AS there
+     FROM settings`,
+  );
+  return settings ?? null;
 }
 
 export interface EvaluationWorker extends TrialWorker {

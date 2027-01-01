@@ -3,17 +3,19 @@
  * asked for the same in both, and it says when chance alone could have made the difference.
  */
 
-import { ENOUGH, gapOf, grouped, partsBy, sum, type Part } from "../evaluations/score";
+import {
+  ENOUGH,
+  grouped,
+  inAll,
+  isComplete,
+  measured,
+  type Measured,
+  type Part,
+  type Share,
+} from "../evaluations/statistics";
 import type { ChatEvaluation } from "./evaluations";
 import { isLongTrial, longOnes, shortOnes } from "./results";
-import {
-  chatScoreOf,
-  isRight,
-  metParts,
-  rightParts,
-  type ChatScore,
-  type ChatShare,
-} from "./score";
+import { chatScoreOf, isRight, metPart, partsOfChats, rightPart, type ChatScore } from "./score";
 import type { ChatTrial } from "./trials";
 
 /**
@@ -27,22 +29,16 @@ export type ChatDifference = "model" | "app" | "person" | "judge" | "roles";
  * hundred. `seconds`: how long one answer takes. `tokens`: what the agent uses in one long chat.
  */
 export type ChatMeasure = "right" | "met" | "seconds" | "tokens";
-export interface ChatMeasured {
+export interface ChatMeasured extends Measured {
   measure: ChatMeasure;
-  base: number;
-  next: number;
-  /** So far the two could be apart by chance alone. Null: they share too little to say. */
-  chance: number | null;
-  /** They are no further apart than that. */
-  tied: boolean;
 }
 
 export interface ChatRef {
   id: string;
   long: boolean;
   /** How often each did it right. */
-  base: ChatShare;
-  next: ChatShare;
+  base: Share;
+  next: Share;
 }
 
 export interface ChatComparison {
@@ -71,55 +67,25 @@ export type ChatSide = {
   trials: ChatTrial[];
 };
 
-/** Of the long chats that both should have, so many need a result. The rest could be the hard ones. */
-const NEARLY_ALL = 0.9;
-
-const nameOf = ({ test, version }: ChatTrial) => `${test} ${version}`;
 /** What all of them have held, each with its own tries. */
-export function sharedBy(sides: ChatTrial[][]): ChatTrial[][] {
-  const over = sides.map((trials) => trials.filter(({ status }) => status === "done"));
-  const names = over.map((trials) => new Set(trials.map(nameOf)));
-  return over.map((trials) => trials.filter((one) => names.every((has) => has.has(nameOf(one)))));
-}
-
-const testsOf = (trials: ChatTrial[]) => new Set(trials.map(({ test }) => test));
-
-const secondsParts = (trials: ChatTrial[]) =>
-  partsBy(
-    trials.map((trial) => ({ ...trial, caseId: trial.test })),
-    ({ seconds, messages }) => ({ won: seconds ?? 0, all: messages }),
+export const sharedBy = (sides: ChatTrial[][]): ChatTrial[][] =>
+  inAll(
+    sides.map((trials) => trials.filter(({ status }) => status === "done")),
+    ({ test, version }) => `${test} ${version}`,
   );
-const tokenParts = (trials: ChatTrial[]) =>
-  partsBy(
-    trials.map((trial) => ({ ...trial, caseId: trial.test })),
-    ({ tokens: { agent } }) => ({ won: agent.input + agent.output, all: 1 }),
-  );
-const MEASURES: Record<
-  ChatMeasure,
-  { per: number; parts: (trials: ChatTrial[]) => Map<string, Part> }
-> = {
-  right: { per: 100, parts: rightParts },
-  met: { per: 100, parts: metParts },
-  seconds: { per: 1, parts: secondsParts },
-  tokens: { per: 1, parts: tokenParts },
+
+/** How many test chats these are, however often each was held. */
+export const countOf = (trials: ChatTrial[]) => new Set(trials.map(({ test }) => test)).size;
+
+const MEASURES: Record<ChatMeasure, { per: number; part: (trial: ChatTrial) => Part }> = {
+  right: { per: 100, part: rightPart },
+  met: { per: 100, part: metPart },
+  seconds: { per: 1, part: ({ seconds, messages }) => ({ won: seconds ?? 0, all: messages }) },
+  tokens: {
+    per: 1,
+    part: ({ tokens: { agent } }) => ({ won: agent.input + agent.output, all: 1 }),
+  },
 };
-
-function measured(measure: ChatMeasure, next: ChatTrial[], base: ChatTrial[]): ChatMeasured {
-  const { per, parts } = MEASURES[measure];
-  const [mine, theirs] = [parts(next), parts(base)];
-  const valueOf = (some: Map<string, Part>) => {
-    const all = sum([...some.values()].map(({ all }) => all));
-    return all ? (per * sum([...some.values()].map(({ won }) => won))) / all : 0;
-  };
-  const gap = gapOf(mine, theirs);
-  return {
-    measure,
-    base: valueOf(theirs),
-    next: valueOf(mine),
-    chance: gap && per * gap.chance,
-    tied: !gap || gap.tied,
-  };
-}
 
 /** Older ones do not say which files they ran on, only the commit. */
 const sameApp = (one: ChatSide["evaluation"], other: ChatSide["evaluation"]) =>
@@ -132,11 +98,11 @@ const rolesOf = (trials: ChatTrial[]) =>
   [...new Set(trials.flatMap(({ roles }) => roles ?? []))].sort().join();
 
 /** Tries done right. */
-export const shareOf = (trials: ChatTrial[]): ChatShare => ({
+export const shareOf = (trials: ChatTrial[]): Share => ({
   count: trials.filter(isRight).length,
   of: trials.length,
 });
-export const usually = ({ count, of }: ChatShare) => 2 * count > of;
+export const usually = ({ count, of }: Share) => 2 * count > of;
 
 export function compareChats({ next, base }: { next: ChatSide; base: ChatSide }): ChatComparison {
   const [mine, theirs] = sharedBy([next.trials, base.trials]) as [ChatTrial[], ChatTrial[]];
@@ -151,12 +117,8 @@ export function compareChats({ next, base }: { next: ChatSide; base: ChatSide })
     if (rolesOf(long) !== rolesOf(longBefore)) differs.push("roles");
   }
 
-  const both = [next, base].map(({ trials }) => testsOf(longOnes(trials)));
-  const complete = [next, base].every(({ trials }) => {
-    const due = longOnes(trials).filter(({ test }) => both.every((tests) => tests.has(test)));
-    return due.filter(({ status }) => status === "done").length >= NEARLY_ALL * due.length;
-  });
-  const shared = { short: testsOf(shortOnes(mine)).size, long: testsOf(long).size };
+  const complete = isComplete([longOnes(next.trials), longOnes(base.trials)], ({ test }) => test);
+  const shared = { short: countOf(shortOnes(mine)), long: countOf(long) };
   const unknown = [now, was].some(({ state }) => state !== "finished")
     ? "running"
     : differs.some((what) => what === "person" || what === "judge" || what === "roles")
@@ -181,9 +143,11 @@ export function compareChats({ next, base }: { next: ChatSide; base: ChatSide })
     unknown,
     shared,
     measures: shared.long
-      ? (Object.keys(MEASURES) as ChatMeasure[]).map((measure) =>
-          measured(measure, long, longBefore),
-        )
+      ? (Object.keys(MEASURES) as ChatMeasure[]).map((measure) => {
+          const { per, part } = MEASURES[measure];
+          const [next, base] = [partsOfChats(long, part), partsOfChats(longBefore, part)];
+          return { measure, ...measured(per, { next, base }) };
+        })
       : [],
     scores: shared.long ? { base: chatScoreOf(longBefore)!, next: chatScoreOf(long)! } : null,
     only: { base: pick(true, false), next: pick(false, true) },

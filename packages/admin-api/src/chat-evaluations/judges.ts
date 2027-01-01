@@ -1,8 +1,7 @@
 /** How often a judge is right about chats whose grade is known. */
 
 import { PAIRS, versionOfPair } from "@af/chat-cases";
-import { sum } from "../evaluations/score";
-import type { ChatShare } from "./score";
+import { sum, type Share } from "../evaluations/statistics";
 import type { ChatTrial, ChatVerdict } from "./trials";
 
 export interface JudgedTry {
@@ -24,11 +23,11 @@ export interface JudgedPair {
 
 export interface ChatJudgeResult {
   /** Chats in which the requirement holds, and the judge says so. */
-  good: ChatShare;
+  good: Share;
   /** Those in which it does not. */
-  bad: ChatShare;
+  bad: Share;
   /** Pairs of which it got both right, each time. A judge that always says the same gets none. */
-  pairs: ChatShare;
+  pairs: Share;
   /** It left the decision to a person. Neither right nor wrong. */
   unclear: number;
   rows: JudgedPair[];

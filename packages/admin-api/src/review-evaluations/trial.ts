@@ -1,15 +1,13 @@
 /** One trial: what the model said, and what became of each finding. */
 
-import { z } from "zod";
 import { reviewCases, type CaseSeverity, type Place } from "@af/review-cases";
 import type { Database } from "../database";
-import { NotFound, Refused } from "../http";
+import { NotFound } from "../http";
 import {
   BUGS,
   trialsWhere,
   VERDICT,
   type EvaluationKind,
-  type Ruling,
   type TestedBug,
   type Trial,
   type Verdict,
@@ -113,39 +111,3 @@ export function describeTrial(database: Database, id: string): Promise<TrialDeta
     };
   });
 }
-
-export const RULING = z.strictObject({
-  /** Null takes back what a person said, so that the judge's grade counts again. */
-  verdict: z.enum(["found", "real", "false"]).nullable(),
-  bugs: z.array(z.string().max(200)).max(50),
-  because: z.string().trim().max(2000),
-});
-
-/** What a person says of a finding counts in place of what the judge said. */
-export const ruleOn = (
-  database: Database,
-  id: string,
-  { verdict, bugs, because }: z.output<typeof RULING>,
-  by: string | null,
-): Promise<void> =>
-  database.change("reviews", async (db) => {
-    const { rows } = await db.query<{ planted: string[]; known: boolean }>(
-      `SELECT f.known IS NOT NULL AS known,
-         ARRAY(SELECT jsonb_array_elements(t.tested->'bugs')->>'id') AS planted
-       FROM trial_findings f JOIN trials t ON t.id=f.trial_id WHERE f.id=$1 FOR UPDATE OF f`,
-      [id],
-    );
-    const [finding] = rows;
-    if (!finding) throw new NotFound("There is no such finding. Its evaluation may be deleted.");
-    if (finding.known) throw new Refused("Its grade was known before the judge gave one.");
-    const ruling: Ruling | null = verdict;
-    const reported = ruling === "found" ? [...new Set(bugs)] : [];
-    if (ruling === "found" && !reported.length) throw new Refused("Say which bug it reports.");
-    if (reported.some((bug) => !finding.planted.includes(bug)))
-      throw new Refused("This change has no such bug.");
-    await db.query(
-      `UPDATE trial_findings SET ruling=$2::text,ruled_bugs=$3,ruled_because=$4,ruled_by=$5,
-         ruled_at=CASE WHEN $2::text IS NOT NULL THEN now() END WHERE id=$1`,
-      [id, ruling, reported, ruling ? because || null : null, ruling ? by : null],
-    );
-  });

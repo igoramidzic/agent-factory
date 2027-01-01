@@ -4,8 +4,8 @@
  */
 
 import { z } from "zod";
-import type { Area, Database, Query } from "./database";
-import { NotFound, Refused, type Listed } from "./http";
+import type { Area, Database, Query } from "../database";
+import { NotFound, Refused, type Listed } from "../http";
 
 /** Side by side, more than these could not be read any more. */
 export const MOST_COMPARED = 4;

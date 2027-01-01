@@ -1,7 +1,7 @@
 /** Who holds the test chats: the evaluator beside the chats of a deployment, or a process of this machine. */
 
 import type { Database, Query } from "../database";
-import type { TrialWorker } from "../evaluations/runner";
+import type { TrialWorker } from "../evaluations/worker";
 
 /** The same, as a page shows it. */
 export interface ChatRunner {

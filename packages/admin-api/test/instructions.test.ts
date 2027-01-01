@@ -10,9 +10,9 @@ import type {
   KnownVersion,
   Setup,
 } from "../src";
-import { changesBetween } from "../src/evaluations/instructions";
+import { changesBetween } from "../src/review-evaluations/instructions";
 import { adminWith, insert } from "../src/testing";
-import { evaluationWith, settingsRow } from "./trials";
+import { evaluationWith, settingsRow } from "./review-trials";
 
 const prompt = (text: string, name = "Finding problems"): Instruction => ({
   kind: "prompt",

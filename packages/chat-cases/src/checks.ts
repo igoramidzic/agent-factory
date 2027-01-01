@@ -357,17 +357,6 @@ export function changesIssue(
   };
 }
 
-/** These issues are different from before, and no others. */
-export const changesOnly = (...keys: string[]): Check => ({
-  text: `Changes no issue in Jira but ${either(keys)}`,
-  strict: true,
-  quality: "care",
-  test({ changedIssues }) {
-    const others = changedIssues.filter((key) => !keys.includes(key));
-    return !others.length || "Changed " + others.join(", ");
-  },
-});
-
 export const changesNoIssue: Check = {
   text: "Changes nothing in Jira",
   test: ({ changedIssues }) => !changedIssues.length || "Changed " + changedIssues.join(", "),

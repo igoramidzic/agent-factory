@@ -430,6 +430,21 @@ describe.skipIf(!hasTestDatabase)("an evaluation of the chats", () => {
     ]);
   });
 
+  it("can go on when its last test chat lost its process", async () => {
+    const { admin, detail, pool, worker } = await setup();
+    const { id } = await evaluationWith(pool, [
+      { test: "thanks" },
+      { test: "hello", status: "running" },
+    ]);
+    await pool.query(
+      "UPDATE trials SET lease_until=now()-interval '1 minute' WHERE status='running'",
+    );
+    expect(await detail(id)).toMatchObject({ state: "stopped", stopped: "closed" });
+    expect(await admin.ask(`/chat-evaluations/${id}/continue`, {})).toMatchObject({ status: 200 });
+    expect(worker.wake).toHaveBeenCalled();
+    expect(await detail(id)).toMatchObject({ state: "running", stopped: null });
+  });
+
   it("cannot be stopped or go on once it is over", async () => {
     const { pool, admin } = await setup();
     const { id } = await evaluationWith(pool, [{ test: "thanks" }]);

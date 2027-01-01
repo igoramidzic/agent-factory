@@ -2,22 +2,19 @@
 
 import { BUG_KINDS, CASE_GROUPS, CASE_SEVERITIES, REACHES, type CaseGroup } from "@af/review-cases";
 import type { Tokens } from "../chats";
-import { grouped, leadOf, scoreOf, sum, type Lead, type Score } from "./score";
+import { grouped, sum, type Lead, type Score, type Share } from "../evaluations/statistics";
+import { leadOf, scoreOf } from "./score";
 import {
   contenderKey,
   groupOf,
   outcomeOf,
   statusesOf,
+  versionedCase,
   type Contender,
   type TestedBug,
   type Trial,
   type TrialStatus,
 } from "./trials";
-
-export interface Share {
-  count: number;
-  of: number;
-}
 
 /** What a model made of one group of the pull requests. */
 export interface GroupResult {
@@ -173,11 +170,10 @@ function alike(trials: Trial[]): Trial[] {
 
 /** How much of each change was given to whoever reviewed it. That is the same for all. */
 type Given = Map<string, number>;
-const changeOf = ({ caseId, tested }: Trial) => `${caseId} ${tested!.version}`;
 const givenIn = (trials: Trial[]): Given =>
   new Map(
     trials.flatMap((trial) =>
-      trial.tested && trial.shown !== null ? [[changeOf(trial), trial.shown] as const] : [],
+      trial.tested && trial.shown !== null ? [[versionedCase(trial), trial.shown] as const] : [],
     ),
   );
 
@@ -185,7 +181,7 @@ function sizesOf(trials: Trial[], given: Given): SizeResult[] {
   return [...grouped(alike(trials), ({ tested }) => String(tested!.size))]
     .map(([step, group]) => {
       // A review without a result does not say, but others of the same change do.
-      const known = group.flatMap((trial) => given.get(changeOf(trial)) ?? []);
+      const known = group.flatMap((trial) => given.get(versionedCase(trial)) ?? []);
       return {
         step: Number(step),
         lines: Math.round(mean(group.map(linesOf))),

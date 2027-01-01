@@ -1,8 +1,8 @@
 /** The evaluator where it runs beside the chats of a deployment, as `scripts/start.mjs` starts it. */
 
 import { ChatCode, type CodeState } from "@af/chat-cases/code";
-import type { ChatModels } from "./evaluations";
 import type { ChatEvaluatorParts } from "./routes";
+import type { ChatModels } from "./setup";
 
 const ROLE = "chat-evaluator";
 

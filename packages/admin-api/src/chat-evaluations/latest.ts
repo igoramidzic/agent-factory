@@ -3,11 +3,11 @@
 import { TEST_CHATS } from "@af/chat-cases";
 import type { ChatCode, Commit } from "@af/chat-cases/code";
 import type { Database, Query } from "../database";
-import type { LatestState } from "../evaluations/latest";
-import { reportWith, type ReportRef } from "../reports";
+import { reportWith, type ReportRef } from "../evaluations/reports";
+import type { LatestState } from "../evaluations/state";
+import type { Share } from "../evaluations/statistics";
 import { evaluationIn } from "./evaluations";
-import { chatRefs, isLongChat, type ChatEvaluationRef } from "./report";
-import type { ChatShare } from "./score";
+import { chatRefs, isLongChat, type ChatEvaluationRef } from "./refs";
 import { hasTables } from "./trials";
 
 export interface LatestChats {
@@ -19,7 +19,7 @@ export interface LatestChats {
   /** The evaluation that tried the chats as they are now, or is about to. */
   evaluation: ChatEvaluationRef | null;
   /** Test chats that were held with them, of all that there are. */
-  covered: { short: ChatShare; long: ChatShare };
+  covered: { short: Share; long: Share };
   report: ReportRef | null;
   /** The last one before, if the chats changed since then. */
   before: ChatEvaluationRef | null;

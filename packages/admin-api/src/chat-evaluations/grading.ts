@@ -3,10 +3,9 @@
 import { TEST_CHATS } from "@af/chat-cases";
 import { z } from "zod";
 import type { Database, Query } from "../database";
-import { grouped } from "../evaluations/score";
+import { grouped, type Share } from "../evaluations/statistics";
 import { listOf, NotFound, PAGE, Refused, type Listed } from "../http";
 import { isCurrent, judgedOf, type ChatJudgeResult } from "./judges";
-import type { ChatShare } from "./score";
 import { GUIDES } from "./trial";
 import { hasTables, trialsWhere, type ChatGrade } from "./trials";
 
@@ -40,9 +39,9 @@ export interface ChatGrading {
   /** Where the judge was sure and a person looked at it, how often both said the same. */
   people: {
     /** The judge said that it holds. */
-    met: ChatShare;
+    met: Share;
     /** The judge said that it does not. */
-    missed: ChatShare;
+    missed: Share;
   };
   /** Requirements that wait for a person. */
   open: number;

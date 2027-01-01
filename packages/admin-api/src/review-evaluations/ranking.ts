@@ -3,18 +3,12 @@
  * two, only the pull requests count that all of them have reviewed.
  */
 
-import {
-  compare,
-  overlooked,
-  shared,
-  usual,
-  USUAL_TARGETS,
-  type Comparison,
-  type MissedBug,
-} from "./comparison";
+import { ENOUGH, type Lead } from "../evaluations/statistics";
+import { compare, overlooked, shared, type Comparison, type MissedBug } from "./comparison";
 import { resultIn, type ModelResult } from "./results";
-import { ENOUGH, leadOf, type Lead } from "./score";
-import { contenderKey, outcomeOf, type Trial } from "./trials";
+import { leadOf } from "./score";
+import { USUAL_TARGETS } from "./targets";
+import { contenderKey, outcomeOf, usual, type Trial } from "./trials";
 
 /** One of them, on what all have reviewed. */
 export interface Ranked {

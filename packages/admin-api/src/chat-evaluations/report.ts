@@ -3,24 +3,22 @@
  * pages only put it into words.
  */
 
-import { AREAS, isLong, TEST_CHATS, type Quality } from "@af/chat-cases";
+import { AREAS, TEST_CHATS, type Quality } from "@af/chat-cases";
 import type { Database, Query } from "../database";
-import { grouped, sum } from "../evaluations/score";
-import { NotFound } from "../http";
-import { reportsOn, type ReportRef } from "../reports";
+import { previewOf, type Preview } from "../evaluations/preview";
+import { grouped, sum, type Share } from "../evaluations/statistics";
 import { compareChats, type ChatComparison, type ChatRef } from "./comparison";
 import {
-  CODE,
   evaluationIn,
-  partsOf,
   type ChatEvaluation,
   type ChatEvaluationDetail,
   type ShortResult,
 } from "./evaluations";
 import { judgesIn, SAMPLED, type ChatJudge } from "./grading";
 import { rankChats, type ChatRanking, type DividingChat, type RankedChats } from "./ranking";
-import type { ChatArea, ChatRow, ChatTool } from "./results";
-import { itemsOf, paceOf, type ChatPace, type ChatScore, type ChatShare } from "./score";
+import { chatRefs, LONG, type ChatEvaluationRef } from "./refs";
+import { longOnes, shortOnes, type ChatArea, type ChatRow, type ChatTool } from "./results";
+import { itemsOf, paceOf, type ChatPace, type ChatScore } from "./score";
 import { hasTables, type ChatObstacle, type ChatTrial } from "./trials";
 
 /** An evaluation as a report names it. Who started it is nobody's business there. */
@@ -39,7 +37,7 @@ export interface ChatMiss {
   /** The last try in which it did not hold. */
   trial: string;
   /** Tries in which it did not hold, of all that say something. */
-  tries: ChatShare;
+  tries: Share;
 }
 
 /** How far the grades can be trusted that the score is made of. */
@@ -50,7 +48,7 @@ export interface ChatJudgeTrust {
   /** What it made of chats whose grade is known, told the same as here. Null: it was not tried. */
   tested: ChatJudge["result"] | null;
   /** Grades picked at random that a person has looked at, and those where both said the same. */
-  sample: ChatShare & {
+  sample: Share & {
     /** How many were picked. */
     size: number;
   };
@@ -61,7 +59,7 @@ export interface ChatReport {
   /** Null: it has no short chats. */
   short:
     | (ShortResult & {
-        areas: (ChatShare & { id: ChatArea; name: string })[];
+        areas: (Share & { id: ChatArea; name: string })[];
         /** Those that are broken or not steady, the broken ones first. */
         wrong: ChatRow[];
         tools: ChatTool[];
@@ -71,7 +69,7 @@ export interface ChatReport {
   long: {
     score: ChatScore;
     pace: ChatPace | null;
-    rows: (Pick<ChatRow, "id" | "title" | "state"> & { right: ChatShare; met: ChatShare })[];
+    rows: (Pick<ChatRow, "id" | "title" | "state"> & { right: Share; met: Share })[];
     missed: ChatMiss[];
     /** How often a chat was held anew because the person was not played properly. */
     recast: number;
@@ -82,12 +80,6 @@ export interface ChatReport {
   /** How many test chats there are of each kind. */
   there: { short: number; long: number };
 }
-
-/** An evaluation to choose from. */
-export type ChatEvaluationRef = Pick<
-  ChatEvaluation,
-  "id" | "name" | "createdAt" | "model" | "person" | "judge" | "revision" | "code"
-> & { finished: boolean; chats: { short: number; long: number } };
 
 export interface NamedChatRef extends ChatRef {
   title: string;
@@ -111,23 +103,9 @@ export type ChatContent =
   | { kind: "comparison"; comparison: ComparedChats }
   | { kind: "ranking"; ranking: ComparedMoreChats };
 
-/** What a report on some evaluations would say now. */
-export interface ChatPreview {
-  /** All evaluations with test chats, the newest first, with what each shares with all of `chosen`. */
-  evaluations: (ChatEvaluationRef & { shared: number })[];
-  /** Those that it is about. Empty: there is no evaluation yet. */
-  chosen: string[];
-  /** Null: nothing of them is there yet. */
-  content: ChatContent | null;
-  /** Any of them still goes on. */
-  running: boolean;
-  /** Reports on the same evaluations that were saved before, the newest first. */
-  saved: ReportRef[];
-}
+export type ChatPreview = Preview<ChatEvaluationRef, ChatContent>;
 
 const TITLES = new Map(TEST_CHATS.map(({ id, title }) => [id, title]));
-const LONG = TEST_CHATS.filter(isLong).map(({ id }) => id);
-export const isLongChat = (id: string) => LONG.includes(id);
 const titleOf = (id: string) => TITLES.get(id) ?? id;
 
 const reported = ({
@@ -149,22 +127,6 @@ const reported = ({
   },
 });
 
-/** All with test chats, the newest first. */
-export async function chatRefs(db: Query): Promise<ChatEvaluationRef[]> {
-  const { rows } = await db.query<ChatEvaluationRef>(
-    `SELECT e.id,e.name,e.created_at AS "createdAt",e.model,e.person,e.judge,e.revision,
-       ${CODE} AS code,c.finished,
-       jsonb_build_object('short',c.short,'long',c.long) AS chats
-     FROM evaluations e CROSS JOIN LATERAL (
-       SELECT bool_and(t.status IN ('done','failed')) AS finished,
-         count(DISTINCT t.test) FILTER (WHERE t.test=ANY($1)) AS long,
-         count(DISTINCT t.test) FILTER (WHERE NOT t.test=ANY($1)) AS short
-       FROM trials t WHERE t.evaluation_id=e.id) c
-     WHERE e.kind='chats' ORDER BY e.created_at DESC,e.id`,
-    [LONG],
-  );
-  return rows;
-}
 /** What did not hold, the same thing of one test chat together, the most frequent first. */
 function missesOf(trials: ChatTrial[]): ChatMiss[] {
   const said = trials.flatMap((trial) => itemsOf(trial).map((item) => ({ ...item, trial })));
@@ -218,7 +180,7 @@ function reportFrom(
   trials: ChatTrial[],
   judge: ChatJudgeTrust | null,
 ): ChatReport {
-  const { short, long } = partsOf(trials);
+  const [short, long] = [shortOnes(trials), longOnes(trials)];
   const rows = evaluation.rows.filter((row) => !row.long);
   const seen = ({ state }: ChatRow) =>
     state !== "skipped" && state !== "unknown" && state !== "open";
@@ -315,40 +277,30 @@ async function sharedWith(db: Query, ids: string[]): Promise<Map<string, number>
   return new Map(rows.map(({ id, tests }) => [id, tests]));
 }
 
-/**
- * What a report on these evaluations says now. The newest one of two is what somebody thinks of
- * changing to. Without any, it is about the newest one that is over.
- */
-export function previewChats(
+async function contentIn(
+  db: Query,
+  [one, other, ...more]: [Found, ...Found[]],
+): Promise<ChatContent> {
+  if (!other) {
+    const { evaluation, trials } = one;
+    const judge = await trustIn(db, evaluation, trials);
+    return { kind: "report", report: reportFrom(evaluation, trials, judge) };
+  }
+  return more.length
+    ? { kind: "ranking", ranking: rankingIn([one, other, ...more]) }
+    : { kind: "comparison", comparison: comparisonIn(one, other) };
+}
+
+/** What a report on these evaluations says now. */
+export const previewChats = (
   database: Database,
   { of, works }: { of: string[]; works: boolean },
-): Promise<ChatPreview> {
-  return database.read("evaluator", async (db) => {
-    const refs = (await hasTables(db)) ? await chatRefs(db) : [];
-    const newest = refs.find(({ finished }) => finished) ?? refs[0];
-    const ids = of.length ? of : newest ? [newest.id] : [];
-    const chosen = refs.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
-    if (chosen.length < ids.length)
-      throw new NotFound("One of these evaluations is not there. Somebody may have deleted it.");
-    const all: Found[] = [];
-    for (const id of chosen) all.push(await evaluationIn(db, { id, works }));
-    const common = chosen.length ? await sharedWith(db, chosen) : new Map<string, number>();
-    const [one, other] = all;
-    const contentOf = async (): Promise<ChatContent | null> => {
-      if (!one || all.some(({ trials }) => !trials.some(({ status }) => status === "done")))
-        return null;
-      if (all.length > 2) return { kind: "ranking", ranking: rankingIn(all) };
-      if (other) return { kind: "comparison", comparison: comparisonIn(one, other) };
-      const { evaluation, trials } = one;
-      const judge = await trustIn(db, evaluation, trials);
-      return { kind: "report", report: reportFrom(evaluation, trials, judge) };
-    };
-    return {
-      evaluations: refs.map((ref) => ({ ...ref, shared: common.get(ref.id) ?? 0 })),
-      chosen,
-      content: await contentOf(),
-      running: all.some(({ evaluation }) => evaluation.state === "running"),
-      saved: await reportsOn(db, chosen),
-    };
-  });
-}
+): Promise<ChatPreview> =>
+  database.read("evaluator", async (db) =>
+    previewOf(db, of, {
+      refs: (await hasTables(db)) ? await chatRefs(db) : [],
+      read: (id) => evaluationIn(db, { id, works }),
+      sharedWith: (ids) => sharedWith(db, ids),
+      contentOf: (chosen) => contentIn(db, chosen),
+    }),
+  );

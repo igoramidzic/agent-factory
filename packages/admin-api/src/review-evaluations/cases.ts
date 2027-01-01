@@ -10,9 +10,8 @@ import {
   type ReviewCase,
 } from "@af/review-cases";
 import type { Database } from "../database";
+import { grouped, sum, type Share } from "../evaluations/statistics";
 import { NotFound } from "../http";
-import type { Share } from "./results";
-import { grouped, sum } from "./score";
 import {
   contenderKey,
   trialRows,

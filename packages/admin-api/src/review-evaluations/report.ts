@@ -5,38 +5,29 @@
 
 import { CASE_GROUPS, reviewCases, type CaseGroup } from "@af/review-cases";
 import type { Database, Query } from "../database";
+import { previewOf, type Preview } from "../evaluations/preview";
+import { grouped, sum, type Share } from "../evaluations/statistics";
 import { feedback, type Feedback, type Tally } from "../findings";
-import { NotFound } from "../http";
-import { reportsOn, type ReportRef } from "../reports";
-import {
-  compare,
-  overlooked,
-  shared,
-  TARGETS,
-  usual,
-  USUAL_TARGETS,
-  wanted,
-  type Comparison,
-  type MissedBug,
-  type Targets,
-} from "./comparison";
+import { compare, overlooked, shared, type Comparison, type MissedBug } from "./comparison";
 import { evaluationIn, type Evaluation } from "./evaluations";
+import { AGREES, SAMPLED } from "./grading";
 import {
   changesOfInstructions,
-  evaluationRefs,
   knownVersions,
+  reviewerRefs,
   type EvaluationRef,
   type InstructionChange,
   type KnownVersion,
 } from "./instructions";
 import { judgedIn, knownIn, type JudgeResult } from "./judges";
 import { rank, type DividingBug, type Ranked, type Ranking } from "./ranking";
-import { resultIn, type ModelResult, type Share } from "./results";
-import { grouped, sum } from "./score";
-import { AGREES, SAMPLED } from "./standing";
+import { resultIn, type ModelResult } from "./results";
+import { targetsIn, type KeptTargets } from "./targets";
 import {
   trialRows,
   trialsWhere,
+  usual,
+  wanted,
   type Contender,
   type InstructionsFor,
   type Obstacle,
@@ -112,10 +103,7 @@ export interface Compared extends Omit<Comparison, "only"> {
   results: { base: ModelResult; next: ModelResult } | null;
   /** The gravest first. */
   only: { base: DescribedBug[]; next: DescribedBug[] };
-  targets: Targets & {
-    /** Nobody has changed them. */
-    usual: boolean;
-  };
+  targets: KeptTargets;
   /** What changed from `base` in what they were told. Null: the text of one of the two is lost. */
   changes: Record<InstructionsFor, InstructionChange[] | null>;
 }
@@ -135,42 +123,7 @@ export type ReviewContent =
 /** With the days by which people call the instructions, which are kept with a saved report. */
 export type ReviewReport = ReviewContent & { versions: KnownVersion[] };
 
-/** What a report on some evaluations would say now. */
-export interface ReviewPreview {
-  /** All evaluations of reviewers, the newest first, with what each shares with all of `chosen`. */
-  evaluations: (EvaluationRef & { shared: number })[];
-  /** Those that it is about. Empty: there is no evaluation yet. */
-  chosen: string[];
-  /** Null: nothing of them is there yet. */
-  content: ReviewReport | null;
-  /** Any of them still goes on. */
-  running: boolean;
-  /** Reports on the same evaluations that were saved before, the newest first. */
-  saved: ReportRef[];
-}
-
-async function targetsIn(db: Query): Promise<Compared["targets"]> {
-  const [row] = await trialRows<{ value: unknown }>(db, "SELECT value FROM targets");
-  // Those of another version of this app may lack one, or have one that is gone.
-  const { success, data } = TARGETS.safeParse(row?.value);
-  return success ? { ...data, usual: false } : { ...USUAL_TARGETS, usual: true };
-}
-
-/** Null goes back to the usual ones. */
-export const setTargets = (
-  database: Database,
-  targets: Targets | null,
-  by: string | null,
-): Promise<void> =>
-  database.change("reviews", async (db) => {
-    await db.query(
-      targets
-        ? `INSERT INTO targets(value,set_by) VALUES($1,$2)
-           ON CONFLICT (one) DO UPDATE SET value=$1,set_by=$2,set_at=now()`
-        : "DELETE FROM targets",
-      targets ? [JSON.stringify(targets), by] : [],
-    );
-  });
+export type ReviewPreview = Preview<EvaluationRef, ReviewReport>;
 
 const WEEKS = 12;
 const GRAVITY = ["high", "medium", "low"];
@@ -289,8 +242,6 @@ async function peopleSay(database: Database): Promise<Report["people"]> {
   return tally.findings ? { weeks: WEEKS, tally, objections } : null;
 }
 
-export const reviewers = async (db: Query) =>
-  (await evaluationRefs(db)).filter(({ kind }) => kind === "reviews");
 /** What a report on one evaluation is made of. Null: none of its reviews is there yet. */
 async function reportIn(
   db: Query,
@@ -380,44 +331,36 @@ async function sharedWith(db: Query, ids: string[]): Promise<Map<string, number>
   return new Map(rows.map(({ id, cases }) => [id, cases]));
 }
 
-/**
- * What a report on these evaluations says now. The newest one of two is what somebody thinks of
- * changing to. Without any, it is about the newest one that is over.
- */
+/** What people say of real requests is not among what the evaluations left. */
+type ReadContent =
+  { kind: "report"; report: Omit<Report, "people"> } | Exclude<ReviewContent, { kind: "report" }>;
+
+async function contentIn(
+  db: Query,
+  [one, other, ...more]: [Found, ...Found[]],
+): Promise<ReadContent | null> {
+  if (!other) {
+    const report = await reportIn(db, one);
+    return report && { kind: "report", report };
+  }
+  return more.length
+    ? { kind: "ranking", ranking: rankingIn([one, other, ...more]) }
+    : { kind: "comparison", comparison: await comparisonIn(db, one, other) };
+}
+
+/** What a report on these evaluations says now. */
 export async function previewReviews(
   database: Database,
   { of, works }: { of: string[]; works: boolean },
 ): Promise<ReviewPreview> {
-  const { content, ...preview } = await database.read("reviews", async (db) => {
-    const refs = await reviewers(db);
-    const newest = refs.find(({ finished }) => finished) ?? refs[0];
-    const ids = of.length ? of : newest ? [newest.id] : [];
-    const chosen = refs.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
-    if (chosen.length < ids.length)
-      throw new NotFound("One of these evaluations is not there. Somebody may have deleted it.");
-    const all: Found[] = [];
-    for (const id of chosen) all.push(await evaluationIn(db, { id, works }));
-    const common = await sharedWith(db, chosen);
-    const [one, other] = all;
-    const contentOf = async () => {
-      if (!one || all.some(({ trials }) => !trials.some(({ status }) => status === "done")))
-        return null;
-      if (!other) {
-        const report = await reportIn(db, one);
-        return report && { kind: "report" as const, report };
-      }
-      return all.length > 2
-        ? { kind: "ranking" as const, ranking: rankingIn(all) }
-        : { kind: "comparison" as const, comparison: await comparisonIn(db, one, other) };
-    };
-    return {
-      evaluations: refs.map((ref) => ({ ...ref, shared: common.get(ref.id) ?? 0 })),
-      chosen,
-      running: all.some(({ evaluation }) => evaluation.state === "running"),
-      saved: await reportsOn(db, chosen),
-      content: await contentOf(),
-    };
-  });
+  const { content, ...preview } = await database.read("reviews", async (db) =>
+    previewOf(db, of, {
+      refs: await reviewerRefs(db),
+      read: (id) => evaluationIn(db, { id, works }),
+      sharedWith: (ids) => sharedWith(db, ids),
+      contentOf: (chosen) => contentIn(db, chosen),
+    }),
+  );
   if (!content) return { ...preview, content };
   const versions = await knownVersions(database);
   return {

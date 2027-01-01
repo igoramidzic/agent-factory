@@ -8,7 +8,7 @@ import { changesOf, linesOf } from "@af/review-cases";
 import { diffWordsWithSpace } from "diff";
 import type { Database, Query } from "../database";
 import { NotFound } from "../http";
-import { grouped } from "./score";
+import { grouped } from "../evaluations/statistics";
 import {
   TOLD,
   trialRows,
@@ -287,9 +287,10 @@ export async function changesOfInstructions(
   return old && now ? withoutDiff(changesBetween(old, now)) : null;
 }
 
-/** Every evaluation, the newest first, for whoever chooses one of them. */
-export const evaluationRefs = (db: Query): Promise<EvaluationRef[]> =>
+/** Every evaluation of a reviewer, the newest first, for whoever chooses one of them. */
+export const reviewerRefs = (db: Query): Promise<EvaluationRef[]> =>
   trialRows<{ ref: EvaluationRef }>(
     db,
-    `SELECT ${REFERENCE} AS ref FROM evaluations e ORDER BY e.created_at DESC,e.id`,
+    `SELECT ${REFERENCE} AS ref FROM evaluations e WHERE e.kind='reviews'
+     ORDER BY e.created_at DESC,e.id`,
   ).then((rows) => rows.map(({ ref }) => refOf(ref)));

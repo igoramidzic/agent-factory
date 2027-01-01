@@ -27,7 +27,7 @@ import {
   settingsRow,
   SMALL,
   type TrialRow,
-} from "./trials";
+} from "./review-trials";
 
 async function setup(parts: Partial<AdminParts> = {}, tables = true) {
   const { admin, pools } = await adminWith(tables ? ["reviews"] : [], {

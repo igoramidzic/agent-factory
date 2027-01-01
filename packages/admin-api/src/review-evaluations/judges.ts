@@ -2,10 +2,9 @@
 
 import type { Tokens } from "../chats";
 import type { Query } from "../database";
-import { grouped, sum } from "./score";
-import type { Share } from "./results";
+import { grouped, sum, type Share } from "../evaluations/statistics";
+import { allTokens } from "../evaluations/tokens";
 import {
-  allTokens,
   contenderKey,
   statusesOf,
   VERDICT,

@@ -4,24 +4,29 @@
  * chance alone could have made the difference.
  */
 
-import { reviewCases } from "@af/review-cases";
-import { z } from "zod";
-import { ENOUGH, gapOf, grouped, leadOf, partsBy, sum, type Lead, type Part } from "./score";
-import { contenderKey, outcomeOf, type TestedBug, type Trial } from "./trials";
-
-/** What new instructions have to reach. All but `failed` go by those that they are compared with. */
-export const TARGETS = z.strictObject({
-  /** Of a hundred bugs, it may find so many fewer. */
-  bugs: z.number().min(0).max(100),
-  /** In ten reviews, it may raise so many more false alarms. */
-  falseAlarms: z.number().min(0).max(100),
-  /** Of a hundred reviews, so many may fail. */
-  failed: z.number().min(0).max(100),
-  /** It may use so many percent more tokens. Null: any number. */
-  tokens: z.number().min(0).max(1000).nullable(),
-});
-export type Targets = z.output<typeof TARGETS>;
-export const USUAL_TARGETS: Targets = { bugs: 0, falseAlarms: 0, failed: 2, tokens: 10 };
+import {
+  ENOUGH,
+  grouped,
+  inAll,
+  isComplete,
+  measured,
+  partsBy,
+  sum,
+  type Lead,
+  type Measured,
+  type Part,
+} from "../evaluations/statistics";
+import { leadOf } from "./score";
+import type { Targets } from "./targets";
+import {
+  contenderKey,
+  outcomeOf,
+  usual,
+  versionedCase,
+  wanted,
+  type TestedBug,
+  type Trial,
+} from "./trials";
 
 export const MEASURES = ["bugs", "falseAlarms", "failed", "tokens"] as const;
 export type Measure = (typeof MEASURES)[number];
@@ -32,14 +37,8 @@ export type CheckState = "met" | "close" | "missed";
  * One number of both: bugs found of a hundred, false alarms in ten reviews, reviews that failed of a
  * hundred, or tokens of one review.
  */
-export interface Check {
+export interface Check extends Measured {
   measure: Measure;
-  base: number;
-  next: number;
-  /** So far the two could be apart by chance alone. Null: they share too little to say. */
-  chance: number | null;
-  /** They are no further apart than that. */
-  tied: boolean;
   /** The worst that is still fine. Null: there is no target. */
   target: number | null;
   state: CheckState | null;
@@ -85,18 +84,6 @@ export interface Comparison {
   only: { base: MissedBug[]; next: MissedBug[] };
 }
 
-/** Reviews that say something about a model: they are over, and no test of size. */
-export const usual = (trials: Trial[]) =>
-  trials.filter(({ status, tested }) => status === "done" && tested?.size === null);
-
-/** Those that should have come to say something, whatever became of them. */
-export function wanted(trials: Trial[]): Trial[] {
-  const sizes = new Set(reviewCases().flatMap(({ id, size }) => (size === null ? [] : [id])));
-  return trials.filter(({ caseId, tested }) =>
-    tested ? tested.size === null : !sizes.has(caseId),
-  );
-}
-
 const PARTS: Record<Measure, { per: number; part: (trial: Trial) => Part }> = {
   bugs: {
     per: 100,
@@ -125,20 +112,9 @@ const SAME = 1e-9;
 /** `targets`: null where there is nothing to reach. */
 function checkOf(measure: Measure, next: Trial[], base: Trial[], targets: Targets | null): Check {
   const { per, part } = PARTS[measure];
-  const [mine, theirs] = [partsBy(next, part), partsBy(base, part)];
-  const valueOf = (parts: Map<string, Part>) => {
-    const all = sum([...parts.values()].map(({ all }) => all));
-    return all ? (per * sum([...parts.values()].map(({ won }) => won))) / all : 0;
-  };
-  const [value, before] = [valueOf(mine), valueOf(theirs)];
-  const gap = gapOf(mine, theirs);
-  const check = {
-    measure,
-    base: before,
-    next: value,
-    chance: gap && per * gap.chance,
-    tied: !gap || gap.tied,
-  };
+  const partsOf = (trials: Trial[]) => partsBy(trials, ({ caseId }) => caseId, part);
+  const check = { measure, ...measured(per, { next: partsOf(next), base: partsOf(base) }) };
+  const { next: value, base: before, chance } = check;
   if (!targets || (measure === "tokens" && targets.tokens === null))
     return { ...check, target: null, state: null };
   if (measure === "failed") {
@@ -158,7 +134,7 @@ function checkOf(measure: Measure, next: Trial[], base: Trial[], targets: Target
     tokens: before * (1 + (targets.tokens ?? 0) / 100),
   }[measure];
   const worse = measure === "bugs" ? target - value : value - target;
-  const state = worse <= SAME ? "met" : gap && worse <= per * gap.chance ? "close" : "missed";
+  const state = worse <= SAME ? "met" : chance !== null && worse <= chance ? "close" : "missed";
   return { ...check, target, state };
 }
 
@@ -173,14 +149,11 @@ export const overlooked = (trials: Trial[]): MissedBug[] =>
   );
 
 /** The reviews of each on the pull requests that all of them have, and that were the same in all. */
-export function shared(sides: Trial[][]): Trial[][] {
-  const nameOf = ({ caseId, tested }: Trial) => `${caseId} ${tested!.version}`;
-  const over = sides.map((trials) =>
-    trials.filter(({ status, tested }) => status === "done" && tested),
+export const shared = (sides: Trial[][]): Trial[][] =>
+  inAll(
+    sides.map((trials) => trials.filter(({ status, tested }) => status === "done" && tested)),
+    versionedCase,
   );
-  const names = over.map((trials) => new Set(trials.map(nameOf)));
-  return over.map((trials) => trials.filter((one) => names.every((has) => has.has(nameOf(one)))));
-}
 
 const versions = (trials: Trial[], whose: "reviewer" | "judge") =>
   new Set(trials.flatMap((trial) => trial[whose] ?? []));
@@ -190,8 +163,6 @@ const isSame = (one: Set<string>, other: Set<string>) =>
   !other.size ||
   (one.size === other.size && [...one].every((version) => other.has(version)));
 
-/** Of the reviews that both should have, so many need a result. The rest could be the hard ones. */
-const NEARLY_ALL = 0.9;
 /**
  * With fewer tries, finding a bug every time and never are often the same. Among as many bugs as there
  * are here, some would come out like this between two versions that do not differ at all.
@@ -241,11 +212,7 @@ export function compare({
   const about = sameModel ? (sameWords ? "nothing" : "instructions") : sameWords ? "model" : "both";
   const sameJudge = next[0]?.judgeModel === base[0]?.judgeModel && isSame(graded, judged);
 
-  const has = [next, base].map((trials) => new Set(trials.map(({ caseId }) => caseId)));
-  const complete = [next, base].every((trials) => {
-    const due = wanted(trials).filter(({ caseId }) => has.every((ids) => ids.has(caseId)));
-    return due.filter(({ status }) => status === "done").length >= NEARLY_ALL * due.length;
-  });
+  const complete = isComplete([wanted(next), wanted(base)], ({ caseId }) => caseId);
   const unknown = !finished
     ? "running"
     : told.size > 1 || before.size > 1 || graded.size > 1 || judged.size > 1

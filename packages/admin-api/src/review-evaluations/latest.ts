@@ -5,19 +5,17 @@
 
 import { reviewCases } from "@af/review-cases";
 import type { Database, Query } from "../database";
-import { reportWith, type ReportRef } from "../reports";
+import { reportWith, type ReportRef } from "../evaluations/reports";
+import type { LatestState } from "../evaluations/state";
+import type { Share } from "../evaluations/statistics";
 import { evaluationIn } from "./evaluations";
-import { changesOfInstructions, type EvaluationRef, type InstructionChange } from "./instructions";
-import { reviewers } from "./report";
-import type { Share } from "./results";
+import {
+  changesOfInstructions,
+  reviewerRefs,
+  type EvaluationRef,
+  type InstructionChange,
+} from "./instructions";
 import { contenderKey, trialRows, type Contender } from "./trials";
-
-/**
- * `unknown`: nobody can say what is used now. `changed`: no evaluation tried it. `running`: one does.
- * `stopped`: one began to and was stopped. `evaluated`: one has, and no report was saved. `reported`:
- * there is a report on it.
- */
-export type LatestState = "unknown" | "changed" | "running" | "stopped" | "evaluated" | "reported";
 
 export interface LatestReviews {
   state: LatestState;
@@ -69,7 +67,7 @@ export const latestReviews = (
     if (!instructions) return { ...answer, state: "unknown" };
     const inUse = { ...settings, instructions };
 
-    const refs = await reviewers(db);
+    const refs = await reviewerRefs(db);
     /** One during which they changed says nothing about either. */
     const tells = ({ instructions: { reviewer } }: EvaluationRef) =>
       reviewer.length === 1 ? reviewer[0] : null;

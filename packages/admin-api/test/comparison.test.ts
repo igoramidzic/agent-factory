@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { compare, USUAL_TARGETS, type Check, type Targets } from "../src/evaluations/comparison";
-import type { Contender, Trial } from "../src/evaluations/trials";
+import { compare, type Check } from "../src/review-evaluations/comparison";
+import { USUAL_TARGETS, type Targets } from "../src/review-evaluations/targets";
+import type { Contender, Trial } from "../src/review-evaluations/trials";
 import { bug, trial, type Short } from "./in-memory";
 
 const TWO: Contender = { model: "anthropic:claude-two", effort: "low" };

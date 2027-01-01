@@ -7,13 +7,17 @@
  */
 
 import { QUALITIES, type Quality } from "@af/chat-cases";
-import { grouped, partsBy, rangeOf, sum, type Part, type Score } from "../evaluations/score";
+import {
+  grouped,
+  partsBy,
+  rangeOf,
+  sum,
+  type Part,
+  type Parts,
+  type Score,
+  type Share,
+} from "../evaluations/statistics";
 import { verdictOf, type ChatTrial, type ChatVerdict } from "./trials";
-
-export interface ChatShare {
-  count: number;
-  of: number;
-}
 
 /** One thing that had to hold in a long chat. */
 export interface ChatItem {
@@ -26,7 +30,7 @@ export interface ChatItem {
   because: string | null;
 }
 
-export interface QualityScore extends ChatShare {
+export interface QualityScore extends Share {
   quality: Quality;
   name: string;
   /** So many more wait for a person. */
@@ -37,11 +41,11 @@ export interface ChatScore {
   /** Chats done right, of a hundred. */
   right: Score;
   /** Tries that were done right. */
-  tries: ChatShare;
+  tries: Share;
   /** Test chats that were done right each time, of those that were held more than once. */
-  steady: ChatShare | null;
+  steady: Share | null;
   /** All that had to hold, in all chats together. */
-  met: ChatShare;
+  met: Share;
   qualities: QualityScore[];
   unclear: number;
 }
@@ -72,19 +76,19 @@ export const isRight = (trial: ChatTrial): boolean =>
     : trial.result !== "error" && itemsOf(trial).every(({ verdict }) => verdict !== "missed");
 
 const done = (trials: ChatTrial[]) => trials.filter(({ status }) => status === "done");
-const byTest = (trials: ChatTrial[]) =>
-  done(trials).map((trial) => ({ ...trial, caseId: trial.test }));
 
-/** What each test chat adds to the share that is done right. */
-export const rightParts = (trials: ChatTrial[]): Map<string, Part> =>
-  partsBy(byTest(trials), (trial) => ({ won: isRight(trial) ? 1 : 0, all: 1 }));
+/** What each test chat that is over adds to a number. */
+export const partsOfChats = (trials: ChatTrial[], part: (trial: ChatTrial) => Part): Parts =>
+  partsBy(done(trials), ({ test }) => test, part);
 
-/** The same for all that had to hold. A chat that broke off has nothing that could. */
-export const metParts = (trials: ChatTrial[]): Map<string, Part> =>
-  partsBy(byTest(trials), (trial) => {
-    const items = itemsOf(trial).filter(({ verdict }) => verdict !== "unclear");
-    return { won: items.filter(({ verdict }) => verdict === "met").length, all: items.length };
-  });
+/** To the share that is done right. */
+export const rightPart = (trial: ChatTrial): Part => ({ won: isRight(trial) ? 1 : 0, all: 1 });
+
+/** To that of all that had to hold. A chat that broke off has nothing that could. */
+export function metPart(trial: ChatTrial): Part {
+  const items = itemsOf(trial).filter(({ verdict }) => verdict !== "unclear");
+  return { won: items.filter(({ verdict }) => verdict === "met").length, all: items.length };
+}
 
 /** Null: none of the long chats is over. */
 export function chatScoreOf(trials: ChatTrial[]): ChatScore | null {
@@ -99,7 +103,7 @@ export function chatScoreOf(trials: ChatTrial[]): ChatScore | null {
   const { unclear, ...met } = shareOf(items);
   const again = [...grouped(over, ({ test }) => test).values()].filter(({ length }) => length > 1);
   return {
-    right: rangeOf([...rightParts(over).values()]),
+    right: rangeOf(partsOfChats(over, rightPart)),
     tries: { count: over.filter(isRight).length, of: over.length },
     steady: again.length
       ? { count: again.filter((tries) => tries.every(isRight)).length, of: again.length }

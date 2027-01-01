@@ -1,6 +1,6 @@
 /** Trials without a database, for what is worked out from them. */
 
-import type { TestedBug, Trial } from "../src/evaluations/trials";
+import type { TestedBug, Trial } from "../src/review-evaluations/trials";
 
 const NO_TOKENS = { input: 0, cached: 0, output: 0 };
 export const bug = (id: string, more: Partial<TestedBug> = {}): TestedBug => ({

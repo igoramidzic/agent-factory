@@ -1,11 +1,12 @@
-/** Evaluations with the reviewer: how each is doing and what came out, and how to start one. */
+/** Evaluations with the reviewer: how each is doing and what came out. */
 
-import { EFFORTS } from "@af/core";
-import { reviewCases, type ReviewCase } from "@af/review-cases";
-import { z } from "zod";
+import { reviewCases } from "@af/review-cases";
 import type { Tokens } from "../chats";
 import type { Database, Query } from "../database";
-import { NotFound, Refused } from "../http";
+import { asItIs, GONE, type EvaluationState, type StopReason } from "../evaluations/state";
+import { grouped, type Share } from "../evaluations/statistics";
+import { allTokens } from "../evaluations/tokens";
+import { NotFound } from "../http";
 import {
   agreedIn,
   judgedIn,
@@ -14,16 +15,14 @@ import {
   type JudgeResult,
   type Misjudged,
 } from "./judges";
-import { usual } from "./comparison";
-import { median, resultIn, type Handled, type ModelResult, type Share } from "./results";
-import { grouped } from "./score";
+import { median, resultIn, type Handled, type ModelResult } from "./results";
 import {
-  allTokens,
   hasTrials,
   TOLD,
   trialRows,
   trialsWhere,
   TRIAL_STATUS,
+  usual,
   type Contender,
   type EvaluationKind,
   type InstructionsFor,
@@ -34,18 +33,6 @@ import {
   type TrialStatus,
   type Verdict,
 } from "./trials";
-
-/**
- * `running`: trials run or wait for a place. `stopped`: some are left that nobody runs. `finished`:
- * none is left.
- */
-export type EvaluationState = "running" | "stopped" | "finished";
-/**
- * Why no trial of it starts any more. `person`: somebody stopped it. `tokens`: it has used as many as
- * it may. `limit`: the account of a provider has used up what it may. `key`: a provider does not let
- * this account in. `closed`: the admin app on the machine that ran it has ended.
- */
-export type StopReason = "person" | "tokens" | "limit" | "key" | "closed";
 
 /** One model, which reviews or is tried as a judge. */
 export interface Evaluation extends Contender {
@@ -139,22 +126,15 @@ const EVALUATION = `e.id,e.name,e.kind,e.model,e.effort,e.judge,e.started_by AS 
   CASE WHEN c.trials->>'waiting'='0' AND c.trials->>'running'='0' THEN 'finished'
     WHEN e.stopped_at IS NOT NULL AND c.trials->>'running'='0' THEN 'stopped'
     ELSE 'running' END AS state,e.stopped_because AS stopped`;
+/** All tokens of some trials, with those of the judge and of tries that came to nothing. */
+export const USED = `coalesce(sum(t.input_tokens+t.output_tokens+t.judge_input_tokens
+  +t.judge_output_tokens+t.lost_tokens),0)::float8`;
 const EVALUATIONS = `evaluations e CROSS JOIN LATERAL (
   SELECT jsonb_build_object(${(["waiting", "running", "done", "failed"] as const)
     .map((status) => `'${status}',count(*) FILTER (WHERE ${TRIAL_STATUS}='${status}')`)
     .join(",")}) AS trials,max(t.finished_at) AS "lastAt",
-    ${TOLD} AS instructions,
-    coalesce(sum(t.input_tokens+t.output_tokens+t.judge_input_tokens+t.judge_output_tokens
-      +t.lost_tokens),0)::float8 AS used
+    ${TOLD} AS instructions,${USED} AS used
   FROM trials t WHERE t.evaluation_id=e.id) c`;
-
-const casesById = () => new Map(reviewCases().map((test) => [test.id, test]));
-
-/** Without anybody who runs trials, one that has some left does not go on, whatever its row says. */
-const asItIs = <T extends Evaluation>(evaluation: T, works: boolean): T =>
-  works || evaluation.state !== "running"
-    ? evaluation
-    : { ...evaluation, state: "stopped", stopped: evaluation.stopped ?? "closed" };
 
 /** Those that go on or wait for their turn, apart from the others, which come in pages. */
 export interface EvaluationList {
@@ -238,7 +218,7 @@ async function summed(db: Query, evaluations: Evaluation[]): Promise<EvaluationR
 
 /** The cases of some trials. What a trial says of its case goes before how it is now. */
 function casesOf(trials: Trial[]): EvaluationCase[] {
-  const now = casesById();
+  const now = new Map(reviewCases().map((test) => [test.id, test]));
   return [...grouped(trials, ({ caseId }) => caseId)]
     .map(([id, tries]) => {
       const tested = tries.find((trial) => trial.tested)?.tested;
@@ -274,8 +254,6 @@ function soughtIn(trials: Trial[]): SoughtBug[] {
     tries: mine.map(({ look }) => look).sort((a, b) => a.repeat - b.repeat),
   }));
 }
-
-const GONE = "There is no such evaluation. Somebody may have deleted it.";
 
 /** An evaluation as it is now, with its trials. */
 export async function evaluationIn(
@@ -326,126 +304,3 @@ export async function describeEvaluation(
     };
   });
 }
-
-const tokenLimit = z.int().min(1).max(1e12).nullable();
-export const NEW_EVALUATION = z.strictObject({
-  name: z.string().trim().max(120),
-  kind: z.enum(EVALUATION_KINDS),
-  model: z.string().min(1).max(200),
-  /** Null for a judge, which always thinks as much. */
-  effort: z.enum(EFFORTS).nullable(),
-  /** Null when the model is tried as a judge itself. */
-  judge: z.string().min(1).max(200).nullable(),
-  cases: z.array(z.string().min(1).max(200)).min(1).max(500),
-  repeats: z.int().min(1).max(5),
-  tokenLimit,
-});
-export type NewEvaluation = z.output<typeof NEW_EVALUATION>;
-export const CONTINUED = z.strictObject({ tokenLimit });
-
-/** The most trials of one evaluation. */
-export const MOST_TRIALS = 2000;
-
-/**
- * Adds an evaluation with all its trials. The model gets each case once before it gets one again, and
- * the cases come in an order by chance. So what is there says something at any time.
- */
-export async function createEvaluation(
-  database: Database,
-  { name, kind, model, effort, judge, cases, repeats, tokenLimit }: NewEvaluation,
-  { by, available, works }: { by: string | null; available: string[]; works: boolean },
-): Promise<{ id: string }> {
-  const judging = kind === "judges";
-  const known = casesById();
-  const tests = [...new Set(cases)].map((id) => known.get(id));
-  if (tests.includes(undefined) || (judging && !tests.every(canJudge)))
-    throw new Refused("One of these pull requests is not there any more. Open the form again.");
-  for (const name of [model, ...(judging || !judge ? [] : [judge])])
-    if (!available.includes(name)) throw new Refused(`${name} is not one of the models here.`);
-  if (!judging && !judge) throw new Refused("Choose a model that grades.");
-  const count = tests.length * repeats;
-  if (count > MOST_TRIALS)
-    throw new Refused(`These are ${count} trials. One evaluation can have ${MOST_TRIALS}.`);
-  return database.change("reviews", async (db) => {
-    if (!works) await leave(db);
-    const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO evaluations(name,kind,model,effort,judge,started_by,token_limit)
-       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [name, kind, model, judging ? null : effort, judging ? null : judge, by, tokenLimit],
-    );
-    const { id } = rows[0]!;
-    await db.query(
-      `INSERT INTO trials(evaluation_id,position,model,effort,case_id,repeat)
-       SELECT e.id,row_number() OVER (ORDER BY r,md5(concat(e.id,r,c.id)))-1,e.model,e.effort,c.id,r
-       FROM evaluations e,unnest($2::text[]) AS c(id),generate_series(1,$3::int) AS r WHERE e.id=$1`,
-      [id, tests.map((test) => test!.id), repeats],
-    );
-    return { id };
-  });
-}
-
-/** Whether findings on it have a grade that can be compared with what a judge says. */
-const canJudge = (test: ReviewCase | undefined): boolean =>
-  test?.size === null && test.labelled.length > 0;
-
-/**
- * What was left when the last one who ran trials went away waits until somebody lets it go on. It
- * would otherwise go first, and use tokens that nobody expects any more.
- */
-const leave = (db: Query) =>
-  db.query(
-    `UPDATE evaluations e SET stopped_at=now(),stopped_because='closed' WHERE stopped_at IS NULL
-       AND EXISTS (SELECT FROM trials t WHERE t.evaluation_id=e.id AND t.status IN ('queued','running'))`,
-  );
-
-/** Its state, for whoever is about to change it. */
-async function held(db: Query, id: string) {
-  await db.query("SELECT FROM evaluations WHERE id=$1 FOR UPDATE", [id]);
-  const { rows } = await db.query<Evaluation>(
-    `SELECT ${EVALUATION} FROM ${EVALUATIONS} WHERE e.id=$1`,
-    [id],
-  );
-  if (!rows[0]) throw new NotFound(GONE);
-  return rows[0];
-}
-
-/** Starts no more of its trials. Those that run end within half a minute, and wait again. */
-export const stopEvaluation = (database: Database, id: string): Promise<void> =>
-  database.change("reviews", async (db) => {
-    const { state } = await held(db, id);
-    if (state === "finished") throw new Refused("It has finished in the meantime.");
-    await db.query(
-      `UPDATE evaluations SET stopped_because='person',stopped_at=coalesce(stopped_at,now())
-       WHERE id=$1`,
-      [id],
-    );
-  });
-
-/** Runs what is left of it, and once more what failed. */
-export const continueEvaluation = (
-  database: Database,
-  id: string,
-  { tokenLimit, works }: z.output<typeof CONTINUED> & { works: boolean },
-): Promise<void> =>
-  database.change("reviews", async (db) => {
-    if (!works) await leave(db);
-    const { trials, used } = await held(db, id);
-    if (!trials.waiting && !trials.failed) throw new Refused("Nothing of it is left to run.");
-    if (tokenLimit !== null && tokenLimit <= used)
-      throw new Refused("It has used more tokens than that already.");
-    await db.query(
-      `UPDATE evaluations SET stopped_because=NULL,stopped_at=NULL,token_limit=$2 WHERE id=$1`,
-      [id, tokenLimit],
-    );
-    await db.query(
-      `UPDATE trials SET status='queued',attempts=0,reason=NULL,due_at=now(),finished_at=NULL
-       WHERE evaluation_id=$1 AND status IN ('queued','failed')`,
-      [id],
-    );
-  });
-
-export const deleteEvaluation = (database: Database, id: string): Promise<void> =>
-  database.change("reviews", async (db) => {
-    await held(db, id);
-    await db.query("DELETE FROM evaluations WHERE id=$1", [id]);
-  });

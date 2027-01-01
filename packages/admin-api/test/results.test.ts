@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { handles, resultsOf, type SizeResult } from "../src/evaluations/results";
-import type { Trial } from "../src/evaluations/trials";
+import { handles, resultsOf, type SizeResult } from "../src/review-evaluations/results";
+import type { Trial } from "../src/review-evaluations/trials";
 import { bug, trial, type Short } from "./in-memory";
 
 const one = (trials: Trial[]) => resultsOf(trials)[0]!;
