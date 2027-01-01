@@ -21,7 +21,7 @@ import {
   SECOND,
   tally,
 } from "./answers";
-import { setup, versions } from "./evaluation-answers";
+import { setup, versions } from "./review-answers";
 import { lastDay, open, rowOf, said, section, where } from "./open";
 
 const in30s = () => new Date(Date.now() + 30 * SECOND).toISOString();

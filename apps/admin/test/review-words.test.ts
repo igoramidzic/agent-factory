@@ -23,7 +23,7 @@ import {
   zoomed,
 } from "../src/web/lib/scale";
 import { limitOf, limitText } from "../src/web/pages/review-evaluations/limit-input";
-import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./evaluation-answers";
+import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./review-answers";
 
 const high = { ...OPUS, effort: "high" as const };
 

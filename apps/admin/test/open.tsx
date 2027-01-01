@@ -6,7 +6,7 @@ import { App } from "../src/web/app";
 import { resetFolds } from "../src/web/lib/folds";
 import * as answers from "./answers";
 import { latestChats } from "./chat-answers";
-import { latestReviews } from "./evaluation-answers";
+import { latestReviews } from "./review-answers";
 
 // jsdom has no layout and no pointer capture. The controls of Radix ask for both.
 beforeEach(() => {

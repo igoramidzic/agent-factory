@@ -17,7 +17,7 @@ import {
   SONNET,
   time,
   versions,
-} from "./evaluation-answers";
+} from "./review-answers";
 
 type Data = Json<Report>;
 

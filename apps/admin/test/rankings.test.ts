@@ -18,7 +18,7 @@ import {
   size,
   SONNET,
   versions,
-} from "./evaluation-answers";
+} from "./review-answers";
 
 const nameOf = versionNames(versions);
 const plain = (text: string) => text.replaceAll("\u00a0", " ");

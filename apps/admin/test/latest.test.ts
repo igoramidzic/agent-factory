@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chatStatusOf, reviewStatusOf } from "../src/web/lib/evaluations/latest";
 import { ago, HOUR } from "./answers";
 import { chatRef, latestChats, savedChatReport } from "./chat-answers";
-import { evaluationRef, latestReviews, OPUS } from "./evaluation-answers";
+import { evaluationRef, latestReviews, OPUS } from "./review-answers";
 
 const plain = (text: string) => text.replaceAll("\u00a0", " ");
 

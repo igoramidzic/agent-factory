@@ -15,7 +15,7 @@ import {
   shop,
 } from "./answers";
 import { chatRef, latestChats } from "./chat-answers";
-import { latestReviews } from "./evaluation-answers";
+import { latestReviews } from "./review-answers";
 import { Failure, open, said, section, silence, where } from "./open";
 
 const things = () => section(/^(One thing|\d+ things) needs? a look$/).getAllByRole("link");
