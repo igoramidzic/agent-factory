@@ -1,7 +1,7 @@
 import type { ChatEvaluationKind, ChatSetup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { CostOf } from "@/components/cost";
-import { StartBox, StartLine } from "@/components/start-box";
+import { CostOf } from "@/components/evaluations/cost";
+import { StartBox, StartLine } from "@/components/evaluations/start-box";
 import type { Json } from "@/lib/api";
 import { chatsOf } from "@/lib/chat-evaluations/names";
 import { chatEstimate, costParts, usedBy } from "@/lib/chat-evaluations/use";

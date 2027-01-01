@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ScaleIcon, SquareIcon } from "lucide-react";
 import type { ChatEvaluationRow, ChatRunner } from "@af/admin-api";
-import { RunnerPanel } from "@/components/evaluation-bits";
+import { RunnerPanel } from "@/components/evaluations/runner-panel";
 import { Refusal } from "@/components/refusal";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";

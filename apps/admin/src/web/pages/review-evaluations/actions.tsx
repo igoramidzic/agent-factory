@@ -3,7 +3,6 @@ import { CopyPlusIcon, PlayIcon, SquareIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { EvaluationDetail } from "@af/admin-api";
-import { LimitInput, limitOf, limitText } from "@/components/limit-input";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +17,7 @@ import {
 import { post, type Json } from "@/lib/api";
 import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
+import { LimitInput, limitOf, limitText } from "./limit-input";
 
 type Detail = Json<EvaluationDetail>;
 

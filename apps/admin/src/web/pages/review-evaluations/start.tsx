@@ -1,13 +1,14 @@
 import type { Contender, Setup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { Cost } from "@/components/cost";
-import { InstructionsLink, useRunner } from "@/components/evaluation-bits";
-import { StartBox, StartLine } from "@/components/start-box";
+import { Cost } from "@/components/evaluations/cost";
+import { StartBox, StartLine } from "@/components/evaluations/start-box";
 import type { Json } from "@/lib/api";
 import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
 import { estimate } from "@/lib/review-evaluations/estimate";
 import { calledAlone } from "@/lib/review-evaluations/names";
 import { allOf } from "@/lib/review-evaluations/results";
+import { useRunner } from "./frame";
+import { InstructionsLink } from "./names";
 
 /** What is chosen in the form. */
 export interface Chosen {

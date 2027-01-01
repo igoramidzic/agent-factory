@@ -1,11 +1,11 @@
 import type { Contender, ModelResult, TimeResult } from "@af/admin-api";
-import { ContenderName } from "@/components/evaluation-bits";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
 import { capital, count, formatDuration } from "@/lib/format";
 import { contenderKey } from "@/lib/review-evaluations/names";
 import { linesIn, timedIn } from "@/lib/review-evaluations/results";
+import { ContenderName } from "./names";
 
 const lasted = (seconds: number) => formatDuration(1000 * seconds);
 

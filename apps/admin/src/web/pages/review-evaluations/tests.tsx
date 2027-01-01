@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { TestCase } from "@af/admin-api";
 import { ROW_LINK } from "@/components/code";
-import { formatRate, ShareOf } from "@/components/evaluation-bits";
+import { ShareOf } from "@/components/evaluations/numbers";
 import { Choice, FilterRow, optionsOf, Pick } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel, Section } from "@/components/page";
@@ -13,6 +13,7 @@ import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { CASE_GROUPS } from "@/lib/review-evaluations/words";
 import { cn, grouped } from "@/lib/utils";
+import { formatRate } from "./score";
 
 type Test = Json<TestCase>;
 

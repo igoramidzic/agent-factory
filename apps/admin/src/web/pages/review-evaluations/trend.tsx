@@ -3,7 +3,6 @@ import { modelName } from "@af/core/model-name";
 import { Link } from "react-router";
 import { ChartPanel } from "@/components/chart-panel";
 import { LINK } from "@/components/code";
-import { ContenderName } from "@/components/evaluation-bits";
 import { Plot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
@@ -13,6 +12,7 @@ import { contenderKey, namesOf } from "@/lib/review-evaluations/names";
 import { differenceOf, runsOf, tokensOf } from "@/lib/review-evaluations/results";
 import { inOrder, zoomed } from "@/lib/scale";
 import { cn, grouped } from "@/lib/utils";
+import { ContenderName } from "./names";
 
 type Past = Json<PastScore>;
 

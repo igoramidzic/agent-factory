@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import type { TrialDetail } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { Model } from "@/components/chat-bits";
-import { ContenderName, InstructionsLink, Promised, ShareOf } from "@/components/evaluation-bits";
+import { ShareOf } from "@/components/evaluations/numbers";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
@@ -18,6 +18,8 @@ import { count, formatDuration, formatNumber, formatShare, shortName } from "@/l
 import { to } from "@/lib/links";
 import { reasonWords, trialWord } from "@/lib/review-evaluations/words";
 import { GradedFindingCard } from "./finding";
+import { Promised } from "./frame";
+import { ContenderName, InstructionsLink } from "./names";
 
 type Detail = Json<TrialDetail>;
 

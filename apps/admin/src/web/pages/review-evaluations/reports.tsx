@@ -1,14 +1,14 @@
 /** The reports on evaluations of auto review. */
 
 import type { EvaluationRef, ReviewReport } from "@af/admin-api";
-import { LatestPanel, useReviewStatus } from "@/components/latest";
+import { LatestPanel, useReviewStatus } from "@/components/evaluations/latest";
 import {
   NewReportPage,
   ReportPage,
   ReportsPage,
   type Evaluator,
   type SubjectChoice,
-} from "@/components/reports";
+} from "@/components/evaluations/reports";
 import type { Json } from "@/lib/api";
 import { reviewReportOf } from "@/lib/evaluations/reports";
 import { to } from "@/lib/links";

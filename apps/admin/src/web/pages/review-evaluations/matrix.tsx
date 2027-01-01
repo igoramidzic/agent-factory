@@ -9,7 +9,7 @@ import {
 import { Link } from "react-router";
 import type { EvaluationCase, TrialCell } from "@af/admin-api";
 import { LINK } from "@/components/code";
-import { shadeOf } from "@/components/evaluation-bits";
+import { shadeOf } from "@/components/evaluations/numbers";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";

@@ -3,14 +3,7 @@ import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import type { EvaluationDetail, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { Cost } from "@/components/cost";
-import {
-  InstructionsLink,
-  KindLabel,
-  Progress,
-  RunnerNotice,
-  ScorePanel,
-} from "@/components/evaluation-bits";
+import { Cost } from "@/components/evaluations/cost";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
@@ -28,10 +21,13 @@ import { Continue, EvaluationActions } from "./actions";
 import { ByGroup } from "./by-group";
 import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
+import { KindLabel, Progress, RunnerNotice } from "./frame";
 import { JudgeNumbers, MistakeKinds } from "./judges";
 import { Matrix } from "./matrix";
+import { InstructionsLink } from "./names";
 import { Gradings, Results } from "./results";
 import { ReviewTimes } from "./review-times";
+import { ScorePanel } from "./score";
 
 type Detail = Json<EvaluationDetail>;
 

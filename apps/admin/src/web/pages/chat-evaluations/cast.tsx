@@ -1,6 +1,6 @@
 import { BotIcon, ScaleIcon, UserIcon, type LucideIcon } from "lucide-react";
 import { Model } from "@/components/chat-bits";
-import { CostOf } from "@/components/cost";
+import { CostOf } from "@/components/evaluations/cost";
 import { Panel } from "@/components/page";
 import {
   doingOf,

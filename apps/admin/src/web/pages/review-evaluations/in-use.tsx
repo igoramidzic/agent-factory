@@ -1,7 +1,6 @@
 import { Link } from "react-router";
 import type { Setup } from "@af/admin-api";
 import { TEXT_LINK } from "@/components/code";
-import { ContenderName, InstructionsLink } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
@@ -9,6 +8,7 @@ import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 import { UNTRIED } from "@/lib/review-evaluations/words";
+import { ContenderName, InstructionsLink } from "./names";
 
 /** What reviews real requests now, and whether an evaluation has tried just that. */
 export function InUse() {

@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { ChatTrialDetail } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { CostOf } from "@/components/cost";
+import { CostOf } from "@/components/evaluations/cost";
 import { Fact, Facts } from "@/components/facts";
 import { LinkTabs } from "@/components/link-tabs";
 import { Loaded } from "@/components/loaded";

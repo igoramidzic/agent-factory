@@ -2,7 +2,6 @@ import { useId } from "react";
 import type { ModelResult } from "@af/admin-api";
 import { ShareBar } from "@/components/bars";
 import { ChartPanel } from "@/components/chart-panel";
-import { ContenderName } from "@/components/evaluation-bits";
 import { Plot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
@@ -10,6 +9,7 @@ import { formatDuration, formatNumber, formatShort } from "@/lib/format";
 import { contenderKey, namesOf } from "@/lib/review-evaluations/names";
 import { tokensOf } from "@/lib/review-evaluations/results";
 import { fromZero, scores } from "@/lib/scale";
+import { ContenderName } from "./names";
 
 /** With more models than this, a dot for each shows better which of them stand out. */
 const FEW = 4;

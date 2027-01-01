@@ -1,6 +1,6 @@
 import type { ChatJudge, ChatJudgeResult } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
-import { ShareOf } from "@/components/evaluation-bits";
+import { ShareOf } from "@/components/evaluations/numbers";
 import { Panel, Section } from "@/components/page";
 import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";

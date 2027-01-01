@@ -1,6 +1,6 @@
 import { useParams } from "react-router";
 import type { ChatEvaluationDetail, ChatRow } from "@af/admin-api";
-import { RangePanel } from "@/components/evaluation-bits";
+import { RangePanel } from "@/components/evaluations/numbers";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ModelResult } from "@af/admin-api";
-import { ContenderName, shadeOf } from "@/components/evaluation-bits";
+import { shadeOf } from "@/components/evaluations/numbers";
 import { Segments } from "@/components/filters";
 import { Panel, Section } from "@/components/page";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
@@ -9,6 +9,7 @@ import { formatShare } from "@/lib/format";
 import { contenderKey } from "@/lib/review-evaluations/names";
 import { BUG_GROUPS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
+import { ContenderName } from "./names";
 
 type Group = keyof typeof BUG_GROUPS;
 const GROUPS = Object.keys(BUG_GROUPS) as Group[];

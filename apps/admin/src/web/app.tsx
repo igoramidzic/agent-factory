@@ -3,16 +3,12 @@ import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from "react-router";
 import { TEXT_LINK } from "@/components/code";
 import { Shell } from "@/components/layout/shell";
-import { Page, Intro } from "@/components/page";
+import { Intro, Page } from "@/components/page";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isSignedOut, isSilence } from "@/lib/api";
 import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { to } from "@/lib/links";
-import { ActivityPage } from "@/pages/chats/activity";
-import { ChatFailuresPage } from "@/pages/chats/failures";
-import { ChatsOverviewPage } from "@/pages/chats/overview";
-import { UsagePage } from "@/pages/chats/usage";
 import { ChatAreaPage } from "@/pages/chat-evaluations/area";
 import { ChatEvaluationPage } from "@/pages/chat-evaluations/evaluation";
 import { ChatEvaluationsPage } from "@/pages/chat-evaluations/evaluations";
@@ -25,22 +21,10 @@ import {
 } from "@/pages/chat-evaluations/reports";
 import { TestChatsPage } from "@/pages/chat-evaluations/tests";
 import { ChatTrialPage } from "@/pages/chat-evaluations/trial";
-import { EvaluationPage } from "@/pages/evaluations/evaluation";
-import { EvaluationsPage } from "@/pages/evaluations/evaluations";
-import { GradingPage } from "@/pages/evaluations/grading";
-import { InstructionsPage } from "@/pages/evaluations/instructions";
-import { InstructionsVersionPage } from "@/pages/evaluations/instructions-version";
-import { MistakesPage } from "@/pages/evaluations/mistakes";
-import { ModelsPage } from "@/pages/evaluations/models";
-import { NewEvaluationPage } from "@/pages/evaluations/new";
-import {
-  NewReviewReportPage,
-  ReviewReportPage,
-  ReviewReportsPage,
-} from "@/pages/evaluations/reports";
-import { TestPage } from "@/pages/evaluations/test";
-import { TestsPage } from "@/pages/evaluations/tests";
-import { TrialPage } from "@/pages/evaluations/trial";
+import { ActivityPage } from "@/pages/chats/activity";
+import { ChatFailuresPage } from "@/pages/chats/failures";
+import { ChatsOverviewPage } from "@/pages/chats/overview";
+import { UsagePage } from "@/pages/chats/usage";
 import { AnswersPage } from "@/pages/index/answers";
 import { NamePage } from "@/pages/index/name";
 import { NamesPage } from "@/pages/index/names";
@@ -50,6 +34,22 @@ import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
 import { IndexSettingsPage } from "@/pages/index/settings";
 import { OverviewPage } from "@/pages/overview";
+import { EvaluationPage } from "@/pages/review-evaluations/evaluation";
+import { EvaluationsPage } from "@/pages/review-evaluations/evaluations";
+import { GradingPage } from "@/pages/review-evaluations/grading";
+import { InstructionsPage } from "@/pages/review-evaluations/instructions";
+import { InstructionsVersionPage } from "@/pages/review-evaluations/instructions-version";
+import { MistakesPage } from "@/pages/review-evaluations/mistakes";
+import { ModelsPage } from "@/pages/review-evaluations/models";
+import { NewEvaluationPage } from "@/pages/review-evaluations/new";
+import {
+  NewReviewReportPage,
+  ReviewReportPage,
+  ReviewReportsPage,
+} from "@/pages/review-evaluations/reports";
+import { TestPage } from "@/pages/review-evaluations/test";
+import { TestsPage } from "@/pages/review-evaluations/tests";
+import { TrialPage } from "@/pages/review-evaluations/trial";
 import { ReviewFailuresPage } from "@/pages/reviews/failures";
 import { FeedbackPage } from "@/pages/reviews/feedback";
 import { FindingsPage } from "@/pages/reviews/findings";

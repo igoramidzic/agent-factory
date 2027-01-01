@@ -1,7 +1,6 @@
 import { Link } from "react-router";
 import type { Standing } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { Setting } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
 import { Page, Panel, Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import { to } from "@/lib/links";
 import { standingOf } from "@/lib/review-evaluations/results";
 import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
+import { Setting } from "./frame";
 import { Ranking } from "./ranking";
 import { ReviewTimes } from "./review-times";
 import { TokensAndScore } from "./tokens-and-score";

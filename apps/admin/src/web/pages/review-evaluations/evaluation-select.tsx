@@ -1,5 +1,5 @@
 import type { EvaluationRef } from "@af/admin-api";
-import { SubjectSelect } from "@/components/document";
+import { SubjectSelect } from "@/components/evaluations/document";
 import type { Json } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { calledAlone, titleOf } from "@/lib/review-evaluations/names";

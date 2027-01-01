@@ -1,7 +1,6 @@
 import { Link } from "react-router";
 import type { InstructionsFor, InstructionsVersion } from "@af/admin-api";
 import { LINK } from "@/components/code";
-import { InstructionsLink, KindLabel, VersionId } from "@/components/evaluation-bits";
 import { Choice, FilterRow, optionsOf } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, Panel } from "@/components/page";
@@ -13,6 +12,8 @@ import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { titleOf } from "@/lib/review-evaluations/names";
 import { INSTRUCTION_KINDS, TOLD, UNTRIED } from "@/lib/review-evaluations/words";
+import { KindLabel } from "./frame";
+import { InstructionsLink, VersionId } from "./names";
 
 type Version = Json<InstructionsVersion>;
 

@@ -1,8 +1,13 @@
 /** The reports on evaluations of the chats. */
 
 import type { ChatContent, ChatEvaluationRef } from "@af/admin-api";
-import { LatestPanel, useChatStatus } from "@/components/latest";
-import { NewReportPage, ReportPage, ReportsPage, type Evaluator } from "@/components/reports";
+import { LatestPanel, useChatStatus } from "@/components/evaluations/latest";
+import {
+  NewReportPage,
+  ReportPage,
+  ReportsPage,
+  type Evaluator,
+} from "@/components/evaluations/reports";
 import type { Json } from "@/lib/api";
 import { chatReportOf } from "@/lib/evaluations/reports";
 import { to } from "@/lib/links";

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useParams } from "react-router";
 import type { Instruction, InstructionLine, InstructionsDetail } from "@af/admin-api";
-import { VersionId } from "@/components/evaluation-bits";
 import { Fold } from "@/components/fold";
 import { Loaded } from "@/components/loaded";
 import { Intro, Nothing, Page, Panel, Section } from "@/components/page";
@@ -19,6 +18,7 @@ import { useVersionNames, type NameOf } from "@/lib/review-evaluations/versions"
 import { INSTRUCTION_KINDS, TOLD } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
 import { Tried } from "./instructions";
+import { VersionId } from "./names";
 
 type Detail = Json<InstructionsDetail>;
 type Against = NonNullable<Detail["against"]>;

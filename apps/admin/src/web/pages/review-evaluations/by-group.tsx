@@ -1,5 +1,5 @@
 import type { GroupResult, ModelResult } from "@af/admin-api";
-import { shadeOf } from "@/components/evaluation-bits";
+import { shadeOf } from "@/components/evaluations/numbers";
 import { Panel, Section } from "@/components/page";
 import { Explained } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";

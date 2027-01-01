@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { Area, ChatSummary, IndexState, Look, Overview } from "@af/admin-api";
 import { Attention } from "@/components/attention";
 import { CommandLine } from "@/components/command-line";
-import { LatestPanel, useChatStatus, useReviewStatus } from "@/components/latest";
+import { LatestPanel, useChatStatus, useReviewStatus } from "@/components/evaluations/latest";
 import { ICONS } from "@/components/layout/navigation";
 import { Loaded } from "@/components/loaded";
 import { Page, Panel, Section } from "@/components/page";

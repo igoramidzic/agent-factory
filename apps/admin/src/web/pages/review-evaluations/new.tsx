@@ -8,15 +8,13 @@ import type {
   NewEvaluation,
   Setup,
 } from "@af/admin-api";
-import { RunnerNotice } from "@/components/evaluation-bits";
+import { WITH_START } from "@/components/evaluations/start-box";
 import { Field } from "@/components/field";
 import { Segments } from "@/components/filters";
-import { LimitInput, limitOf, limitText } from "@/components/limit-input";
 import { Loaded } from "@/components/loaded";
 import { MoreOptions } from "@/components/more-options";
 import { OptionCards } from "@/components/option-cards";
 import { Page, Section } from "@/components/page";
-import { WITH_START } from "@/components/start-box";
 import { Input } from "@/components/ui/input";
 import { post, useApi, type Json } from "@/lib/api";
 import { useFilters } from "@/lib/filters";
@@ -25,6 +23,8 @@ import { to } from "@/lib/links";
 import { quickOf } from "@/lib/review-evaluations/estimate";
 import { titleOf } from "@/lib/review-evaluations/names";
 import { CaseChoice } from "./case-choice";
+import { RunnerNotice } from "./frame";
+import { LimitInput, limitOf, limitText } from "./limit-input";
 import { JudgeChoice, ModelChoice } from "./model-choice";
 import { Start } from "./start";
 

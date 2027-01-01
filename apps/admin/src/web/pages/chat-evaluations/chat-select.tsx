@@ -1,6 +1,6 @@
 import type { ChatEvaluationRef } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import { SubjectSelect } from "@/components/document";
+import { SubjectSelect } from "@/components/evaluations/document";
 import type { Json } from "@/lib/api";
 import { chatsOf, chatTitleOf } from "@/lib/chat-evaluations/names";
 import { formatDate } from "@/lib/format";

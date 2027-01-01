@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import type { TestCaseDetail } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { LINK } from "@/components/code";
-import { ContenderName, formatRate, Promised, shadeOf } from "@/components/evaluation-bits";
+import { shadeOf } from "@/components/evaluations/numbers";
 import { Loaded } from "@/components/loaded";
 import { Intro, Page, Panel, Section } from "@/components/page";
 import { PARAGRAPH, Prose } from "@/components/prose";
@@ -18,6 +18,9 @@ import { contenderKey } from "@/lib/review-evaluations/names";
 import { BUG_GROUPS, CASE_GROUPS, VERDICT_WORDS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
 import { Change } from "./change";
+import { Promised } from "./frame";
+import { ContenderName } from "./names";
+import { formatRate } from "./score";
 
 type Detail = Json<TestCaseDetail>;
 

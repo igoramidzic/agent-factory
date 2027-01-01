@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { limitOf, limitText } from "../src/web/components/limit-input";
 import { formatDollars } from "../src/web/lib/format";
 import { costOf } from "../src/web/lib/prices";
 import { estimate, quickOf } from "../src/web/lib/review-evaluations/estimate";
@@ -23,6 +22,7 @@ import {
   scores,
   zoomed,
 } from "../src/web/lib/scale";
+import { limitOf, limitText } from "../src/web/pages/review-evaluations/limit-input";
 import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./evaluation-answers";
 
 const high = { ...OPUS, effort: "high" as const };

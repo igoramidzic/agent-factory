@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import type { JudgeResult, Misjudged, Share } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
 import { ROW_LINK } from "@/components/code";
-import { ShareOf } from "@/components/evaluation-bits";
+import { ShareOf } from "@/components/evaluations/numbers";
 import { Nothing, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { Explained } from "@/components/state";

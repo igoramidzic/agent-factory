@@ -6,7 +6,6 @@ import { useId, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { Listed, ReportRef, SavedReport } from "@af/admin-api";
 import { ROW_LINK, TEXT_LINK } from "@/components/code";
-import { Document, Exports } from "@/components/document";
 import { FilterRow, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Actions, Page, Panel, Section } from "@/components/page";
@@ -31,6 +30,7 @@ import { kept, MOST, type Made } from "@/lib/evaluations/reports";
 import { useFilters } from "@/lib/filters";
 import { count } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Document, Exports } from "./document";
 
 /** An evaluation that a report can be on, with what it has in common with those chosen before. */
 interface Subject {

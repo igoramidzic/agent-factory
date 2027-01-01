@@ -5,12 +5,11 @@ import type { EvaluationKind, EvaluationList, EvaluationRow } from "@af/admin-ap
 import { modelName } from "@af/core/model-name";
 import { ShareBar } from "@/components/bars";
 import { ROW_LINK } from "@/components/code";
-import { Choose, CompareBar, type Selection } from "@/components/compare-bar";
-import { KindLabel, Progress, RunnerNotice, useRunner } from "@/components/evaluation-bits";
+import { Choose, CompareBar, type Selection } from "@/components/evaluations/compare-bar";
+import { RunningCard } from "@/components/evaluations/running-card";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Actions, Nothing, Page, Panel, Section } from "@/components/page";
-import { RunningCard } from "@/components/running-card";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
@@ -24,6 +23,7 @@ import { countsOf, handledIn, isQueued } from "@/lib/review-evaluations/results"
 import { EVALUATION_KINDS, evaluationWord } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
 import { StopButton } from "./actions";
+import { KindLabel, Progress, RunnerNotice, useRunner } from "./frame";
 
 type Evaluation = Json<EvaluationRow>;
 

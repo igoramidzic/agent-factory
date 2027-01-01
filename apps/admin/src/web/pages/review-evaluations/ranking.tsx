@@ -1,13 +1,7 @@
 import { Fragment } from "react";
 import type { Contender, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
-import {
-  ContenderName,
-  formatRate,
-  SCORE_TEXT,
-  ScoreBar,
-  ShareOf,
-} from "@/components/evaluation-bits";
+import { ShareOf } from "@/components/evaluations/numbers";
 import { Panel } from "@/components/page";
 import { Explained, Hint } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -16,6 +10,8 @@ import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
 import { contenderKey } from "@/lib/review-evaluations/names";
 import { tokensOf } from "@/lib/review-evaluations/results";
 import { cn } from "@/lib/utils";
+import { ContenderName } from "./names";
+import { formatRate, SCORE_TEXT, ScoreBar } from "./score";
 
 type Result = Json<ModelResult>;
 

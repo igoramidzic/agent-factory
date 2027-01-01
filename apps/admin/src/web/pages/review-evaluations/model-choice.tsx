@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { Contender, Setup } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { Model } from "@/components/chat-bits";
-import { ModelCards } from "@/components/model-cards";
+import { ModelCards } from "@/components/evaluations/model-cards";
 import { cardGrid, OptionCard } from "@/components/option-cards";
 import type { Json } from "@/lib/api";
 import { providerOf } from "@/lib/format";
