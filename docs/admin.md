@@ -61,7 +61,7 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-The navigation has three parts with their pages, and an evaluator in two of them. The name of a part or an evaluator only opens and closes it. Everything below it is a page. The ones that you go to open by themselves and stay open, and the browser remembers what you opened or closed yourself. The way back is at the top of every page. Where it is long, it names only the page right above, and a menu before that has those further up.
+The navigation has three parts with their pages, and an evaluator in two of them. The name of a part or an evaluator only opens and closes it. Everything below it is a page. The ones that you go to open by themselves and stay open, and the browser remembers what you opened or closed yourself. What needs a look is written in a few words right below its part, such as **Not running**, and leads to the page that says more. The way back is at the top of every page. Where it is long, it names only the page right above, and a menu before that has those further up.
 
 The start page has what needs a look in all three parts. It also says [whether the latest changes were evaluated](#whether-the-latest-changes-were-evaluated).
 

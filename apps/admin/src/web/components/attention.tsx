@@ -1,12 +1,15 @@
 import { ArrowRightIcon, CircleAlertIcon, OctagonXIcon, type LucideIcon } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import type { Area } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import type { Item } from "@/lib/attention";
 import { useOverview } from "@/lib/overview";
 import { cn } from "@/lib/utils";
 
-const TONES: Record<Item["tone"], { icon: LucideIcon; className: string; label: string }> = {
+export const ATTENTION: Record<
+  Item["tone"],
+  { icon: LucideIcon; className: string; label: string }
+> = {
   bad: { icon: OctagonXIcon, className: "text-negative", label: "Does not work" },
   warn: { icon: CircleAlertIcon, className: "text-warning", label: "Worth a look" },
 };
@@ -22,7 +25,7 @@ export function Attention({ items }: { items: Item[] }) {
       <Panel>
         <ul className="divide-y">
           {items.map(({ tone, title, text, to }) => {
-            const { icon: Icon, className, label } = TONES[tone];
+            const { icon: Icon, className, label } = ATTENTION[tone];
             return (
               <li
                 key={title}
@@ -51,6 +54,34 @@ export function Attention({ items }: { items: Item[] }) {
         </ul>
       </Panel>
     </section>
+  );
+}
+
+/**
+ * What needs a look on this page, unless the page says so itself. The navigation leads here with a
+ * few words, and this has the whole of it.
+ */
+export function AttentionHere() {
+  const { pathname } = useLocation();
+  const items = useOverview().items.filter(
+    ({ to, explained }) => !explained && to.split("?")[0] === pathname,
+  );
+  if (!items.length) return null;
+  return (
+    <Panel className="divide-y print:hidden">
+      {items.map(({ tone, title, text }) => {
+        const { icon: Icon, className, label } = ATTENTION[tone];
+        return (
+          <div key={title} className="flex items-start gap-3 px-4 py-3">
+            <Icon aria-label={label} className={cn("mt-0.5 size-4 shrink-0", className)} />
+            <div className="grid min-w-0 gap-0.5">
+              <h2 className="font-medium [overflow-wrap:anywhere]">{title}</h2>
+              <p className="max-w-3xl [overflow-wrap:anywhere] text-muted-foreground">{text}</p>
+            </div>
+          </div>
+        );
+      })}
+    </Panel>
   );
 }
 

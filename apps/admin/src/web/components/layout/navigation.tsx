@@ -5,8 +5,16 @@ import {
   GitPullRequestIcon,
   HomeIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Link, useLocation } from "react-router";
+import { ATTENTION } from "@/components/attention";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApp } from "@/lib/app-info";
 import { setFold, unfold, useFolds } from "@/lib/folds";
@@ -41,7 +49,8 @@ const idsOf = (place: Entry[]) => place.flatMap((entry) => (isGroup(entry) ? [en
 
 /**
  * The three parts with their pages. A group only opens and closes, wherever on its row somebody
- * clicks, and a page is only a link. A part that needs a look has a mark.
+ * clicks, and a page is only a link. What needs a look is written right below its part, also while
+ * that is closed, and leads to where somebody can do something about it.
  */
 export function Navigation({ onGo }: { onGo?: () => void }) {
   const { items } = useOverview();
@@ -76,14 +85,15 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
     list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }, [at]);
 
+  const follow = (event: MouseEvent) => {
+    // With one of these, the browser opens it elsewhere.
+    if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) onGo?.();
+  };
   const page = (leaf: Leaf, children: ReactNode, top = false) => (
     <li key={leaf.to} className={cn("relative", !top && leaf === current && MARK)}>
       <Link
         to={leaf.to}
-        onClick={(event) => {
-          // With one of these, the browser opens it elsewhere.
-          if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) onGo?.();
-        }}
+        onClick={follow}
         aria-current={leaf === current ? "page" : undefined}
         className={cn(ITEM, top ? "h-8 font-medium" : "text-foreground/80")}
       >
@@ -113,6 +123,7 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
               className="ml-auto size-3.5 shrink-0 text-muted-foreground group-hover/trigger:text-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
             />
           </CollapsibleTrigger>
+          {top && trouble(group)}
           <CollapsibleContent>
             <ul aria-label={group.label} className={cn(BRANCH, top && "mb-2")}>
               {group.entries
@@ -127,24 +138,31 @@ export function Navigation({ onGo }: { onGo?: () => void }) {
       </Collapsible>
     );
   };
+  const trouble = (part: Group) => {
+    const mine = items.filter(({ area }) => area === part.id);
+    if (!mine.length) return null;
+    return (
+      <ul aria-label={`What needs a look in ${part.label}`} className="mb-1">
+        {mine.map(({ tone, title, short, to }) => {
+          const { icon: Icon, className, label } = ATTENTION[tone];
+          return (
+            <li key={title}>
+              <Link to={to} title={title} onClick={follow} className={cn(ITEM, "pl-8")}>
+                <Icon aria-label={label} className={cn("size-3.5 shrink-0", className)} />
+                <span className="truncate">{short}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
   const named = (part: Pick<Part, "label"> & { id: keyof typeof ICONS }) => {
     const Icon = ICONS[part.id];
-    const mine = items.filter(({ area }) => area === part.id);
     return (
       <>
         <Icon aria-hidden="true" className="size-4 shrink-0" />
-        <span className="truncate">{part.label}</span>{" "}
-        {mine.length > 0 && (
-          <span
-            title="Something here needs a look"
-            className={cn(
-              "size-1.5 shrink-0",
-              mine.some(({ tone }) => tone === "bad") ? "bg-negative" : "bg-warning",
-            )}
-          >
-            <span className="sr-only">needs a look</span>
-          </span>
-        )}
+        <span className="truncate">{part.label}</span>
       </>
     );
   };

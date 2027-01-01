@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { JobPlan, JobView } from "../../../server/job";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
+import { AttentionHere } from "@/components/attention";
 import { Model } from "@/components/chat-bits";
 import { RepositoryLink, TEXT_LINK } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
@@ -61,6 +62,7 @@ export function RunsPage() {
       title="Runs"
       note="A run reads the repositories that have changed. It also happens on a schedule."
     >
+      <AttentionHere />
       <Loaded query={state}>
         {(index) => {
           // This answer can be older than the end of the run.

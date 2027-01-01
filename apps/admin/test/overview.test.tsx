@@ -29,7 +29,7 @@ describe("the overview", () => {
     // It took two and a half minutes.
     expect(screen.getByText("From push to review").parentElement!.textContent).toMatch(/3\smin$/);
     expect(screen.getByText("Answers in 24 hours").parentElement!.textContent).toContain("39");
-    expect(screen.queryByText("needs a look")).toBeNull();
+    expect(screen.queryByRole("list", { name: /^What needs a look in/ })).toBeNull();
     expect(document.title).toBe("Overview · Agent Factory admin");
   });
 
@@ -49,15 +49,30 @@ describe("the overview", () => {
       ["3 repositories could not be read", "/index/repositories?state=failed"],
     ]);
     expect(screen.getByText(/2 requests are in line/)).toBeTruthy();
-    // The navigation marks the two parts, and not the third.
-    expect(screen.getAllByText("needs a look").length).toBe(2);
+    // The navigation says it in a few words below each part, although the parts are closed.
     const [pages] = screen.getAllByRole("navigation", { name: "Pages" });
-    const parts = within(pages!).getAllByRole("button");
-    expect(parts.map(({ textContent }) => textContent)).toEqual([
-      "Codebase index needs a look",
-      "Auto review needs a look",
-      "Chats ",
+    const below = (part: string) =>
+      within(within(pages!).getByRole("list", { name: `What needs a look in ${part}` }))
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(below("Codebase index")).toEqual([
+      ["Last run was cut off", "/index/runs"],
+      ["3 repositories not read", "/index/repositories?state=failed"],
     ]);
+    expect(below("Auto review")).toEqual([["Not running", "/reviews/queue"]]);
+    expect(within(pages!).queryByRole("list", { name: "What needs a look in Chats" })).toBeNull();
+  });
+
+  it("says on the page that the navigation leads to what is wrong there", async () => {
+    const now = overview();
+    now.chats.data!.day = { ended: 40, failed: 20, people: 3 };
+    const { user } = open("/", { "/overview": now, "/chats/failures": () => silence() });
+    await user.click((await screen.findAllByRole("link", { name: /More answers fail$/ }))[0]!);
+    expect(where()).toMatch(/^\/chats\/failures/);
+    expect(
+      await screen.findByRole("heading", { name: "More answers fail than usual" }),
+    ).toBeTruthy();
+    expect(screen.getByText(/20 answers of 40 in the last 24 hours/)).toBeTruthy();
   });
 
   it("says how each part begins when nothing has run", async () => {
@@ -90,7 +105,8 @@ describe("the overview", () => {
     expect(things().map(({ textContent }) => textContent)).toEqual([
       "The database does not answer",
     ]);
-    expect(screen.getAllByText("Cannot be read").length).toBe(3);
+    const main = within(screen.getByRole("main"));
+    expect(main.getAllByText("Cannot be read").length).toBe(3);
   });
 });
 
