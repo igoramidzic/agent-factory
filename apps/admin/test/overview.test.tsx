@@ -35,7 +35,7 @@ describe("the overview", () => {
 
   it("puts what needs a look first, each with the page that explains it", async () => {
     const now = overview();
-    Object.assign(now.index.data!, { failing: 3, last: run({ outcome: "lost" }) });
+    Object.assign(now.index.data!, { asOf: ago(50 * HOUR), last: run({ outcome: "lost" }) });
     Object.assign(now.reviews.data!, {
       service: { running: false, lookedAt: ago(1.5 * HOUR) },
       stages: { ...now.reviews.data!.stages, ready: 2 },
@@ -46,7 +46,7 @@ describe("the overview", () => {
     expect(things().map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["The last run of the codebase index was cut off", "/index/runs"],
       ["Auto review is not running", "/reviews/queue"],
-      ["3 repositories could not be read", "/index/repositories?state=failed"],
+      ["The codebase index was last up to date 2 days ago", "/index/runs"],
     ]);
     expect(screen.getByText(/2 requests are in line/)).toBeTruthy();
     // The navigation says it in a few words below each part, although the parts are closed.
@@ -57,7 +57,7 @@ describe("the overview", () => {
         .map((link) => [link.textContent, link.getAttribute("href")]);
     expect(below("Codebase index")).toEqual([
       ["Last run was cut off", "/index/runs"],
-      ["3 repositories not read", "/index/repositories?state=failed"],
+      ["Out of date", "/index/runs"],
     ]);
     expect(below("Auto review")).toEqual([["Not running", "/reviews/queue"]]);
     expect(within(pages!).queryByRole("list", { name: "What needs a look in Chats" })).toBeNull();

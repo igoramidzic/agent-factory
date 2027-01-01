@@ -25,7 +25,7 @@ const SORTS: { value: RepositorySort; label: string }[] = [
   { value: "files", label: "Largest first" },
   { value: "read", label: "Read last first" },
 ];
-const STATES: RepositoryState[] = ["failed", "waiting", "unread", "current", "empty"];
+const STATES: RepositoryState[] = ["current", "waiting", "unread", "failed", "empty"];
 
 export function RepositoriesPage() {
   const filters = useFilters();

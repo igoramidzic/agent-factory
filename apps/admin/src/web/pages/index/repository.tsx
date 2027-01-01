@@ -114,7 +114,7 @@ function About({ repository }: { repository: Detail }) {
         {!!topics.length && <Fact label="Topics">{topics.slice(0, 8).join(", ")}</Fact>}
       </Facts>
       {repository.failure && (
-        <div className="border-l-2 border-negative pl-3">
+        <div className="border-l-2 pl-3">
           <p>
             {repository.attempts === 1
               ? "The last try to read it failed "

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { OctagonXIcon, PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
+import { PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
@@ -83,8 +83,8 @@ export function RunsPage() {
                   {startsRuns && <StartDeployed starting={starting} read={index?.read ?? 0} />}
                 </>
               )}
-              {index && <CouldNotRead failing={index.failing} />}
               {(index?.last || index?.running) && <History running={run} />}
+              {index && <CouldNotRead failing={index.failing} />}
             </>
           );
         }}
@@ -477,43 +477,57 @@ function Dropped({ plan: { dropped } }: { plan: Json<JobPlan> }) {
   );
 }
 
+/** No trouble, so it stays closed below all else until somebody asks. */
 function CouldNotRead({ failing }: { failing: number }) {
+  const [open, setOpen] = useState(false);
   const query = useApi<Listed<RepositoryRow>>(
     "/index/repositories",
     { state: "failed", sort: "name" },
-    { enabled: failing > 0, every: 30_000 },
+    { enabled: open && failing > 0, every: 30_000 },
   );
   if (!failing) return null;
   const most = 10;
   return (
-    <Section
-      title="Could not be read"
-      description="Each run tries them again. What was read of them before still answers."
-    >
-      <Loaded query={query}>
-        {({ total, rows }) => (
-          <Panel>
-            <ul className="divide-y">
-              {rows.slice(0, most).map((row) => (
-                <li key={row.id} className="grid gap-0.5 px-4 py-2.5">
-                  <RepositoryLink repository={row} />
-                  <span className="pl-6 [overflow-wrap:anywhere] text-muted-foreground">
-                    {row.failure}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {total > most && (
-              <div className="border-t px-4 py-2.5">
-                <Link to={to.repositories({ state: "failed" })} className={TEXT_LINK}>
-                  Show all {formatNumber(total)}
-                </Link>
-              </div>
-            )}
-          </Panel>
-        )}
-      </Loaded>
-    </Section>
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <Section
+        title="Could not be read"
+        description={`${count(failing, "repository", "repositories")}. Each run tries again, and chats still use what was read before.`}
+        actions={
+          <CollapsibleTrigger asChild>
+            <Button variant="outline">{open ? "Hide the list" : "Show the list"}</Button>
+          </CollapsibleTrigger>
+        }
+      >
+        {/* It takes the gap above it into itself, as the log of a run does. */}
+        <CollapsibleContent className="-mx-4 -mt-3 px-4">
+          <div className="pt-3 pb-px">
+            <Loaded query={query}>
+              {({ total, rows }) => (
+                <Panel>
+                  <ul className="divide-y">
+                    {rows.slice(0, most).map((row) => (
+                      <li key={row.id} className="grid gap-0.5 px-4 py-2.5">
+                        <RepositoryLink repository={row} />
+                        <span className="pl-6 [overflow-wrap:anywhere] text-muted-foreground">
+                          {row.failure}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {total > most && (
+                    <div className="border-t px-4 py-2.5">
+                      <Link to={to.repositories({ state: "failed" })} className={TEXT_LINK}>
+                        Show all {formatNumber(total)}
+                      </Link>
+                    </div>
+                  )}
+                </Panel>
+              )}
+            </Loaded>
+          </div>
+        </CollapsibleContent>
+      </Section>
+    </Collapsible>
   );
 }
 
@@ -542,7 +556,7 @@ function History({ running }: { running: Json<IndexRun> | null }) {
                   <Column className={`${NUMBER} max-md:hidden`}>Took</Column>
                   <Column className={NUMBER}>Read</Column>
                   <Column className={`${NUMBER} max-lg:hidden`}>Listed</Column>
-                  <Column className={`${NUMBER} max-md:hidden`}>Failed</Column>
+                  <Column className={`${NUMBER} max-md:hidden`}>Not read</Column>
                   <Column className={`${NUMBER} max-lg:hidden`}>Removed</Column>
                 </Row>
               </Head>
@@ -568,15 +582,7 @@ function History({ running }: { running: Json<IndexRun> | null }) {
                       </Cell>
                       <Cell className={NUMBER}>{formatNumber(run.read)}</Cell>
                       <Cell className={`${NUMBER} max-lg:hidden`}>{formatNumber(run.listed)}</Cell>
-                      <Cell className={`${NUMBER} max-md:hidden`}>
-                        {run.failed > 0 && (
-                          <OctagonXIcon
-                            aria-hidden="true"
-                            className="mr-1 inline size-3.5 text-negative"
-                          />
-                        )}
-                        {formatNumber(run.failed)}
-                      </Cell>
+                      <Cell className={`${NUMBER} max-md:hidden`}>{formatNumber(run.failed)}</Cell>
                       <Cell className={`${NUMBER} max-lg:hidden`}>{formatNumber(run.removed)}</Cell>
                     </Row>
                   );

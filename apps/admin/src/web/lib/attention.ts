@@ -63,7 +63,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
   ) => items.push({ area, tone, short, title, text, to, ...more });
 
   if (index.data) {
-    const { asOf, running, last, failing } = index.data;
+    const { asOf, running, last } = index.data;
     if (!running && last?.outcome === "lost")
       add(
         "index",
@@ -91,15 +91,8 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         "Chats answer with what was in the repositories then. A run brings it up to date.",
         to.runs,
       );
-    if (failing)
-      add(
-        "index",
-        "warn",
-        `${count(failing, "repository", "repositories")} not read`,
-        `${count(failing, "repository", "repositories")} could not be read`,
-        `What was read of ${failing === 1 ? "it" : "them"} before still answers. See why it failed.`,
-        to.repositories({ state: "failed" }),
-      );
+    // A few repositories that cannot be read are no trouble. The index keeps a list of them, and a
+    // run that could read none has a problem of its own.
   }
 
   if (reviews.data) {

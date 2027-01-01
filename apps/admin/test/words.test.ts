@@ -141,6 +141,11 @@ describe("what needs a look", () => {
     expect(titles(set(lost)).length).toBe(2);
   });
 
+  it("is not a repository that cannot be read, which only the index lists", () => {
+    const last = run({ failed: 3 });
+    expect(titles((look) => Object.assign(look.index.data!, { failing: 3, last }))).toEqual([]);
+  });
+
   it("is an index that is old, or whose run had a problem", () => {
     expect(titles((look) => (look.index.data = index({ asOf: ago(50 * HOUR) })))).toEqual([
       "warn: The codebase index was last up to date 2 days ago",

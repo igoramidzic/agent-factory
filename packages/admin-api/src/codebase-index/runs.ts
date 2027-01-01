@@ -9,7 +9,8 @@ import type { RepositoryRef } from "./catalog";
 const SILENT_MINUTES = 2;
 
 /**
- * `done`: all that it could list was looked at. `partly`: something could not be listed or read.
+ * `done`: it looked at all repositories, even if a few could not be read. `partly`: it had a problem,
+ * such as a group that could not be listed.
  * `stopped`: somebody ended it. `lost`: its process ended without a word.
  */
 export type RunOutcome = "running" | "done" | "partly" | "stopped" | "lost";
@@ -59,7 +60,7 @@ export interface IndexState {
 const RUN = `id,started_at AS "startedAt",finished_at AS "finishedAt",seen_at AS "seenAt",
   CASE WHEN finished_at IS NULL AND seen_at>now()-interval '${SILENT_MINUTES} minutes' THEN 'running'
     WHEN finished_at IS NULL THEN 'lost' WHEN problem='${STOPPED}' THEN 'stopped'
-    WHEN problem IS NOT NULL OR failed>0 THEN 'partly' ELSE 'done' END AS outcome,
+    WHEN problem IS NOT NULL THEN 'partly' ELSE 'done' END AS outcome,
   listed,read,failed,removed,waiting,problem`;
 
 /** Reads the index. Its first run makes the tables, and before that there is only `nothing`. */

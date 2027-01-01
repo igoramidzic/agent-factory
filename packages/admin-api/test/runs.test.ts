@@ -47,6 +47,7 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
     await runs(
       [
         { ...ended, started_at: ago(500), read: 9, failed: 0, problem: null },
+        // One repository that cannot be read is no problem of the run.
         { ...ended, started_at: ago(400), read: 8, failed: 1, problem: null },
         {
           ...ended,
@@ -66,7 +67,7 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
       "lost",
       "stopped",
       "partly",
-      "partly",
+      "done",
       "done",
     ]);
     expect(await state()).toMatchObject({ running: null, last: { outcome: "lost" } });
@@ -117,7 +118,7 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
     expect(await state()).toMatchObject({
       running: null,
       workingOn: [],
-      last: { id: run.id, outcome: "partly", finishedAt: expect.any(String) as string },
+      last: { id: run.id, outcome: "done", finishedAt: expect.any(String) as string },
     });
   });
 

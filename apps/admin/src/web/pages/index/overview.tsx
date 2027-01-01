@@ -95,7 +95,7 @@ function LastRun({ index: { running, last } }: { index: Json<IndexState> }) {
               )}
             </Fact>
             <Fact label="Read">{formatNumber(run.read)}</Fact>
-            <Fact label="Failed">{formatNumber(run.failed)}</Fact>
+            <Fact label="Could not be read">{formatNumber(run.failed)}</Fact>
           </Facts>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">

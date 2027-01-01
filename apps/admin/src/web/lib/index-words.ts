@@ -7,10 +7,10 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleSlashIcon,
   Clock3Icon,
   ContainerIcon,
   FolderGit2Icon,
-  OctagonXIcon,
   PackageIcon,
   RadioTowerIcon,
   ServerIcon,
@@ -103,8 +103,8 @@ export const REPOSITORY_WORDS: Record<RepositoryState, Word> = {
   },
   failed: {
     label: "Could not be read",
-    icon: OctagonXIcon,
-    tone: "bad",
+    icon: CircleSlashIcon,
+    tone: "quiet",
     text: "The last tries to read it failed. What was read before still answers.",
   },
   empty: {
@@ -122,7 +122,7 @@ export const RUN_WORDS: Record<RunOutcome, Word> = {
     label: "Not all done",
     icon: CircleAlertIcon,
     tone: "warn",
-    text: "Something could not be listed or read. The rest is up to date.",
+    text: "It had a problem. What it could read is up to date.",
   },
   stopped: {
     label: "Stopped",

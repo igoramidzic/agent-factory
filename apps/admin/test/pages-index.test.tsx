@@ -578,7 +578,7 @@ describe("runs", () => {
     else expect(said).toBeNull();
   });
 
-  it("tell how the last one ended, and which repositories it could not read", async () => {
+  it("tell how the last one ended, and on request which repositories it could not read", async () => {
     const { user } = open("/index/runs", {
       ...answers,
       "/index": index({ failing: 1, last: run({ outcome: "partly", failed: 1 }) }),
@@ -592,7 +592,9 @@ describe("runs", () => {
       "/index/runs": listed(
         run({ outcome: "partly", failed: 1, problem: "GitLab did not answer." }),
       ),
-      "/index/repositories": listed(repository(shop, { state: "failed", failure: "No access." })),
+      "/index/repositories": listed(
+        repository(shop, { state: "failed", failure: "The archive is too large." }),
+      ),
     });
     expect(
       await screen.findByText(
@@ -605,7 +607,9 @@ describe("runs", () => {
     expect(
       (await screen.findByText("GitLab did not answer.")).closest("tr")!.textContent,
     ).toContain("Not all done");
-    expect(screen.getAllByText("No access.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("The archive is too large.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show the list" }));
+    expect(await screen.findByText("The archive is too large.")).toBeTruthy();
   });
 
   it("begin with an index that is not there yet", async () => {
