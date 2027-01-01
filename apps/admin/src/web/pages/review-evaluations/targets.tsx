@@ -1,6 +1,7 @@
 import { TargetIcon } from "lucide-react";
 import { useId, useState } from "react";
 import type { Compared, Targets } from "@af/admin-api";
+import { useChange } from "@/components/evaluations/actions";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +14,6 @@ import {
 } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { post, type Json } from "@/lib/api";
-import { useChange } from "./actions";
 
 const FIELDS: { name: keyof Targets; label: string; unit: string; text: string; most: number }[] = [
   {
@@ -67,6 +67,7 @@ export function TargetsButton({ targets }: { targets: Json<Compared["targets"]> 
   const [texts, setTexts] = useState(written);
   const id = useId();
   const save = useChange(
+    "/evaluations",
     (targets: Targets | null) => post("/evaluations/targets", { targets }),
     () => setOpen(false),
   );

@@ -1,15 +1,11 @@
 import { Link } from "react-router";
-import type { ChatGradeRow, ChatGrading, Listed } from "@af/admin-api";
+import type { ChatGradeRow, ChatGrading } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { LINK } from "@/components/code";
-import { Choice, Paged } from "@/components/filters";
+import { GradeList, JudgeSection, type GradeTexts } from "@/components/evaluations/grading";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Panel, Section } from "@/components/page";
-import { Stat, Stats } from "@/components/stat";
-import { Button } from "@/components/ui/button";
+import { Page } from "@/components/page";
 import { useApi, type Json } from "@/lib/api";
-import { useFilters } from "@/lib/filters";
-import { formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
 import { GradeCard } from "./grade";
 import { ChatJudgeTable } from "./judges";
@@ -23,7 +19,21 @@ export function ChatGradingPage() {
         {(grading) => (
           <>
             <Judges grading={grading} />
-            <Grades open={grading.open} />
+            <GradeList<ChatGradeRow>
+              path="/chat-evaluations/grades"
+              label="Which grades"
+              texts={GRADES}
+              open={grading.open}
+            >
+              {(row) => (
+                <GradeCard key={row.id} grade={row} guide={row.guide} asked>
+                  <Link to={to.chatTrial(row.trial)} className={LINK}>
+                    {row.title}
+                  </Link>
+                  {row.model && `, with ${modelName(row.model)}`}
+                </GradeCard>
+              )}
+            </GradeList>
           </>
         )}
       </Loaded>
@@ -31,60 +41,33 @@ export function ChatGradingPage() {
   );
 }
 
-const ofText = ({ count, of }: { count: number; of: number }) =>
-  `${formatNumber(count)} of ${formatNumber(of)}`;
-
 function Judges({ grading: { inUse, judges, people } }: { grading: Json<ChatGrading> }) {
-  const pairs = judges.find(({ model, current }) => current && model === inUse)?.result.pairs;
+  const judge = judges.find(({ model, current }) => current && model === inUse);
   return (
-    <Section
-      title="How far the judge can be trusted"
-      actions={
-        <Button variant="outline" asChild>
-          <Link to={to.newChatEvaluation({ kind: "judges" })}>Try a model as a judge</Link>
-        </Button>
-      }
+    <JudgeSection
+      inUse={inUse}
+      begin={to.newChatEvaluation({ kind: "judges" })}
+      shares={[
+        { label: "Pairs right", share: judge?.result.pairs, none: "not tried yet" },
+        {
+          label: "People agreed that it holds",
+          share: people.met,
+          none: "nobody has checked one yet",
+        },
+        {
+          label: "People agreed that it does not",
+          share: people.missed,
+          none: "nobody has checked one yet",
+        },
+      ]}
+      none="No model was tried as a judge yet. There are chats whose grade is known to try one on."
     >
-      <Stats>
-        <Stat
-          label="Judge in use"
-          value={
-            <span className="font-mono text-sm font-medium [overflow-wrap:anywhere]">
-              {inUse ? modelName(inUse) : "None yet"}
-            </span>
-          }
-          hint={inUse ? "of the newest evaluation" : undefined}
-        />
-        <Stat
-          label="Pairs right"
-          value={pairs ? formatShare(pairs.count, pairs.of) : "–"}
-          hint={pairs ? ofText(pairs) : "not tried yet"}
-        />
-        <Stat
-          label="People agreed that it holds"
-          value={people.met.of ? formatShare(people.met.count, people.met.of) : "–"}
-          hint={people.met.of ? ofText(people.met) : "nobody has checked one yet"}
-        />
-        <Stat
-          label="People agreed that it does not"
-          value={people.missed.of ? formatShare(people.missed.count, people.missed.of) : "–"}
-          hint={people.missed.of ? ofText(people.missed) : "nobody has checked one yet"}
-        />
-      </Stats>
-      {judges.length > 0 ? (
-        <ChatJudgeTable judges={judges} inUse={inUse} />
-      ) : (
-        <Panel>
-          <Nothing>
-            No model was tried as a judge yet. There are chats whose grade is known to try one on.
-          </Nothing>
-        </Panel>
-      )}
-    </Section>
+      {judges.length > 0 && <ChatJudgeTable judges={judges} inUse={inUse} />}
+    </JudgeSection>
   );
 }
 
-const GRADES = {
+const GRADES: GradeTexts = {
   open: {
     title: "Grades for a person to decide",
     text: "The judge was not sure about these. What you say counts in place of its grade.",
@@ -97,58 +80,6 @@ const GRADES = {
   },
   ruled: {
     title: "Grades that people have given",
-    text: undefined,
     none: "Nobody has graded a chat yet.",
   },
 };
-
-function Grades({ open }: { open: number }) {
-  const filters = useFilters();
-  const { get, skip } = filters;
-  const chosen = GRADES[get("filter") as keyof typeof GRADES] ?? GRADES.open;
-  const query = useApi<Listed<ChatGradeRow>>("/chat-evaluations/grades", {
-    filter: get("filter"),
-    evaluation: get("evaluation"),
-    skip,
-  });
-  return (
-    <Section
-      title={chosen.title}
-      description={chosen.text}
-      actions={
-        <Choice
-          filters={filters}
-          name="filter"
-          label="Which grades"
-          options={[
-            { value: "open", label: "To look at", count: open },
-            { value: "sample", label: "Random sample" },
-            { value: "ruled", label: "Graded by people" },
-          ]}
-        />
-      }
-    >
-      <Loaded query={query}>
-        {({ total, rows }) => (
-          <Paged
-            filters={filters}
-            total={total}
-            shown={rows.length}
-            none={<Nothing>{chosen.none}</Nothing>}
-          >
-            <ul className="divide-y">
-              {rows.map((row) => (
-                <GradeCard key={row.id} grade={row} guide={row.guide} asked>
-                  <Link to={to.chatTrial(row.trial)} className={LINK}>
-                    {row.title}
-                  </Link>
-                  {row.model && `, with ${modelName(row.model)}`}
-                </GradeCard>
-              ))}
-            </ul>
-          </Paged>
-        )}
-      </Loaded>
-    </Section>
-  );
-}

@@ -1,25 +1,19 @@
 /** What several pages about the evaluations of auto review show. */
 
 import type { EvaluationKind, EvaluationState, Runner, TrialStatus } from "@af/admin-api";
+import { KindMark } from "@/components/evaluations/list";
 import { RunnerPanel } from "@/components/evaluations/runner-panel";
 import { Prose } from "@/components/prose";
 import { Ago } from "@/components/time";
 import { useApi } from "@/lib/api";
-import { to } from "@/lib/links";
 import { countsOf } from "@/lib/review-evaluations/results";
 import { EVALUATION_KINDS } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
 
 /** Whether a model is tried as a reviewer or as a judge, beside the name of its evaluation. */
-export function KindLabel({ kind }: { kind: EvaluationKind }) {
-  const { label, icon: Icon } = EVALUATION_KINDS[kind];
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-[0.75rem] font-normal whitespace-nowrap text-muted-foreground">
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      {label}
-    </span>
-  );
-}
+export const KindLabel = ({ kind }: { kind: EvaluationKind }) => (
+  <KindMark kind={EVALUATION_KINDS[kind]} />
+);
 
 /** What the author of a change says of it, and what is not so. */
 export const Promised = ({ children }: { children: string }) => (

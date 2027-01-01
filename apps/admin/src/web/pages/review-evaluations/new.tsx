@@ -1,6 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { useNavigate } from "react-router";
 import type {
   Contender,
   EvaluationDetail,
@@ -8,15 +6,14 @@ import type {
   NewEvaluation,
   Setup,
 } from "@af/admin-api";
+import { KindChoice, NameField, TriesField, useCreate } from "@/components/evaluations/form";
 import { WITH_START } from "@/components/evaluations/start-box";
 import { Field } from "@/components/field";
-import { Segments } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { MoreOptions } from "@/components/more-options";
 import { OptionCards } from "@/components/option-cards";
 import { Page, Section } from "@/components/page";
-import { Input } from "@/components/ui/input";
-import { post, useApi, type Json } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
@@ -28,7 +25,6 @@ import { LimitInput, limitOf, limitText } from "./limit-input";
 import { JudgeChoice, ModelChoice } from "./model-choice";
 import { Start } from "./start";
 
-const TRIES = [1, 2, 3, 4, 5].map((tries) => ({ value: String(tries), label: String(tries) }));
 const KINDS: { value: EvaluationKind; label: string; text: string }[] = [
   { value: "reviews", label: "Check a reviewer", text: "How well does a model review?" },
   { value: "judges", label: "Try a judge", text: "Can a model be trusted to grade?" },
@@ -78,7 +74,7 @@ function choicesOf(
 }
 
 export function NewEvaluationPage() {
-  const { get, set } = useFilters();
+  const { get } = useFilters();
   const like = get("like");
   const setup = useApi<Setup>("/evaluations/setup");
   const earlier = useApi<EvaluationDetail>(
@@ -95,16 +91,7 @@ export function NewEvaluationPage() {
           // One that was deleted meanwhile leaves the form as it always begins.
           (!like || !earlier.isPending) && (
             <>
-              <Section title="What do you want to know?">
-                <OptionCards
-                  label="What do you want to know?"
-                  options={KINDS}
-                  value={kind}
-                  onChange={(kind) =>
-                    set({ like: undefined, kind: kind === "judges" ? kind : undefined })
-                  }
-                />
-              </Section>
+              <KindChoice options={KINDS} kind={kind} />
               <Form
                 key={`${kind} ${like}`}
                 kind={kind}
@@ -138,8 +125,6 @@ function Form({
   const [limit, setLimit] = useState(limitText(start.tokenLimit));
   const [name, setName] = useState(start.name);
   const id = useId();
-  const client = useQueryClient();
-  const navigate = useNavigate();
   const judging = kind === "judges";
   const grader = judging ? null : judge;
   const itself = contender?.model === judge;
@@ -147,13 +132,7 @@ function Form({
   const trials = cases.size * repeats;
   const possible = setup.cases.filter((test) => !judging || canJudge(test));
 
-  const create = useMutation({
-    mutationFn: (input: NewEvaluation) => post<{ id: string }>("/evaluations", input),
-    onSuccess: async ({ id }) => {
-      await navigate(to.evaluation(id));
-      void client.invalidateQueries({ queryKey: ["/evaluations"] });
-    },
-  });
+  const create = useCreate<NewEvaluation>("/evaluations", to.evaluation);
   const missing = !contender
     ? "Choose a model."
     : !cases.size
@@ -203,17 +182,7 @@ function Form({
           <Extent cases={possible} chosen={cases} onChange={setCases} />
         </Section>
         <MoreOptions open={start.repeats > 1 || start.tokenLimit !== null}>
-          <Field
-            label="Tries for each pull request"
-            hint="More tries give a more reliable result, but cost more."
-          >
-            <Segments
-              label="Tries for each pull request"
-              options={TRIES}
-              value={String(repeats)}
-              onChange={(value) => setRepeats(Number(value))}
-            />
-          </Field>
+          <TriesField label="Tries for each pull request" tries={repeats} onChange={setRepeats} />
           <Field
             label="Token limit"
             htmlFor={`${id}-limit`}
@@ -221,21 +190,11 @@ function Form({
           >
             <LimitInput id={`${id}-limit`} value={limit} onChange={setLimit} />
           </Field>
-          <Field
-            label="Name"
-            htmlFor={`${id}-name`}
-            hint="Optional. If you leave it empty, it gets the name of the model."
-          >
-            <Input
-              id={`${id}-name`}
-              maxLength={120}
-              autoComplete="off"
-              className="bg-card"
-              placeholder={contender ? titleOf({ name: "", ...contender }) : undefined}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
+          <NameField
+            usual={contender ? titleOf({ name: "", ...contender }) : undefined}
+            name={name}
+            onChange={setName}
+          />
         </MoreOptions>
       </div>
       <Start

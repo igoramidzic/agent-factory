@@ -1,16 +1,13 @@
 import { Link } from "react-router";
-import type { GradedFinding, Grading, Listed } from "@af/admin-api";
+import type { GradedFinding, Grading } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { LINK } from "@/components/code";
-import { Choice, Paged } from "@/components/filters";
+import { GradeList, JudgeSection, type GradeTexts } from "@/components/evaluations/grading";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, Panel, Section } from "@/components/page";
-import { Stat, Stats } from "@/components/stat";
-import { Button } from "@/components/ui/button";
+import { Page } from "@/components/page";
 import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
-import { useFilters } from "@/lib/filters";
-import { count, formatNumber, formatShare } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { GradedFindingCard } from "./finding";
 import { JudgeTable } from "./judges";
@@ -24,123 +21,13 @@ export function GradingPage() {
         {(grading) => (
           <>
             <Judges grading={grading} />
-            <Findings open={grading.open} />
-          </>
-        )}
-      </Loaded>
-    </Page>
-  );
-}
-
-function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Json<Grading> }) {
-  const judge = judges.find(({ model }) => model === inUse);
-  return (
-    <Section
-      title="How far the judge can be trusted"
-      actions={
-        <Button variant="outline" asChild>
-          <Link to={to.newEvaluation({ kind: "judges" })}>Try a model as a judge</Link>
-        </Button>
-      }
-    >
-      <Stats>
-        <Stat
-          label="Judge in use"
-          value={
-            <span className="font-mono text-sm font-medium [overflow-wrap:anywhere]">
-              {inUse ? modelName(inUse) : "None yet"}
-            </span>
-          }
-          hint={inUse ? "of the newest evaluation" : undefined}
-        />
-        <Stat
-          label="Right ones recognised"
-          value={judge ? formatShare(judge.right.count, judge.right.of) : "–"}
-          hint={judge ? `${judge.right.count} of ${judge.right.of}` : "not tried yet"}
-        />
-        <Stat
-          label="Wrong ones seen through"
-          value={judge ? formatShare(judge.wrong.count, judge.wrong.of) : "–"}
-          hint={judge ? `${judge.wrong.count} of ${judge.wrong.of}` : "not tried yet"}
-        />
-        <Stat
-          label="People agreed with it"
-          value={people.of ? formatShare(people.count, people.of) : "–"}
-          hint={
-            people.of
-              ? `${people.count} of ${count(people.of, "finding")}`
-              : "nobody has graded one yet"
-          }
-        />
-      </Stats>
-      {judges.length > 0 ? (
-        <JudgeTable judges={judges} inUse={inUse} />
-      ) : (
-        <Panel>
-          <Nothing>
-            No model was tried as a judge yet. There are {formatNumber(labelled.of)} findings with a
-            known grade to try one on.
-          </Nothing>
-        </Panel>
-      )}
-    </Section>
-  );
-}
-
-const FINDINGS = {
-  open: {
-    title: "Findings for a person to look at",
-    text: "The judge was not sure about these. What you say counts in place of its grade.",
-    none: "There is nothing to look at right now.",
-  },
-  sample: {
-    title: "Is the judge right?",
-    text: "Picked at random from one evaluation. The report says how often people agreed with the judge.",
-    none: "The judge has not graded a finding yet.",
-  },
-  ruled: {
-    title: "Findings that people have graded",
-    text: undefined,
-    none: "Nobody has graded a finding yet.",
-  },
-};
-
-function Findings({ open }: { open: number }) {
-  const filters = useFilters();
-  const { get, skip } = filters;
-  const chosen = FINDINGS[get("filter") as keyof typeof FINDINGS] ?? FINDINGS.open;
-  const query = useApi<Listed<GradedFinding>>("/evaluations/findings", {
-    filter: get("filter"),
-    evaluation: get("evaluation"),
-    skip,
-  });
-  return (
-    <Section
-      title={chosen.title}
-      description={chosen.text}
-      actions={
-        <Choice
-          filters={filters}
-          name="filter"
-          label="Which findings"
-          options={[
-            { value: "open", label: "To look at", count: open },
-            { value: "sample", label: "Random sample" },
-            { value: "ruled", label: "Graded by people" },
-          ]}
-        />
-      }
-    >
-      <Loaded query={query}>
-        {({ total, rows }) => (
-          <Paged
-            filters={filters}
-            total={total}
-            shown={rows.length}
-            none={<Nothing>{chosen.none}</Nothing>}
-          >
-            <ul className="divide-y">
-              {rows.map((row) => (
+            <GradeList<GradedFinding>
+              path="/evaluations/findings"
+              label="Which findings"
+              texts={FINDINGS}
+              open={grading.open}
+            >
+              {(row) => (
                 <GradedFindingCard
                   key={row.id}
                   finding={findingOf(row)}
@@ -157,14 +44,54 @@ function Findings({ open }: { open: number }) {
                     {modelName(row.model)}
                   </Link>
                 </GradedFindingCard>
-              ))}
-            </ul>
-          </Paged>
+              )}
+            </GradeList>
+          </>
         )}
       </Loaded>
-    </Section>
+    </Page>
   );
 }
+
+function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Json<Grading> }) {
+  const judge = judges.find(({ model }) => model === inUse);
+  return (
+    <JudgeSection
+      inUse={inUse}
+      begin={to.newEvaluation({ kind: "judges" })}
+      shares={[
+        { label: "Right ones recognised", share: judge?.right, none: "not tried yet" },
+        { label: "Wrong ones seen through", share: judge?.wrong, none: "not tried yet" },
+        {
+          label: "People agreed with it",
+          share: people,
+          unit: "finding",
+          none: "nobody has graded one yet",
+        },
+      ]}
+      none={`No model was tried as a judge yet. There are ${formatNumber(labelled.of)} findings with a known grade to try one on.`}
+    >
+      {judges.length > 0 && <JudgeTable judges={judges} inUse={inUse} />}
+    </JudgeSection>
+  );
+}
+
+const FINDINGS: GradeTexts = {
+  open: {
+    title: "Findings for a person to look at",
+    text: "The judge was not sure about these. What you say counts in place of its grade.",
+    none: "There is nothing to look at right now.",
+  },
+  sample: {
+    title: "Is the judge right?",
+    text: "Picked at random from one evaluation. The report says how often people agreed with the judge.",
+    none: "The judge has not graded a finding yet.",
+  },
+  ruled: {
+    title: "Findings that people have graded",
+    none: "Nobody has graded a finding yet.",
+  },
+};
 
 /** As the card of a finding wants it. */
 function findingOf(row: Json<GradedFinding>) {

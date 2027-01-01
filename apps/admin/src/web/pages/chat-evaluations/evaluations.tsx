@@ -5,12 +5,14 @@ import type { ChatEvaluationList, ChatEvaluationRow } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import { ShareBar } from "@/components/bars";
 import { ROW_LINK } from "@/components/code";
+import { StopButton } from "@/components/evaluations/actions";
 import { Choose, CompareBar, type Selection } from "@/components/evaluations/compare-bar";
 import { CostOf } from "@/components/evaluations/cost";
+import { First, Started } from "@/components/evaluations/list";
 import { RunningCard } from "@/components/evaluations/running-card";
 import { Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Actions, Nothing, Page, Panel, Section } from "@/components/page";
+import { Actions, Nothing, Page, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
@@ -23,7 +25,7 @@ import { useFilters } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { ChatRunnerNotice, JudgeLabel, StopButton } from "./frame";
+import { ChatRunnerNotice, JudgeLabel } from "./frame";
 import { MarkBox } from "./mark";
 
 type Evaluation = Json<ChatEvaluationRow>;
@@ -53,7 +55,14 @@ export function ChatEvaluationsPage() {
       <ChatRunnerNotice />
       <Loaded query={query}>
         {({ active, total, rows }) => {
-          if (!active.length && !total) return <First />;
+          if (!active.length && !total)
+            return (
+              <First begin={to.newChatEvaluation()}>
+                An evaluation runs test chats with a model of your choice. Short chats check that
+                every tool works. In long chats, a second model plays the person, and a judge grades
+                the result. Nothing reaches a real GitLab or Jira.
+              </First>
+            );
           return (
             <>
               {active.length > 0 && (
@@ -86,13 +95,6 @@ export function ChatEvaluationsPage() {
   );
 }
 
-const Started = ({ evaluation: { createdAt, startedBy } }: { evaluation: Evaluation }) => (
-  <>
-    <Ago at={createdAt} />
-    {startedBy && ` by ${startedBy}`}
-  </>
-);
-
 /** What came out so far, in one line. */
 function soFar({ short, long, judged }: Evaluation): string {
   const right = long?.score?.tries;
@@ -121,7 +123,7 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
       }
       over={trials.done}
       all={trials.of}
-      actions={<StopButton evaluation={evaluation} />}
+      actions={<StopButton path="/chat-evaluations" evaluation={evaluation} />}
     >
       {came && <p className="border-t pt-3 text-muted-foreground tabular-nums">So far: {came}</p>}
     </RunningCard>
@@ -251,20 +253,3 @@ function Judged({ judged }: Pick<Evaluation, "judged">) {
   if (!judged?.pairs.of) return <None>None yet</None>;
   return <Large value={(100 * judged.pairs.count) / judged.pairs.of}>of the pairs right</Large>;
 }
-
-/** What this is, while there is none. */
-const First = () => (
-  <Panel className="grid justify-items-start gap-4 p-4 md:p-6">
-    <div className="grid gap-1">
-      <h2 className="text-sm font-medium">There is no evaluation yet</h2>
-      <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        An evaluation runs test chats with a model of your choice. Short chats check that every tool
-        works. In long chats, a second model plays the person, and a judge grades the result.
-        Nothing reaches a real GitLab or Jira.
-      </p>
-    </div>
-    <Button asChild>
-      <Link to={to.newChatEvaluation()}>Start the first one</Link>
-    </Button>
-  </Panel>
-);

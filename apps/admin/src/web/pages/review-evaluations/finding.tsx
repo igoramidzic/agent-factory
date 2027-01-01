@@ -1,18 +1,14 @@
-import { CheckIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
-import type { Ruling, TestedBug, TrialFinding } from "@af/admin-api";
+import { useState, type ReactNode } from "react";
+import type { Ruling, TestedBug, TrialFinding, Verdict } from "@af/admin-api";
+import { GradeChoice, Overrule } from "@/components/evaluations/overrule";
 import { PARAGRAPH, Prose } from "@/components/prose";
-import { Refusal } from "@/components/refusal";
 import { SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Textarea } from "@/components/ui/textarea";
 import { Written } from "@/components/written";
-import { post, type Json } from "@/lib/api";
+import type { Json } from "@/lib/api";
 import { VERDICT_WORDS } from "@/lib/review-evaluations/words";
-import { useChange } from "./actions";
 
 type Finding = Json<TrialFinding>;
 type Bug = Pick<TestedBug, "id" | "title">;
@@ -102,7 +98,7 @@ export function GradedFindingCard({
           </p>
         )}
       </div>
-      {judged && !known && <Overrule finding={finding} planted={planted} asked={asked} />}
+      {judged && !known && <FindingOverrule finding={finding} planted={planted} asked={asked} />}
     </li>
   );
 }
@@ -118,7 +114,7 @@ const CHOICES: { value: Ruling; label: string; text: string }[] = [
 ];
 
 /** What a person says of a finding counts in place of the judge's grade. */
-function Overrule({
+function FindingOverrule({
   finding: { id, verdict, bugs, judged, ruling },
   planted,
   asked,
@@ -127,85 +123,35 @@ function Overrule({
   planted: Bug[];
   asked: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<Ruling>();
   const [reported, setReported] = useState<string[]>([]);
-  const [because, setBecause] = useState("");
-  const group = useId();
-  const rule = useChange(
-    (body: { verdict: Ruling | null; bugs: string[]; because: string }) =>
-      post(`/evaluations/findings/${id}`, body),
-    () => setOpen(false),
-  );
-  const begin = () => {
-    rule.reset();
-    setChosen(verdict === "unclear" ? undefined : (verdict ?? undefined));
-    // With one bug there is nothing to choose from.
-    setReported(planted.length === 1 ? [planted[0]!.id] : bugs);
-    setBecause(ruling?.because ?? "");
-    setOpen(true);
-  };
-  if (!open)
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        {asked && !ruling && judged && judged.verdict !== "unclear" && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={rule.isPending}
-            onClick={() =>
-              rule.mutate({ verdict: judged.verdict as Ruling, bugs: judged.bugs, because: "" })
-            }
-          >
-            <CheckIcon />
-            The judge is right
-          </Button>
-        )}
-        <Button type="button" variant="outline" size="sm" onClick={begin}>
-          {ruling ? "Change the grade" : verdict === "unclear" ? "Grade it" : "Correct the grade"}
-        </Button>
-        {ruling && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={rule.isPending}
-            onClick={() => rule.mutate({ verdict: null, bugs: [], because: "" })}
-          >
-            Go by the judge again
-          </Button>
-        )}
-        <Refusal error={rule.error} />
-      </div>
-    );
+  const grade = (verdict: Verdict | null, bugs: string[] = []) => ({ verdict, bugs });
   const ready = chosen && (chosen !== "found" || reported.length > 0);
   return (
-    <form
-      className="grid max-w-3xl gap-3 border bg-muted/30 p-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready)
-          rule.mutate({ verdict: chosen, bugs: chosen === "found" ? reported : [], because });
+    <Overrule
+      path="/evaluations"
+      graded={`findings/${id}`}
+      legend="What it is"
+      unsure={verdict === "unclear"}
+      ruling={ruling}
+      judged={
+        asked && judged && judged.verdict !== "unclear" ? grade(judged.verdict, judged.bugs) : null
+      }
+      none={grade(null)}
+      chosen={ready ? grade(chosen, chosen === "found" ? reported : []) : undefined}
+      onBegin={() => {
+        setChosen(verdict === "unclear" ? undefined : (verdict ?? undefined));
+        // With one bug there is nothing to choose from.
+        setReported(planted.length === 1 ? [planted[0]!.id] : bugs);
       }}
     >
-      <fieldset className="grid gap-2">
-        <legend className="sr-only">What it is</legend>
-        {CHOICES.filter(({ value }) => value !== "found" || planted.length).map(
+      {(name) =>
+        CHOICES.filter(({ value }) => value !== "found" || planted.length).map(
           ({ value, label, text }) => (
             <div key={value} className="grid gap-1.5">
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="radio"
-                  name={group}
-                  className="mt-0.5 size-4 shrink-0 accent-foreground"
-                  checked={chosen === value}
-                  onChange={() => setChosen(value)}
-                />
-                <span>
-                  {label} <span className="text-muted-foreground">{text}</span>
-                </span>
-              </label>
+              <GradeChoice name={name} checked={chosen === value} onChoose={() => setChosen(value)}>
+                {label} <span className="text-muted-foreground">{text}</span>
+              </GradeChoice>
               {value === "found" && chosen === "found" && planted.length > 1 && (
                 <ul className="grid gap-1.5 pl-6.5">
                   {planted.map((bug) => (
@@ -229,29 +175,8 @@ function Overrule({
               )}
             </div>
           ),
-        )}
-      </fieldset>
-      <div className="grid gap-1.5">
-        <label htmlFor={`${group}-because`}>
-          Why <span className="text-muted-foreground">(for whoever reads it later)</span>
-        </label>
-        <Textarea
-          id={`${group}-because`}
-          maxLength={2000}
-          className="bg-card"
-          value={because}
-          onChange={(event) => setBecause(event.target.value)}
-        />
-      </div>
-      <Refusal error={rule.error} />
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!ready || rule.isPending}>
-          {rule.isPending ? "Saving…" : "Save"}
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+        )
+      }
+    </Overrule>
   );
 }

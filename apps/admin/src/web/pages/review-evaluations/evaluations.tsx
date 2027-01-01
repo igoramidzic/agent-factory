@@ -5,7 +5,9 @@ import type { EvaluationKind, EvaluationList, EvaluationRow } from "@af/admin-ap
 import { modelName } from "@af/core/model-name";
 import { ShareBar } from "@/components/bars";
 import { ROW_LINK } from "@/components/code";
+import { StopButton } from "@/components/evaluations/actions";
 import { Choose, CompareBar, type Selection } from "@/components/evaluations/compare-bar";
+import { First, Started } from "@/components/evaluations/list";
 import { RunningCard } from "@/components/evaluations/running-card";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -22,7 +24,6 @@ import { sizeOf, titleOf } from "@/lib/review-evaluations/names";
 import { countsOf, handledIn, isQueued } from "@/lib/review-evaluations/results";
 import { EVALUATION_KINDS, evaluationWord } from "@/lib/review-evaluations/words";
 import { cn } from "@/lib/utils";
-import { StopButton } from "./actions";
 import { KindLabel, Progress, RunnerNotice, useRunner } from "./frame";
 
 type Evaluation = Json<EvaluationRow>;
@@ -67,7 +68,14 @@ export function EvaluationsPage() {
       <RunnerNotice />
       <Loaded query={query}>
         {({ active, kind, rows, totals }) => {
-          if (!active.length && !totals.reviews && !totals.judges) return <First />;
+          if (!active.length && !totals.reviews && !totals.judges)
+            return (
+              <First begin={to.newEvaluation()}>
+                A model reviews pull requests in which bugs were planted, and gets a score for what
+                it finds. Afterwards, up to four evaluations can be compared in a report. Nothing is
+                written to a code host.
+              </First>
+            );
           const counts = { ...totals, all: totals.reviews + totals.judges };
           const queued = active.filter(isQueued);
           const running = active.filter((one) => !isQueued(one));
@@ -131,13 +139,6 @@ const Counted = ({ count, children }: { count: number; children: string }) => (
   </>
 );
 
-const Started = ({ evaluation: { createdAt, startedBy } }: { evaluation: Evaluation }) => (
-  <>
-    <Ago at={createdAt} />
-    {startedBy && ` by ${startedBy}`}
-  </>
-);
-
 function RunningOne({ evaluation }: { evaluation: Evaluation }) {
   const { over, all } = countsOf(evaluation.trials);
   return (
@@ -152,7 +153,7 @@ function RunningOne({ evaluation }: { evaluation: Evaluation }) {
       }
       over={over}
       all={all}
-      actions={<StopButton evaluation={evaluation} />}
+      actions={<StopButton path="/evaluations" evaluation={evaluation} />}
     >
       {evaluation.score !== null && (
         <p className="border-t pt-3 text-muted-foreground">
@@ -188,7 +189,7 @@ const Queue = ({ evaluations }: { evaluations: Evaluation[] }) => (
           <p className="text-right text-muted-foreground max-sm:hidden">
             <Started evaluation={evaluation} />
           </p>
-          <StopButton evaluation={evaluation} />
+          <StopButton path="/evaluations" evaluation={evaluation} />
         </li>
       ))}
     </ol>
@@ -310,21 +311,4 @@ const ScoreOf = ({ evaluation: { kind, score, handles } }: { evaluation: Evaluat
       <span className="text-muted-foreground">–</span>
     )}
   </span>
-);
-
-/** What this is, while there is none. */
-const First = () => (
-  <Panel className="grid justify-items-start gap-4 p-4 md:p-6">
-    <div className="grid gap-1">
-      <h2 className="text-sm font-medium">There is no evaluation yet</h2>
-      <p className="max-w-3xl leading-relaxed text-muted-foreground">
-        A model reviews pull requests in which bugs were planted, and gets a score for what it
-        finds. Afterwards, up to four evaluations can be compared in a report. Nothing is written to
-        a code host.
-      </p>
-    </div>
-    <Button asChild>
-      <Link to={to.newEvaluation()}>Start the first one</Link>
-    </Button>
-  </Panel>
 );

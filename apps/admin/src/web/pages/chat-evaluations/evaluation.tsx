@@ -1,25 +1,16 @@
-import { CopyPlusIcon, FileTextIcon, PlayIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { PlayIcon } from "lucide-react";
+import { useParams } from "react-router";
 import type { WatchedChatEvaluation } from "@af/admin-api";
+import { EvaluationActions, ReportButton, useChange } from "@/components/evaluations/actions";
 import { CostOf } from "@/components/evaluations/cost";
+import { Started } from "@/components/evaluations/list";
 import { Bar } from "@/components/evaluations/running-card";
 import { Loaded } from "@/components/loaded";
 import { Actions, Intro, Page, Panel } from "@/components/page";
 import { Refusal } from "@/components/refusal";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
-import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { post, type Json } from "@/lib/api";
 import { chatSizeOf, chatTitleOf, rolesText } from "@/lib/chat-evaluations/names";
 import { costParts, usedBy } from "@/lib/chat-evaluations/use";
@@ -27,7 +18,7 @@ import { chatWord } from "@/lib/chat-evaluations/words";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { Areas, useEvaluation } from "./areas";
-import { ChatRunnerNotice, JudgeLabel, StopButton, useChange } from "./frame";
+import { ChatRunnerNotice, JudgeLabel } from "./frame";
 import { JudgedPairs } from "./judges";
 import { MarkPanel } from "./mark";
 import { RightNow } from "./right-now";
@@ -50,14 +41,13 @@ export function ChatEvaluationPage() {
 }
 
 function Evaluation({ evaluation }: { evaluation: Detail }) {
-  const { createdAt, startedBy, revision, rows, judged } = evaluation;
+  const { id, kind, trials, revision, rows, judged } = evaluation;
   const roles = rolesText(evaluation);
   return (
     <>
       <Intro>
         {chatSizeOf(evaluation)}. {roles && `${roles}. `}
-        Started <Ago at={createdAt} />
-        {startedBy && ` by ${startedBy}`}
+        Started <Started evaluation={evaluation} />
         {revision && (
           <>
             {" "}
@@ -67,7 +57,14 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
         .
       </Intro>
       <Actions>
-        <EvaluationActions evaluation={evaluation} />
+        {kind === "chats" && trials.done > 0 && <ReportButton to={to.newChatReport(id)} />}
+        <EvaluationActions
+          path="/chat-evaluations"
+          evaluation={evaluation}
+          again={to.newChatEvaluation({ like: id })}
+          list={to.chatEvaluations()}
+          lost="Its results, its conversations and what people said about its grades are gone for good. Saved reports stay as they are."
+        />
       </Actions>
       <ChatRunnerNotice />
       <Progress evaluation={evaluation} />
@@ -103,7 +100,7 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
 /** How far it is, or why it is not over, and how it can go on. */
 function Progress({ evaluation }: { evaluation: Detail }) {
   const { id, state, trials, rows } = evaluation;
-  const go = useChange(() => post(`/chat-evaluations/${id}/continue`));
+  const go = useChange("/chat-evaluations", () => post(`/chat-evaluations/${id}/continue`));
   /** What cannot be done here will not work the next time either. */
   const missing = rows
     .flatMap(({ tries }) => tries)
@@ -162,81 +159,5 @@ function Took({ evaluation }: { evaluation: Detail }) {
         hint="of all answers, one after the other"
       />
     </Stats>
-  );
-}
-
-function EvaluationActions({ evaluation }: { evaluation: Detail }) {
-  const { id, kind, state, trials } = evaluation;
-  return (
-    <>
-      {kind === "chats" && trials.done > 0 && (
-        <Button variant="outline" asChild>
-          <Link to={to.newChatReport(id)}>
-            <FileTextIcon />
-            Report
-          </Link>
-        </Button>
-      )}
-      {state === "running" ? (
-        <StopButton evaluation={evaluation} />
-      ) : (
-        <Button variant="outline" asChild>
-          <Link to={to.newChatEvaluation({ like: id })}>
-            <CopyPlusIcon />
-            Start one like it
-          </Link>
-        </Button>
-      )}
-      <Delete id={id} />
-    </>
-  );
-}
-
-function Delete({ id }: { id: string }) {
-  const [asking, setAsking] = useState(false);
-  const navigate = useNavigate();
-  const remove = useChange(
-    () => post(`/chat-evaluations/${id}/delete`),
-    () => void navigate(to.chatEvaluations()),
-  );
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="Delete this evaluation"
-        title="Delete this evaluation"
-        onClick={() => {
-          remove.reset();
-          setAsking(true);
-        }}
-      >
-        <Trash2Icon />
-      </Button>
-      <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Delete this evaluation?</DialogTitle>
-            <DialogDescription>
-              Its results, its conversations and what people said about its grades are gone for
-              good. Saved reports stay as they are.
-            </DialogDescription>
-          </DialogHeader>
-          <Refusal error={remove.error} />
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">Cancel</Button>
-            </DialogClose>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              {remove.isPending ? "Deleting…" : "Delete it"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }

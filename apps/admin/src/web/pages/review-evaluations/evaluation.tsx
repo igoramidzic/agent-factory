@@ -1,25 +1,24 @@
-import { FileTextIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
-import type { EvaluationDetail, ModelResult } from "@af/admin-api";
+import { useParams } from "react-router";
+import type { EvaluationDetail, EvaluationKind, ModelResult } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
+import { EvaluationActions, ReportButton } from "@/components/evaluations/actions";
 import { Cost } from "@/components/evaluations/cost";
+import { Started } from "@/components/evaluations/list";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Actions, Intro, Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
-import { Ago } from "@/components/time";
-import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { sizeOf, titleOf } from "@/lib/review-evaluations/names";
 import { countsOf, tokensOf } from "@/lib/review-evaluations/results";
 import { evaluationWord } from "@/lib/review-evaluations/words";
-import { Continue, EvaluationActions } from "./actions";
 import { ByGroup } from "./by-group";
 import { ChangeSize } from "./change-size";
+import { Continue } from "./continue";
 import { FoundBy } from "./found-by";
 import { KindLabel, Progress, RunnerNotice } from "./frame";
 import { JudgeNumbers, MistakeKinds } from "./judges";
@@ -30,6 +29,14 @@ import { ReviewTimes } from "./review-times";
 import { ScorePanel } from "./score";
 
 type Detail = Json<EvaluationDetail>;
+
+/** What is gone with one that somebody deletes. */
+const LOST: Record<EvaluationKind, string> = {
+  reviews:
+    "Its reviews and grades are gone for good, with what people said of them. They no longer count in the comparison of the models. Saved reports stay as they are.",
+  judges:
+    "Its results are gone for good, and no longer count for how far this judge can be trusted.",
+};
 
 export function EvaluationPage() {
   const { id = "" } = useParams();
@@ -51,7 +58,7 @@ export function EvaluationPage() {
 }
 
 function Evaluation({ evaluation }: { evaluation: Detail }) {
-  const { kind, judge, startedBy, createdAt, state, trials, used, judgeTokens } = evaluation;
+  const { kind, judge, state, trials, used, judgeTokens } = evaluation;
   const { result, cases, cells, judged, misjudged, instructions } = evaluation;
   const repeats = Math.max(1, ...cells.map(({ repeat }) => repeat));
   const byJudge = judgeTokens.input + judgeTokens.output;
@@ -64,19 +71,20 @@ function Evaluation({ evaluation }: { evaluation: Detail }) {
   return (
     <>
       <Intro>
-        {sizeOf({ ...evaluation, cases: cases.length, repeats })}. Started <Ago at={createdAt} />
-        {startedBy && ` by ${startedBy}`}
+        {sizeOf({ ...evaluation, cases: cases.length, repeats })}. Started{" "}
+        <Started evaluation={evaluation} />
       </Intro>
       <Actions>
         {kind === "reviews" && trials.done > 0 && (
-          <Button asChild>
-            <Link to={to.newReport(evaluation.id)}>
-              <FileTextIcon />
-              Report
-            </Link>
-          </Button>
+          <ReportButton to={to.newReport(evaluation.id)} main />
         )}
-        <EvaluationActions evaluation={evaluation} />
+        <EvaluationActions
+          path="/evaluations"
+          evaluation={evaluation}
+          again={to.newEvaluation({ like: evaluation.id })}
+          list={to.evaluations()}
+          lost={LOST[kind]}
+        />
       </Actions>
       {state !== "finished" && <RunnerNotice />}
       {(state !== "finished" || trials.failed > 0) && <Status evaluation={evaluation} />}

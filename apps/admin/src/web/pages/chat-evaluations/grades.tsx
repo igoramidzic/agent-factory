@@ -7,7 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { characterOf, tallyOf, type Rated } from "@/lib/chat-evaluations/rated";
 import { VERDICTS } from "@/lib/chat-evaluations/words";
 import { cn } from "@/lib/utils";
-import { Overrule } from "./grade";
+import { GradeOverrule } from "./grade";
 import { placeOf, type Shown, type Trial } from "./trial-parts";
 
 /** What somebody has to look at comes first. */
@@ -202,7 +202,7 @@ function Requirement({
             {!because && !guide && (
               <p className="text-muted-foreground">The judge has not said anything about it yet.</p>
             )}
-            {grade && !known && <Overrule grade={grade} asked={false} />}
+            {grade && !known && <GradeOverrule grade={grade} asked={false} />}
           </div>
         </CollapsibleContent>
       </Collapsible>

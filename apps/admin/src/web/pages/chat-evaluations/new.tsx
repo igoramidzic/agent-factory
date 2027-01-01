@@ -1,6 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
-import { useNavigate } from "react-router";
+import { useState } from "react";
 import type {
   ChatEvaluationDetail,
   ChatEvaluationKind,
@@ -8,16 +6,14 @@ import type {
   NewChatEvaluation,
 } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
+import { KindChoice, NameField, TriesField, useCreate } from "@/components/evaluations/form";
 import { ModelCards } from "@/components/evaluations/model-cards";
 import { WITH_START } from "@/components/evaluations/start-box";
-import { Field } from "@/components/field";
-import { Segments } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { MoreOptions } from "@/components/more-options";
 import { OptionCards } from "@/components/option-cards";
 import { Page, Section } from "@/components/page";
-import { Input } from "@/components/ui/input";
-import { post, useApi, type Json } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { chatsOf } from "@/lib/chat-evaluations/names";
 import { useFilters } from "@/lib/filters";
@@ -29,7 +25,6 @@ import { TestChoice } from "./test-choice";
 
 type Setup = Json<ChatSetup>;
 
-const TRIES = [1, 2, 3, 4, 5].map((tries) => ({ value: String(tries), label: String(tries) }));
 const KINDS: { value: ChatEvaluationKind; label: string; text: string }[] = [
   {
     value: "chats",
@@ -69,7 +64,7 @@ function choicesOf(
 
 export function NewChatEvaluationPage() {
   const { deployed } = useApp();
-  const { get, set } = useFilters();
+  const { get } = useFilters();
   const like = get("like");
   const setup = useApi<ChatSetup>("/chat-evaluations/setup");
   const earlier = useApi<ChatEvaluationDetail>(
@@ -94,16 +89,7 @@ export function NewChatEvaluationPage() {
           // One that was deleted meanwhile leaves the form as it always begins.
           (!like || !earlier.isPending) && (
             <>
-              <Section title="What do you want to know?">
-                <OptionCards
-                  label="What do you want to know?"
-                  options={KINDS}
-                  value={kind}
-                  onChange={(kind) =>
-                    set({ like: undefined, kind: kind === "judges" ? kind : undefined })
-                  }
-                />
-              </Section>
+              <KindChoice options={KINDS} kind={kind} />
               <Form
                 key={`${kind} ${like}`}
                 kind={kind}
@@ -131,22 +117,13 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
   const [chosen, setChosen] = useState(() => new Set(start.tests));
   const [tries, setTries] = useState(start.tries);
   const [name, setName] = useState(start.name);
-  const id = useId();
-  const client = useQueryClient();
-  const navigate = useNavigate();
   const judging = kind === "judges";
   const mine = tests.filter((test) => chosen.has(test.id));
   const long = mine.filter((test) => test.long).length;
   /** Only long chats have somebody who is played, and need grades. */
   const played = !judging && long > 0;
 
-  const create = useMutation({
-    mutationFn: (input: NewChatEvaluation) => post<{ id: string }>("/chat-evaluations", input),
-    onSuccess: async ({ id }) => {
-      await navigate(to.chatEvaluation(id));
-      void client.invalidateQueries({ queryKey: ["/chat-evaluations"] });
-    },
-  });
+  const create = useCreate<NewChatEvaluation>("/chat-evaluations", to.chatEvaluation);
   const missing = !judging && !chosen.size ? "Choose at least one test chat." : undefined;
 
   return (
@@ -250,36 +227,22 @@ function Form({ kind, setup, start }: { kind: ChatEvaluationKind; setup: Setup; 
           </>
         )}
         <MoreOptions open={start.tries > 1}>
-          <Field
-            label={judging ? "Tries for each chat" : "Tries for each test chat"}
-            hint={
-              judging
-                ? "More tries give a more reliable result, but cost more."
-                : "A model does not answer the same way twice, so three tries show more than one. A short chat that fails is always tried again."
-            }
-          >
-            <Segments
-              label={judging ? "Tries for each chat" : "Tries for each test chat"}
-              options={TRIES}
-              value={String(tries)}
-              onChange={(value) => setTries(Number(value))}
+          {judging ? (
+            <TriesField label="Tries for each chat" tries={tries} onChange={setTries} />
+          ) : (
+            <TriesField
+              label="Tries for each test chat"
+              hint="A model does not answer the same way twice, so three tries show more than one. A short chat that fails is always tried again."
+              tries={tries}
+              onChange={setTries}
             />
-          </Field>
-          <Field
-            label="Name"
-            htmlFor={`${id}-name`}
-            hint="Optional. For example, what you changed. If you leave it empty, it gets the name of the model."
-          >
-            <Input
-              id={`${id}-name`}
-              maxLength={120}
-              autoComplete="off"
-              className="bg-card"
-              placeholder={modelName(judging ? judge : model)}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
+          )}
+          <NameField
+            hint="For example, what you changed."
+            usual={modelName(judging ? judge : model)}
+            name={name}
+            onChange={setName}
+          />
         </MoreOptions>
       </div>
       <Start
