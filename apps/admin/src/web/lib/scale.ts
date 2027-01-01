@@ -57,6 +57,24 @@ export function scores(lowest = 0): Axis {
   };
 }
 
+/**
+ * Only as much of the scores from 0 to 100 as is needed, so that those which are close to each other
+ * stand apart. It is never less than 20 points, or a small difference would look like a big one.
+ */
+export function zoomed(ranges: { low: number; high: number }[]): Axis {
+  const to = Math.min(100, Math.ceil(Math.max(20, ...ranges.map(({ high }) => high)) / 10) * 10);
+  const lowest = Math.min(to, ...ranges.map(({ low }) => low));
+  const from = Math.max(0, Math.min(to - 20, Math.floor(lowest / 10) * 10));
+  const step = to - from > 50 ? 20 : 10;
+  return {
+    place: (value) => (value - from) / (to - from),
+    ticks: Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, index) => ({
+      at: to - index * step,
+      label: formatNumber(to - index * step),
+    })).reverse(),
+  };
+}
+
 /** Parts of a hundred, of which none is no accident. */
 export const PERCENT: Axis = {
   place: (value) => value / 100,
@@ -73,6 +91,24 @@ export function overTime(times: number[]): Axis {
       .filter((at, index) => !index || formatDate(at) !== formatDate(first))
       .map((at) => ({ at, label: formatDate(at) })),
   };
+}
+
+/** So much of the width does a day take, with some room beside it. */
+const DAY = 0.2;
+/**
+ * One after the other, the oldest first, and equally far apart however much time was between them.
+ * So several of one day do not cover each other. A value is the position in `times`. A day is
+ * written below its first one, and where there is no room for all days, the latest ones are.
+ */
+export function inOrder(times: number[]): Axis {
+  const last = times.length - 1;
+  const place = (index: number) => (last ? 0.06 + (0.88 * index) / last : 0.5);
+  const ticks: Axis["ticks"] = [];
+  for (const [at, label] of [...times.map((time) => formatDate(time)).entries()].reverse()) {
+    if (at && formatDate(times[at - 1]!) === label) continue;
+    if (!ticks.length || place(ticks[0]!.at) - place(at) >= DAY) ticks.unshift({ at, label });
+  }
+  return { place, ticks };
 }
 
 const LADDER = [10, 30, 100, 300, 1000, 3000, 10_000, 30_000, 100_000];

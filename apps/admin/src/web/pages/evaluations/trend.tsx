@@ -18,7 +18,7 @@ import {
 } from "@/lib/evaluations";
 import { formatDate, formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
-import { overTime, scores } from "@/lib/scale";
+import { inOrder, zoomed } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 
 type Past = Json<PastScore>;
@@ -35,12 +35,12 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
   const several = rows.filter((mine) => mine.length > 1);
   const name = namesOf(rows.map(last));
   const once = rows.filter((mine) => mine.length === 1).map((mine) => name(mine[0]!));
-  const x = { ...overTime(past.map(({ at }) => Date.parse(at))), title: "" };
-  const y = { ...scores(Math.min(...past.map(({ score }) => score.low))), title: "Score" };
+  // All have the same one, so that the models can be compared.
+  const y = { ...zoomed(several.flat().map(({ score }) => score)), title: "Score" };
   return (
     <ChartPanel
       title="Scores over time"
-      description="One for each evaluation. A line joins two that can be compared."
+      description="Each square is one evaluation, from the oldest to the newest. The bar through it shows how far the score could be off by chance. A line joins evaluations that can be compared."
       table={(heading) => (
         <Table aria-labelledby={heading}>
           <Head>
@@ -88,7 +88,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
       {() => (
         <>
           {several.length > 0 && (
-            <ul className="grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+            <ul className={cn("grid gap-8 sm:grid-cols-2", several.length > 2 && "lg:grid-cols-3")}>
               {several.map((mine) => (
                 <li
                   key={contenderKey(mine[0]!)}
@@ -99,17 +99,18 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                   </h3>
                   <Plot
                     name={`Scores of ${name(mine[0]!)} over time`}
-                    x={x}
+                    x={{ ...inOrder(mine.map(({ at }) => Date.parse(at))), title: "" }}
                     y={y}
-                    height={128}
+                    height={192}
                     lines={runsOf(mine).map((run) =>
-                      run.map(({ at, score }) => ({ x: Date.parse(at), y: score.value })),
+                      run.map((past) => ({ x: mine.indexOf(past), y: past.score.value })),
                     )}
-                    dots={mine.map((past) => ({
-                      x: Date.parse(past.at),
+                    dots={mine.map((past, index) => ({
+                      x: index,
                       y: past.score.value,
                       low: past.score.low,
                       high: past.score.high,
+                      above: String(Math.round(past.score.value)),
                       name: [past.name, dayOf(past)].filter(Boolean).join(", "),
                       facts: [
                         {

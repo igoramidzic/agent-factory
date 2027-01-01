@@ -4,7 +4,15 @@ import { limitOf, limitText } from "../src/web/components/limit-input";
 import * as evaluations from "../src/web/lib/evaluations";
 import { formatDollars } from "../src/web/lib/format";
 import { costOf } from "../src/web/lib/prices";
-import { beside, fromZero, manifold, overTime, scores } from "../src/web/lib/scale";
+import {
+  beside,
+  fromZero,
+  inOrder,
+  manifold,
+  overTime,
+  scores,
+  zoomed,
+} from "../src/web/lib/scale";
 import { evaluationWord, trialWord } from "../src/web/lib/words";
 import { HAIKU, OPUS, past, result, setup, size, SONNET, took } from "./evaluation-answers";
 
@@ -312,6 +320,35 @@ describe("an axis", () => {
       [80, 90, 100],
     ]);
     expect(scores(45).place(70)).toBeCloseTo(0.5);
+  });
+
+  it("shows only the part of the scores that is needed, so that close ones stand apart", () => {
+    const at = (...ranges: { low: number; high: number }[]) =>
+      zoomed(ranges).ticks.map(({ at }) => at);
+    expect(at({ low: 69, high: 97 }, { low: 88, high: 100 })).toEqual([60, 70, 80, 90, 100]);
+    expect(at({ low: 42, high: 58 })).toEqual([40, 50, 60]);
+    expect(at({ low: 5, high: 95 })).toEqual([0, 20, 40, 60, 80, 100]);
+    // Never so close that a small difference looks like a big one.
+    expect(at({ low: 99, high: 100 })).toEqual([80, 90, 100]);
+    expect(at({ low: 0, high: 2 })).toEqual([0, 10, 20]);
+    expect(zoomed([{ low: 69, high: 97 }]).place(80)).toBeCloseTo(0.5);
+  });
+
+  it("gives each evaluation a place of its own, also where several are of one day", () => {
+    const [early, late] = [Date.UTC(2026, 11, 27, 12), Date.UTC(2027, 0, 1, 12)];
+    const axis = inOrder([early, late, late + 1000, late + 2000]);
+    const places = [0, 1, 2, 3].map(axis.place);
+    expect(places[1]! - places[0]!).toBeCloseTo(places[3]! - places[2]!);
+    expect(places[3]! - places[2]!).toBeGreaterThan(0.25);
+    expect(axis.ticks).toEqual([
+      { at: 0, label: "27 Dec" },
+      { at: 1, label: "1 Jan" },
+    ]);
+    expect(inOrder([early]).place(0)).toBe(0.5);
+    // Of many days, only as many are written as have room.
+    const days = inOrder(Array.from({ length: 30 }, (_, day) => early + day * 86_400_000));
+    expect(days.ticks.length).toBeLessThan(6);
+    expect(days.ticks.at(-1)!.at).toBe(29);
   });
 
   it("of sizes gives each step as many times more the same room", () => {

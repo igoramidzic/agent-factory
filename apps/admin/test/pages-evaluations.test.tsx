@@ -1041,6 +1041,7 @@ describe("all evaluations together", () => {
         (line) => line.getAttribute("points")!.split(" ").length,
       ),
     ).toEqual([1, 2]);
+    for (const score of ["55", "75"]) expect(within(chart).getByText(score)).toBeTruthy();
     chart.focus();
     await user.keyboard("{ArrowRight}{ArrowRight}");
     expect(said(within(chart).getByRole("status"))).toMatch(

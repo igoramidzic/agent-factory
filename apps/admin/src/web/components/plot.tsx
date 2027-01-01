@@ -16,6 +16,8 @@ export interface Dot {
   facts: { label: string; value: string }[];
   /** Written beside it, where there is room. */
   label?: string;
+  /** A short one, such as its number, right above its range. */
+  above?: string;
   /** Where a click leads. */
   to?: string;
 }
@@ -25,6 +27,8 @@ type Point = Pick<Dot, "x" | "y">;
 /** So wide is a letter, about, and the plot until it was measured. */
 const LETTER = 6.7;
 const WIDTH = 600;
+/** From one number above a dot to the next, in pixels. */
+const NUMBER = 20;
 
 /**
  * Dots between two axes, with lines through those that belong together. The one closest to the pointer
@@ -98,6 +102,13 @@ export function Plot({
     width,
     height,
   );
+
+  // From the last one back, so that the newest always has its number.
+  const numbered = order.reduceRight<number[]>((chosen, index) => {
+    const next = chosen.at(-1);
+    const room = next === undefined ? Infinity : x.place(dots[next]!.x) - x.place(dots[index]!.x);
+    return dots[index]!.above && room * width >= NUMBER ? [...chosen, index] : chosen;
+  }, []);
 
   return (
     <div
@@ -185,12 +196,26 @@ export function Plot({
             />
           </div>
         ))}
+        {numbered.map((index) => {
+          const { x: at, y: value, high = value, above } = dots[index]!;
+          return (
+            <span
+              key={index}
+              aria-hidden="true"
+              className="absolute -mt-1.5 -translate-x-1/2 -translate-y-full leading-none font-medium tabular-nums [text-shadow:0_0_2px_var(--card),0_0_2px_var(--card),0_0_4px_var(--card)]"
+              style={{ left: `${left(at)}%`, top: `${top(Math.max(value, high))}%` }}
+            >
+              {above}
+            </span>
+          );
+        })}
         {named.map((dot, index) => {
           const place = places[index];
           return (
             place && (
               <span
-                key={dot.name}
+                // Two can have the same name.
+                key={index}
                 aria-hidden="true"
                 // The lines go on behind it, and it can still be read.
                 className={cn(
