@@ -1,38 +1,16 @@
-/**
- * Claude through the Claude Code that is installed on this machine, on the plan of whoever is signed
- * in to it. It is for work that a person starts for themselves here, such as evaluations. It is not
- * among the providers of the registry, so that no service can offer it to others.
- *
- * Claude Code signs in by itself. Nothing here reads its credentials.
- *
- * It runs a loop of its own, and so do we. So each of our runs is one process: it asks for our tools
- * over MCP, and each call waits here until our loop comes back with its result in the next request.
- */
+/** One process of Claude Code: how it is started, what it is told and what it writes. */
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isTracing, type LanguageModel } from "@af/core";
-import { APICallError, type LanguageModelMiddleware } from "ai";
-import { tracedModel } from "./traced";
+import { APICallError } from "ai";
 
-type Model = Parameters<NonNullable<LanguageModelMiddleware["wrapStream"]>>[0]["model"];
-type Options = Parameters<Model["doStream"]>[0];
-type StreamPart =
-  Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer Part>
-    ? Part
-    : never;
-type Message = Options["prompt"][number];
-type ToolPart = Extract<Message, { role: "tool" }>["content"][number];
-type FinishReason = Extract<StreamPart, { type: "finish" }>["finishReason"]["unified"];
-
-const SERVER = "work";
+/** What Claude Code calls our tools' server. */
+export const SERVER = "work";
 const TOOL = `mcp__${SERVER}__`;
 /** Our loop does not say when it is done. Its tools are fast, so nobody comes back after this. */
 const IDLE_MS = 30_000;
@@ -59,13 +37,6 @@ const PASSED = [
   "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 const EFFORTS = ["low", "medium", "high", "xhigh"];
-const FINISHED: Record<string, FinishReason> = {
-  tool_use: "tool-calls",
-  end_turn: "stop",
-  stop_sequence: "stop",
-  max_tokens: "length",
-  refusal: "content-filter",
-};
 const PLAN_LIMIT = /hit your .*limit|usage limit|limit reached|out of .*(?:usage|credits)/i;
 
 interface Usage {
@@ -111,7 +82,7 @@ export interface Answer {
   stop: string;
   usage: Usage;
 }
-interface Result {
+export interface Result {
   text: string;
   isError: boolean;
 }
@@ -138,16 +109,6 @@ export interface ClaudeRun {
   /** Nobody comes back with the results of its calls after this. */
   idleMs?: number;
 }
-interface Rpc {
-  id?: string | number;
-  method: string;
-  params?: {
-    protocolVersion?: string;
-    name?: string;
-    _meta?: Record<string, unknown>;
-  };
-}
-
 /** Its own words can hold parts of the request, so only ours are kept. */
 export const failure = (message: string, statusCode: number) =>
   new APICallError({
@@ -164,20 +125,6 @@ function failureOf({ result = "", api_error, api_error_status }: Line & { type: 
   if (PLAN_LIMIT.test(result)) return planLimit();
   if (api_error === "no_credential") return failure("Claude Code is not signed in.", 401);
   return failure("Claude Code could not get an answer.", api_error_status ?? 500);
-}
-
-const textOf = (message: Message): string =>
-  typeof message.content === "string"
-    ? message.content
-    : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-
-function resultOf(part: Extract<ToolPart, { type: "tool-result" }>): Result {
-  const { output } = part;
-  if (output.type === "text" || output.type === "error-text")
-    return { text: output.value, isError: output.type === "error-text" };
-  if (output.type === "execution-denied")
-    return { text: output.reason ?? "It was denied.", isError: true };
-  return { text: JSON.stringify(output.value), isError: output.type === "error-json" };
 }
 
 /** One run of our loop, and the process that answers it. */
@@ -449,216 +396,4 @@ export class Session {
     this.waiting.resolve(answer);
     this.waiting = undefined;
   }
-}
-
-function partsOf({ model, blocks, stop, usage }: Answer): StreamPart[] {
-  const fresh = usage.input_tokens ?? 0;
-  const cacheRead = usage.cache_read_input_tokens ?? 0;
-  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
-  return [
-    { type: "stream-start", warnings: [] },
-    { type: "response-metadata", modelId: model },
-    ...[...blocks].flatMap(([index, { type, id, name, text }]): StreamPart[] => {
-      if (type === "tool_use")
-        return [{ type: "tool-call", toolCallId: id, toolName: name, input: text || "{}" }];
-      if (type !== "text" || !text) return [];
-      const part = { id: String(index) };
-      return [
-        { type: "text-start", ...part },
-        { type: "text-delta", ...part, delta: text },
-        { type: "text-end", ...part },
-      ];
-    }),
-    {
-      type: "finish",
-      finishReason: { unified: FINISHED[stop] ?? "other", raw: stop },
-      usage: {
-        inputTokens: {
-          total: fresh + cacheRead + cacheWrite,
-          noCache: fresh,
-          cacheRead,
-          cacheWrite,
-        },
-        outputTokens: { total: usage.output_tokens ?? 0, text: undefined, reasoning: undefined },
-      },
-    },
-  ];
-}
-
-export interface ClaudeCode {
-  /**
-   * A model by its own name, without a provider. Runs that share one of these at the same time are
-   * told apart by their instructions and first message. `once`: whoever asks does not come back with
-   * the results of its calls, so that no process waits for them.
-   */
-  languageModel(modelId: string, options?: { once?: boolean }): LanguageModel;
-  /** A process for one run of a loop, whoever has that loop. */
-  start(run: ClaudeRun, ended?: () => void): Promise<Session>;
-  /** Ends every process that still runs. */
-  stop(): void;
-}
-
-export function createClaudeCode({
-  command = ["claude"],
-}: {
-  /** What starts Claude Code; for tests. */
-  command?: string[];
-} = {}): ClaudeCode {
-  const sessions = new Map<string, Session>();
-  let listening: Promise<Server> | undefined;
-
-  async function answer(request: IncomingMessage, response: ServerResponse) {
-    const session = sessions.get(request.url!.slice(1));
-    if (!session) return void response.writeHead(404).end();
-    // It asks for a stream of news, and there are none.
-    if (request.method !== "POST") return void response.writeHead(405).end();
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk as Buffer);
-    const { id, method, params = {} } = JSON.parse(Buffer.concat(chunks).toString()) as Rpc;
-    if (id === undefined) return void response.writeHead(202).end();
-    const reply = (body: object) =>
-      void response
-        .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
-    if (method === "initialize")
-      return reply({
-        result: {
-          protocolVersion: params.protocolVersion,
-          capabilities: { tools: { listChanged: true } },
-          serverInfo: { name: SERVER, version: "1" },
-        },
-      });
-    if (method === "ping") return reply({ result: {} });
-    if (method === "tools/list")
-      return reply({
-        result: {
-          tools: session.list().map(({ name, description, inputSchema }) => ({
-            name,
-            description,
-            inputSchema,
-            // So that it calls several at once, as the model asked for them.
-            annotations: { readOnlyHint: true },
-          })),
-        },
-      });
-    if (method === "tools/call") {
-      const call = params._meta?.["claudecode/toolUseId"];
-      const { text, isError } =
-        typeof call === "string"
-          ? await session.ask(call)
-          : { text: "This version of Claude Code does not say which call it is.", isError: true };
-      const result = { content: [{ type: "text", text }], isError };
-      if (!session.takeChange()) return reply({ result });
-      // New tools have to be there before the model goes on, so its result waits for them.
-      const send = (body: object) =>
-        response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...body })}\n\n`);
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      send({ method: "notifications/tools/list_changed" });
-      await session.lists();
-      send({ id, result });
-      return void response.end();
-    }
-    return reply({ error: { code: -32601, message: "Method not found" } });
-  }
-
-  /** Where Claude Code finds our tools. Only this machine reaches it, and only by the ID of a run. */
-  const listen = () =>
-    (listening ??= new Promise((resolve, reject) => {
-      const server = createServer((request, response) => {
-        answer(request, response).catch(() => response.destroy());
-      });
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => resolve(server.unref()));
-    }));
-
-  async function start(run: ClaudeRun, ended = () => {}): Promise<Session> {
-    const { port } = (await listen()).address() as AddressInfo;
-    const session = new Session(command, port, run, ({ id }) => {
-      sessions.delete(id);
-      ended();
-    });
-    sessions.set(session.id, session);
-    return session;
-  }
-
-  function languageModel(modelId: string, { once = false } = {}): LanguageModel {
-    /**
-     * Of this one alone: the same work can be done twice at once, each time with another one. By the
-     * instructions and the message that each began with.
-     */
-    const mine = new Set<{ session: Session; system: string; prompt: string }>();
-
-    async function step(options: Options): Promise<Answer> {
-      const { abortSignal, reasoning, maxOutputTokens, tools = [] } = options;
-      abortSignal?.throwIfAborted();
-      const [before, messages] = [
-        options.prompt.filter(({ role }) => role === "system"),
-        options.prompt.filter(({ role }) => role !== "system"),
-      ];
-      const system = before.map(textOf).join("\n\n");
-      const prompt = textOf(messages[0]!);
-      const known = [...mine].find((run) => run.prompt === prompt && system.startsWith(run.system));
-      if (messages.length > 1) {
-        if (!known) throw failure("The run is over.", 500);
-        const last = messages.at(-1)!;
-        // Its instructions cannot change any more. What our loop adds to them goes with the rest.
-        const more = [
-          last.role === "user" && textOf(last),
-          system.slice(known.system.length).trim(),
-        ].filter(Boolean);
-        const results =
-          last.role === "tool" ? last.content.filter((part) => part.type === "tool-result") : [];
-        known.session.reply(
-          results.map((part) => ({ call: part.toolCallId, ...resultOf(part) })),
-          more.join("\n\n"),
-        );
-        return known.session.next(abortSignal);
-      }
-      known?.session.end(failure("The run began again.", 500));
-      const run: ClaudeRun = {
-        model: modelId,
-        system,
-        tools: tools.filter((tool) => tool.type === "function"),
-        effort: reasoning,
-        maxOutputTokens,
-        prompt: [{ type: "text", text: prompt }],
-      };
-      const session = await start(run, () => mine.delete(entry));
-      const entry = { session, system, prompt };
-      mine.add(entry);
-      const answer = await session.next(abortSignal);
-      if (once) session.end(failure("The run is over.", 500));
-      return answer;
-    }
-
-    const model: Model = {
-      specificationVersion: "v4",
-      provider: "claude-code",
-      modelId,
-      supportedUrls: {},
-      doGenerate: () => Promise.reject(new Error("Claude Code only streams.")),
-      async doStream(options) {
-        const parts = partsOf(await step(options));
-        return {
-          stream: new ReadableStream<StreamPart>({
-            start(controller) {
-              for (const part of parts) controller.enqueue(part);
-              controller.close();
-            },
-          }),
-        };
-      },
-    };
-    return isTracing() ? tracedModel(model) : model;
-  }
-
-  return {
-    languageModel,
-    start,
-    stop() {
-      for (const session of sessions.values()) session.end(failure("It was stopped.", 500));
-      void listening?.then((server) => server.close());
-      listening = undefined;
-    },
-  };
 }

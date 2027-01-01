@@ -5,8 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/models.ts",
-    "./claude-code": "./src/claude-code.ts",
-    "./claude-code-server": "./src/claude-code-server.ts",
+    "./claude-code": "./src/claude-code/index.ts",
+    "./claude-code/api-server": "./src/claude-code/api-server.ts",
     "./testing": "./src/testing.ts",
     "./traced": "./src/traced.ts",
     "./transcription": "./src/transcription.ts",

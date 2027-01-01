@@ -9,7 +9,7 @@ import { PERSON, type MergeRequestSeed, type RepositorySeed, type World } from "
 import { createClient, type AgentFactoryClient } from "@af/client";
 import { CLAUDE_CODE } from "@af/core/model-name";
 import type { Db } from "@af/db/connection";
-import { serveClaudeCode } from "@af/models/claude-code-server";
+import { serveClaudeCode } from "@af/models/claude-code/api-server";
 import { fakeBraintrust, type FakeBraintrust } from "@af/tracing/testing";
 import { stringify } from "yaml";
 import type { Certificate } from "./certificate";

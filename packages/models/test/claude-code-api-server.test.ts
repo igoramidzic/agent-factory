@@ -2,7 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import type { LanguageModel } from "@af/core";
 import { jsonSchema, streamText, tool, type ModelMessage } from "ai";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { serveClaudeCode } from "../src/claude-code-server";
+import { serveClaudeCode } from "../src/claude-code/api-server";
 import { claudeStandIn } from "../src/testing";
 import { watchModel } from "../src/watched";
 

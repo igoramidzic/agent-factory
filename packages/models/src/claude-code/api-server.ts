@@ -9,15 +9,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { APICallError } from "ai";
 import { z } from "zod";
-import {
-  createClaudeCode,
-  failure,
-  type Answer,
-  type ClaudeRun,
-  type Said,
-  type Session,
-} from "./claude-code";
-import { modelFailure } from "./watched";
+import { modelFailure } from "../watched";
+import { createClaudeCode } from "./index";
+import { failure, type Answer, type ClaudeRun, type Said, type Session } from "./session";
 
 /** A tool of the program can be a command that runs for minutes. */
 const WAITS_MS = 15 * 60_000;
