@@ -12,17 +12,24 @@ import type {
 import { modelName } from "@af/core/model-name";
 import type { Json } from "../api";
 import {
+  chanceInTwo,
+  differenceCell,
+  isSame,
+  quietly,
+  sideBySideSection,
+  threeTries,
+} from "../evaluations/comparing";
+import {
   barOf,
   percent,
   textOf,
-  times,
   type Decision,
   type ReportCell,
   type ReportDocument,
   type ReportPart,
   type ReportTable,
 } from "../evaluations/document";
-import { capital, count, formatDuration, formatNumber, listOf } from "../format";
+import { capital, count, formatDuration, formatNumber, listOf, points } from "../format";
 import { SEVERITY_WORDS } from "../review-words";
 import { calledAlone, namesOf, titleOf } from "./names";
 import { tokensOf } from "./results";
@@ -63,14 +70,11 @@ function labelsOf({ about, base, next }: Data, nameOf: NameOf): Labels {
 const within = (label: string) =>
   label.replace(/^(Instructions|The)\b/, (word) => word.toLowerCase());
 
-const SAME = 1e-9;
 /** Two numbers that are not the same must not look as if they were. */
 function valuesOf({ measure, base, next, target }: Check) {
   const { format, most } = MEASURES[measure];
   const values = [base, next, target].filter((value) => value !== null);
-  const alike = values.some((a) =>
-    values.some((b) => Math.abs(a - b) > SAME && format(a) === format(b)),
-  );
+  const alike = values.some((a) => values.some((b) => !isSame(a, b) && format(a) === format(b)));
   const said = (value: number | null) => (value === null ? "–" : format(value, alike ? 1 : 0));
   return {
     base: said(base),
@@ -80,22 +84,21 @@ function valuesOf({ measure, base, next, target }: Check) {
   };
 }
 
-const points = (by: number) => (by < 0.5 ? "less than a point" : count(Math.round(by), "point"));
-
 /** What `next` does better or worse, where that is more than chance. */
-function differenceIn({ measure, base, next, tied }: Check): ReportCell {
-  if (Math.abs(next - base) < SAME) return "The same";
-  if (tied) return "Can be chance";
-  const by = Math.abs(next - base);
-  const more = next > base ? "more" : "fewer";
-  const said: Record<Measure, () => string> = {
-    bugs: () => `${points(by)} ${more}`,
-    falseAlarms: () => `${MEASURES.falseAlarms.format(by)} ${more}`,
-    failed: () => `${points(by)} ${more}`,
-    tokens: () => (base ? `${percent((100 * by) / base)} ${more}` : more),
-  };
-  return { text: said[measure](), tone: next > base === (measure === "bugs") ? "good" : "bad" };
-}
+const differenceIn = ({ measure, ...one }: Check): ReportCell =>
+  differenceCell(one, {
+    higherIsBetter: measure === "bugs",
+    say(by, isMore) {
+      const more = isMore ? "more" : "fewer";
+      const said: Record<Measure, () => string> = {
+        bugs: () => `${points(by)} ${more}`,
+        falseAlarms: () => `${MEASURES.falseAlarms.format(by)} ${more}`,
+        failed: () => `${points(by)} ${more}`,
+        tokens: () => (one.base ? `${percent((100 * by) / one.base)} ${more}` : more),
+      };
+      return said[measure]();
+    },
+  });
 
 /** Which targets it misses, each in a sentence. */
 function shortOf({ checks, release }: Data, state: "missed" | "close"): string[] {
@@ -144,7 +147,7 @@ const WORTH = 0.1;
 const moreTries = ({ base, next }: Data) => {
   const tries = Math.min(base.repeats, next.repeats);
   return tries < 3
-    ? `To find out, run both with three tries for each pull request. Here ${tries === 1 ? "one try is all that both have" : "there were two"}.`
+    ? threeTries("pull request", tries)
     : "To find out, run both with more tries or more pull requests.";
 };
 
@@ -179,14 +182,11 @@ function betterIn(data: Data, labels: Labels): Decision {
   const { about, lead, checks } = data;
   const question = BETTER;
   if (about === "nothing")
-    return {
+    return quietly(
       question,
-      answer: "They are the same",
-      tone: "quiet",
-      text: [
-        "Both have the same model and the same instructions. What differs between them shows how much chance does.",
-      ],
-    };
+      "They are the same",
+      "Both have the same model and the same instructions. What differs between them shows how much chance does.",
+    );
   const [bugs, falseAlarms, , tokens] = checks;
   /** The one with fewer tokens, if that is more than chance. */
   const frugal = tokens && !tokens.tied && (tokens.next < tokens.base ? "next" : "base");
@@ -203,14 +203,11 @@ function betterIn(data: Data, labels: Labels): Decision {
         ]
       : [];
   if (!lead)
-    return {
+    return quietly(
       question,
-      answer: "Cannot be said",
-      tone: "quiet",
-      text: [
-        "None of the pull requests that both have reviewed has a planted bug, so there is no score.",
-      ],
-    };
+      "Cannot be said",
+      "None of the pull requests that both have reviewed has a planted bug, so there is no score.",
+    );
   if (lead.tied)
     return {
       question,
@@ -284,16 +281,12 @@ function sideBySide(data: Data, labels: Labels): ReportTable {
       : unknown
         ? []
         : [said];
-  const leading: ReportCell = !lead
-    ? "–"
-    : Math.abs(lead.by) < SAME
-      ? "The same"
-      : lead.tied
-        ? "Can be chance"
-        : {
-            text: `${points(Math.abs(lead.by))} ${lead.by > 0 ? "more" : "fewer"}`,
-            tone: lead.by > 0 ? "good" : "bad",
-          };
+  const leading: ReportCell = lead
+    ? differenceCell(
+        { base: 0, next: lead.by, tied: lead.tied },
+        { higherIsBetter: true, say: (by, isMore) => `${points(by)} ${isMore ? "more" : "fewer"}` },
+      )
+    : "–";
   return {
     columns: [
       { label: "" },
@@ -433,15 +426,10 @@ function chanceIn({ checks, base, next }: Data): ReportPart[] {
   });
   return [
     {
-      list: [
-        `Each pull request was reviewed ${
-          base.repeats === next.repeats
-            ? `${times(next.repeats)} in both`
-            : `${times(base.repeats)} in one and ${times(next.repeats)} in the other`
-        }. Several tries of one count as their average.`,
-        "The two are compared on each pull request by itself, so it does not matter which of them are hard.",
-        ...(chances.length ? [`Differences of up to ${listOf(chances)} can be chance.`] : []),
-      ],
+      list: chanceInTwo(
+        { test: "pull request", was: "reviewed" },
+        { base: base.repeats, next: next.repeats, chances },
+      ),
     },
   ];
 }
@@ -467,12 +455,7 @@ export function comparisonOf(data: Data, nameOf: NameOf): ReportDocument {
     about: `Evaluation “${titleOf(next)}” beside “${titleOf(base)}”, on the ${count(cases.shared, "pull request")} that both have reviewed.`,
     decisions: [
       unknown
-        ? {
-            question: about === "instructions" ? REPLACE : BETTER,
-            answer: "Cannot be said",
-            tone: "quiet",
-            text: [UNKNOWN[unknown]],
-          }
+        ? quietly(about === "instructions" ? REPLACE : BETTER, "Cannot be said", UNKNOWN[unknown])
         : release
           ? replaceIn(data)
           : betterIn(data, labels),
@@ -481,19 +464,10 @@ export function comparisonOf(data: Data, nameOf: NameOf): ReportDocument {
     summary: [
       ...(results && cases.shared
         ? [
-            {
-              title: "Side by side",
-              parts: [
-                ...(unknown
-                  ? [
-                      textOf(
-                        "These numbers are what came out. For the reason above, they do not say who is better.",
-                      ),
-                    ]
-                  : []),
-                { table: sideBySide(data, labels) },
-              ],
-            },
+            sideBySideSection(sideBySide(data, labels), {
+              unfair: !!unknown,
+              asked: "who is better",
+            }),
           ]
         : []),
       ...(results?.next.bugs.of

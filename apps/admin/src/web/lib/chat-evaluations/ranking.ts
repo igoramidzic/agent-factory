@@ -4,13 +4,17 @@ import type { ComparedMoreChats } from "@af/admin-api";
 import { modelName } from "@af/core/model-name";
 import type { Json } from "../api";
 import {
-  barOf,
   behindCell,
   bestOf,
-  dayOf,
+  chanceInMore,
   distinct,
+  quietly,
+  sideBySideSection,
+} from "../evaluations/comparing";
+import {
+  barOf,
+  dayOf,
   percent,
-  times,
   type Decision,
   type ReportDocument,
   type ReportTable,
@@ -64,15 +68,10 @@ function worksIn({ ranked, shared }: Data, labels: string[]): Decision {
 
 function bestIn({ unknown, differs, ranked }: Data, labels: string[]): Decision {
   const question = "Which one handles long chats best?";
-  const quiet = (answer: string, text: string): Decision => ({
-    question,
-    answer,
-    tone: "quiet",
-    text: [text],
-  });
-  if (unknown) return quiet("Cannot be said", UNKNOWN[unknown]);
+  if (unknown) return quietly(question, "Cannot be said", UNKNOWN[unknown]);
   if (!differs.length)
-    return quiet(
+    return quietly(
+      question,
       "They are the same",
       "All have the same model and the same app. What differs between them shows how much chance does.",
     );
@@ -175,17 +174,11 @@ function qualitiesTable({ ranked }: Data, labels: string[]): ReportTable {
   };
 }
 
-const chanceIn = ({ ranked }: Data, labels: string[]): string[] => {
-  const tries = ranked.map(({ evaluation }) => evaluation.tries);
-  return [
-    new Set(tries).size === 1
-      ? `Each test chat was held ${times(tries[0]!)} in all of them.`
-      : `Each test chat was held ${listOf(tries.map((many, at) => `${times(many)} with ${labels[at]}`))}.`,
-    "Several tries of one count as their average.",
-    "The best one is compared with each of the others on every test chat by itself, so it does not matter which of these are hard.",
-    "Where it says that something can be chance, the same evaluations could come out the other way round.",
-  ];
-};
+const chanceIn = ({ ranked }: Data, labels: string[]): string[] =>
+  chanceInMore(
+    { test: "test chat", was: "held" },
+    ranked.map(({ evaluation }, at) => ({ many: evaluation.tries, who: `with ${labels[at]}` })),
+  );
 
 /** What three or four evaluations say side by side, from the answer down to the settings. */
 export function chatRankingOf(data: Data): ReportDocument {
@@ -201,19 +194,10 @@ export function chatRankingOf(data: Data): ReportDocument {
     ],
     summary: held
       ? [
-          {
-            title: "Side by side",
-            parts: [
-              ...(unknown && shared.long
-                ? [
-                    {
-                      text: "These numbers are what came out. For the reason above, they do not say which one is best.",
-                    },
-                  ]
-                : []),
-              { table: sideBySide(data, labels) },
-            ],
-          },
+          sideBySideSection(sideBySide(data, labels), {
+            unfair: !!unknown && shared.long > 0,
+            asked: "which one is best",
+          }),
           {
             title: "Test chats that only some of them did right",
             parts: [

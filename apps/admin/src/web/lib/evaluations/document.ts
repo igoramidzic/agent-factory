@@ -1,9 +1,8 @@
 /** What a document about evaluations is made of. The page and the file that somebody downloads are
  * made of the same one, so that they never say different things. */
 
-import type { Lead, Share } from "@af/admin-api";
-import type { Json } from "../api";
-import { formatDate, formatNumber, listOf, points } from "../format";
+import type { Share } from "@af/admin-api";
+import { formatDate, formatNumber } from "../format";
 import type { Tone } from "../words";
 
 /** All texts can have names in backticks, as in Markdown. */
@@ -76,77 +75,6 @@ export const figureOf = (label: string, { count, of }: Share, what = ""): Figure
   hint: `${formatNumber(count)} of ${formatNumber(of)}${what && ` ${what}`}`,
   share: count / of,
 });
-
-/** Tells apart those that would be called the same, by the first of `more` that differs in them. */
-export function distinct(names: string[], ...more: string[][]): string[] {
-  const twice = (all: string[], name: string) => all.filter((one) => one === name).length > 1;
-  const told = more.reduce(
-    (all, details) =>
-      all.map((name, at) => (twice(all, name) && details[at] ? `${name}, ${details[at]}` : name)),
-    names,
-  );
-  return told.map((name, at) =>
-    twice(told, name)
-      ? `${name} (${told.slice(0, at + 1).filter((one) => one === name).length})`
-      : name,
-  );
-}
-
-const or = new Intl.ListFormat("en-GB", { type: "disjunction" });
-
-type Behind = Json<Lead> | null;
-/** Whether chance alone could have put it behind the best one. */
-const isClose = ({ by, tied }: NonNullable<Behind>) => tied || by <= 0;
-
-/** The best of several that stand in order, the best first. `behind`: how far it is ahead of each. */
-export function bestOf({
-  question,
-  labels,
-  behind,
-  unit,
-  numbers,
-  toFindOut,
-}: {
-  question: string;
-  labels: string[];
-  behind: Behind[];
-  /** What the points are of. */
-  unit: string;
-  /** What to say of one of them. */
-  numbers: (at: number) => string;
-  toFindOut: string;
-}): Decision {
-  const others = labels.map((_, at) => at).slice(1);
-  const close = others.filter((at) => behind[at] && isClose(behind[at]));
-  const beaten = others.filter((at) => behind[at] && !isClose(behind[at]));
-  const first = [0, ...close];
-  const ahead = beaten.length
-    ? [
-        `${labels[0]} is ahead of ${listOf(beaten.map((at) => `${labels[at]} by ${points(behind[at]!.by)}`))}, ${unit}.`,
-      ]
-    : [];
-  const said = first.map((at) => `${labels[at]} ${numbers(at)}.`);
-  if (!beaten.length)
-    return {
-      question,
-      answer: "Too close to tell",
-      text: ["Chance alone could make the differences between them.", ...said, toFindOut],
-    };
-  return {
-    question,
-    answer: or.format(first.map((at) => labels[at]!)),
-    text: [
-      ...(close.length ? ["These are too close to tell apart."] : []),
-      ...said,
-      ...ahead,
-      ...(close.length ? [toFindOut] : []),
-    ],
-  };
-}
-
-/** How far each is behind the best one, as a cell of a table. */
-export const behindCell = (behind: Behind, at: number): ReportCell =>
-  !at ? "Best" : !behind ? "–" : isClose(behind) ? "Can be chance" : `${points(behind.by)} behind`;
 
 /** `chats-gemini-4-30-dec-2026` */
 export const slugOf = (...parts: string[]) =>

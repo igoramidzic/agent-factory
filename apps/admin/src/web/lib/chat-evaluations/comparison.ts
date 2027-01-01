@@ -10,16 +10,22 @@ import type {
 import { modelName } from "@af/core/model-name";
 import type { Json } from "../api";
 import {
+  chanceInTwo,
+  differenceCell,
+  quietly,
+  sideBySideSection,
+  threeTries,
+} from "../evaluations/comparing";
+import {
   barOf,
   dayOf,
   percent,
-  times,
   type Decision,
   type ReportCell,
   type ReportDocument,
   type ReportTable,
 } from "../evaluations/document";
-import { count, formatDuration, formatNumber, formatShort, listOf } from "../format";
+import { capital, formatDuration, formatNumber, formatShort, listOf, points } from "../format";
 import { chatsOf, chatTitleOf } from "./names";
 import { chatFileOf, chatSettings } from "./report";
 
@@ -47,27 +53,17 @@ const MEASURES: Record<ChatMeasure, { label: string; format: (value: number) => 
   seconds: { label: "Time for an answer", format: (value) => formatDuration(1000 * value) },
   tokens: { label: "Tokens for a chat", format: (value) => formatShort(Math.round(value)) },
 };
-const isBetter = ({ measure, base, next }: ChatMeasured) =>
-  next > base === (measure === "right" || measure === "met");
-const SAME = 1e-9;
-const points = (by: number) => (by < 0.5 ? "less than a point" : count(Math.round(by), "point"));
-
-function differenceIn(one: ChatMeasured): ReportCell {
-  const { measure, base, next, tied } = one;
-  if (Math.abs(next - base) < SAME) return "The same";
-  if (tied) return "Can be chance";
-  const by = Math.abs(next - base);
-  const more = next > base ? "more" : "less";
-  return {
-    text:
-      measure === "right" || measure === "met"
-        ? `${points(by)} ${more}`
-        : base
-          ? `${percent((100 * by) / base)} ${more}`
-          : more,
-    tone: isBetter(one) ? "good" : "bad",
-  };
-}
+const differenceIn = ({ measure, ...one }: ChatMeasured): ReportCell => {
+  const isShare = measure === "right" || measure === "met";
+  return differenceCell(one, {
+    higherIsBetter: isShare,
+    say(by, isMore) {
+      const more = isMore ? "more" : "less";
+      if (isShare) return `${points(by)} ${more}`;
+      return one.base ? `${percent((100 * by) / one.base)} ${more}` : more;
+    },
+  });
+};
 
 const UNKNOWN: Record<NonNullable<Data["unknown"]>, string> = {
   running: "Not all test chats of the two are over yet.",
@@ -82,8 +78,7 @@ const WORTH = 0.1;
 function betterIn(data: Data, labels: Labels): Decision {
   const { unknown, differs, measures, base, next } = data;
   const question = "Which one handles long chats better?";
-  if (unknown)
-    return { question, answer: "Cannot be said", tone: "quiet", text: [UNKNOWN[unknown]] };
+  if (unknown) return quietly(question, "Cannot be said", UNKNOWN[unknown]);
   const of = (name: ChatMeasure) => measures.find(({ measure }) => measure === name)!;
   const [right, met] = [of("right"), of("met")];
   const cheaper = (["tokens", "seconds"] as const).flatMap((name) => {
@@ -114,11 +109,7 @@ function betterIn(data: Data, labels: Labels): Decision {
             : `They get ${one} and ${other} of the chats right. With so few chats, chance can make that difference.`
           : "Both have the same model and the same app. What differs between them shows how much chance does.",
         ...cheaper,
-        ...(differs.length && tries < 3
-          ? [
-              `To find out, run both with three tries for each test chat. Here ${tries === 1 ? "one try is all that both have" : "there were two"}.`,
-            ]
-          : []),
+        ...(differs.length && tries < 3 ? [threeTries("test chat", tries)] : []),
       ],
     };
   }
@@ -153,7 +144,7 @@ function differIn({ differs, base, next, shared }: Data): Decision {
   const pushed = [base, next].some(({ revision }) => revision?.includes("+"));
   return {
     question: "What is not the same in them?",
-    answer: said ? said[0]!.toUpperCase() + said.slice(1) : "Nothing",
+    answer: said ? capital(said) : "Nothing",
     text: [
       ...(differs.includes("app")
         ? [
@@ -227,15 +218,10 @@ const chanceIn = ({ base, next, measures }: Data): string[] => {
       ? [`${points(chance)} in ${MEASURES[measure].label.toLowerCase()}`]
       : [],
   );
-  return [
-    `Each test chat was held ${
-      base.tries === next.tries
-        ? `${times(next.tries)} in both`
-        : `${times(base.tries)} in one and ${times(next.tries)} in the other`
-    }. Several tries of one count as their average.`,
-    "The two are compared on each test chat by itself, so it does not matter which of them are hard.",
-    ...(chances.length ? [`Differences of up to ${listOf(chances)} can be chance.`] : []),
-  ];
+  return chanceInTwo(
+    { test: "test chat", was: "held" },
+    { base: base.tries, next: next.tries, chances },
+  );
 };
 
 /** What two evaluations say side by side, from the answer down to the settings. */
@@ -250,19 +236,10 @@ export function chatComparisonOf(data: Data): ReportDocument {
     summary: [
       ...(measures.length
         ? [
-            {
-              title: "Side by side",
-              parts: [
-                ...(unknown
-                  ? [
-                      {
-                        text: "These numbers are what came out. For the reason above, they do not say who is better.",
-                      },
-                    ]
-                  : []),
-                { table: sideBySide(data, labels) },
-              ],
-            },
+            sideBySideSection(sideBySide(data, labels), {
+              unfair: !!unknown,
+              asked: "who is better",
+            }),
           ]
         : []),
       {

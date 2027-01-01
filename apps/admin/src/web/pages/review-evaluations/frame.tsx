@@ -1,14 +1,14 @@
 /** What several pages about the evaluations of auto review show. */
 
-import type { EvaluationKind, EvaluationState, Runner, TrialStatus } from "@af/admin-api";
+import type { EvaluationKind, EvaluationRow, Runner } from "@af/admin-api";
 import { KindMark } from "@/components/evaluations/list";
 import { RunnerPanel } from "@/components/evaluations/runner-panel";
+import { Bar } from "@/components/evaluations/running-card";
 import { Prose } from "@/components/prose";
 import { Ago } from "@/components/time";
-import { useApi } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { countsOf } from "@/lib/review-evaluations/results";
 import { EVALUATION_KINDS } from "@/lib/review-evaluations/words";
-import { cn } from "@/lib/utils";
 
 /** Whether a model is tried as a reviewer or as a judge, beside the name of its evaluation. */
 export const KindLabel = ({ kind }: { kind: EvaluationKind }) => (
@@ -22,41 +22,17 @@ export const Promised = ({ children }: { children: string }) => (
   </p>
 );
 
-/** How far an evaluation has come. What runs now is paler than what is over. */
-export function Progress({
-  trials,
-  state,
-  label,
-  className,
-}: {
-  trials: Record<TrialStatus, number>;
-  state: EvaluationState;
-  /** For a screen reader. */
-  label: string;
-  className?: string;
-}) {
+/** How far an evaluation has come. */
+export function Progress({ trials, state }: Pick<Json<EvaluationRow>, "trials" | "state">) {
   const { over, all } = countsOf(trials);
-  const share = (some: number) => `${all ? (some / all) * 100 : 0}%`;
   return (
-    <div
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuenow={over}
-      aria-valuemax={all}
-      className={cn("flex h-1.5 bg-foreground/10", className)}
-    >
-      <div
-        className={cn("h-full", state === "running" ? "bg-info" : "bg-chart-2")}
-        style={{ width: share(over) }}
-      />
-      {state === "running" && trials.running > 0 && (
-        <div
-          className="h-full animate-breathe bg-info/40 motion-reduce:animate-none"
-          style={{ width: share(trials.running) }}
-        />
-      )}
-    </div>
+    <Bar
+      over={over}
+      all={all}
+      running={trials.running}
+      busy={state === "running"}
+      label="How far it is"
+    />
   );
 }
 

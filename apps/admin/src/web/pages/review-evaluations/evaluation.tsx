@@ -246,7 +246,7 @@ function Status({ evaluation }: { evaluation: Detail }) {
             .join(", ")}
         </span>
       </div>
-      <Progress trials={trials} state={state} label="How far it is" />
+      <Progress trials={trials} state={state} />
       {text && <p className="max-w-3xl text-muted-foreground">{text}</p>}
       {state !== "running" && <Continue evaluation={evaluation} />}
     </Panel>

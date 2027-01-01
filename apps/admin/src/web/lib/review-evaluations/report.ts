@@ -18,6 +18,7 @@ import {
   type ReportPart,
   type ReportTable,
 } from "../evaluations/document";
+import { agreedWith, briefOfChecks, checksIn } from "../evaluations/judge";
 import { count, formatDuration, formatNumber, formatShare, formatShort, listOf } from "../format";
 import { to } from "../links";
 import { OBJECTIONS, SEVERITY_WORDS } from "../review-words";
@@ -103,7 +104,7 @@ function gradesIn({ judge: { model, itself, tested, sample } }: Data): Decision 
   if (sample.of)
     return {
       question,
-      answer: `People agreed with ${formatNumber(sample.count)} of ${count(sample.of, "grade")}`,
+      answer: agreedWith(sample),
       text: [...text, ...(onKnown ? [onKnown] : [])],
     };
   const open = sample.size ? ["Nobody has checked the grades of this evaluation by hand yet."] : [];
@@ -246,11 +247,7 @@ function trustIn({ judge: { model, itself, tested, sample } }: Data): ReportPart
         tested
           ? `It was tried on ${count(tested.right.of + tested.wrong.of, "finding")} whose grade is known. It recognised ${shown(tested.right)} of the right ones and saw through ${shown(tested.wrong)} of the wrong ones.`
           : "It was not tried on findings whose grade is known. Trying it as a judge would show how often it is right.",
-        !sample.size
-          ? "There is no finding to check by hand."
-          : sample.of
-            ? `People checked ${formatNumber(sample.of)} of ${count(sample.size, "grade")} that were picked at random, and agreed with ${formatNumber(sample.count)} of them.`
-            : "Nobody has checked its grades by hand yet.",
+        checksIn(sample, "There is no finding to check by hand."),
         ...(itself
           ? ["It also wrote these findings, so it graded itself. That can favour it."]
           : []),
@@ -357,13 +354,6 @@ const certaintyIn = ({ evaluation: { repeats }, result: { score } }: Data): Repo
     ],
   },
 ];
-
-const briefOfJudge = ({ judge: { model, sample } }: Data) =>
-  !model
-    ? "No grades yet"
-    : sample.of
-      ? `People agreed with ${formatNumber(sample.count)} of ${count(sample.of, "grade")}`
-      : "Nobody has checked its grades yet";
 
 /** Whether this is what reviews real requests now. */
 function useOf({ inUse, evaluation }: Data): string {
@@ -477,7 +467,7 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
         sections: [
           {
             title: "Who graded the findings",
-            brief: briefOfJudge(report),
+            brief: judge.model ? briefOfChecks(judge.sample) : "No grades yet",
             parts: trustIn(report),
             ...(judge.sample.size && {
               link: {

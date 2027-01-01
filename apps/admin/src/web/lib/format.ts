@@ -116,5 +116,6 @@ export const listOf = (names: string[]) => and.format(names);
 
 export const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
+/** "13 points", for a difference that is there. */
 export const points = (by: number) =>
   by < 0.5 ? "less than a point" : count(Math.round(by), "point");

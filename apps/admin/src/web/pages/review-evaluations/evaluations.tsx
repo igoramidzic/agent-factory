@@ -273,7 +273,7 @@ function Done({ evaluation: { trials, state } }: { evaluation: Evaluation }) {
   const { over, all } = countsOf(trials);
   return (
     <div className="mt-1 grid max-w-36 gap-1 text-muted-foreground">
-      <Progress trials={trials} state={state} label="How far it is" />
+      <Progress trials={trials} state={state} />
       <span className="whitespace-nowrap tabular-nums">
         {formatNumber(over)} of {formatNumber(all)}
       </span>

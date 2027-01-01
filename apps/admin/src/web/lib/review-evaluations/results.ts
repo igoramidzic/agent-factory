@@ -12,7 +12,7 @@ import type {
   TrialStatus,
 } from "@af/admin-api";
 import type { Json } from "../api";
-import { count, formatNumber, listOf } from "../format";
+import { count, formatNumber, listOf, points } from "../format";
 import { contenderKey, namesOf } from "./names";
 
 type Result = Json<ModelResult>;
@@ -44,8 +44,6 @@ export const isQueued = ({
 }: Pick<Json<EvaluationRow>, "state" | "stopped" | "trials">) =>
   state === "running" && !stopped && !trials.running && trials.waiting > 0;
 
-/** "13 points", for a difference that is there. */
-const points = (by: number) => (by < 0.5 ? "less than a point" : count(Math.round(by), "point"));
 /** Better than the one with the highest score, on what both have. The others had other requests. */
 const isAhead = ({ behind }: Result) => !!behind && !behind.tied && behind.by < 0;
 const SHARED = "on the pull requests that both have reviewed";

@@ -19,6 +19,7 @@ import {
   type ReportSection,
   type ReportTable,
 } from "../evaluations/document";
+import { agreedWith, briefOfChecks, checksIn } from "../evaluations/judge";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "../format";
 import { to } from "../links";
 import { chatsOf, chatTitleOf } from "./names";
@@ -111,7 +112,7 @@ function gradesIn({ judge }: Data & { judge: NonNullable<Data["judge"]> }): Deci
   if (sample.of)
     return {
       question,
-      answer: `People agreed with ${formatNumber(sample.count)} of ${count(sample.of, "grade")}`,
+      answer: agreedWith(sample),
       text: [...text, ...(onKnown ? [onKnown] : [])],
     };
   const open = sample.size ? ["Nobody has checked the grades of this evaluation by hand yet."] : [];
@@ -243,11 +244,7 @@ const trustIn = ({ judge }: Data & { judge: NonNullable<Data["judge"]> }): Repor
         tested
           ? `It was tried on ${count(knownOf(tested).of, "chat")} whose grade is known, in pairs that only differ in what the requirement is about. It recognised ${shown(tested.good)} of those where it holds and ${shown(tested.bad)} of those where it does not.`
           : "It was not tried on chats whose grade is known. Trying it as a judge would show how often it is right.",
-        !sample.size
-          ? "There is no grade to check by hand."
-          : sample.of
-            ? `People checked ${formatNumber(sample.of)} of ${count(sample.size, "grade")} that were picked at random, and agreed with ${formatNumber(sample.count)} of them.`
-            : "Nobody has checked its grades by hand yet.",
+        checksIn(sample, "There is no grade to check by hand."),
         ...(itself
           ? ["It is also the agent, so it graded its own chats. That can favour it."]
           : []),
@@ -461,9 +458,7 @@ export function chatDocumentOf(report: Data): ReportDocument {
             ? [
                 {
                   title: "Who graded the long chats",
-                  brief: judge.sample.of
-                    ? `People agreed with ${formatNumber(judge.sample.count)} of ${count(judge.sample.of, "grade")}`
-                    : "Nobody has checked its grades yet",
+                  brief: briefOfChecks(judge.sample),
                   parts: trustIn({ ...report, judge }),
                   ...(judge.sample.size && {
                     link: {

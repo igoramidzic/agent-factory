@@ -186,4 +186,14 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 | [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in                 |
 | [`packages/review-cases`](../packages/review-cases)         | The [test pull requests](auto-review-evaluator.md#the-test-pull-requests) of the evaluations |
 
+The two evaluators look alike, so their code is sorted the same way everywhere. `packages/admin-api/src` has these three folders, and so does `lib` in `apps/admin/src/web`. There, `pages` has the last two, and `components/evaluations` has what the pages share:
+
+| Folder               | What is there                 |
+| -------------------- | ----------------------------- |
+| `evaluations`        | Only what both evaluators use |
+| `review-evaluations` | The Evaluator of auto review  |
+| `chat-evaluations`   | The Evaluator of the chats    |
+
+A change to one of them belongs in its own folder. When the other needs the same thing, move it to `evaluations`. The addresses keep their older names: `/evaluations` is auto review's, and `/chat-evaluations` is the chats'.
+
 It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations.

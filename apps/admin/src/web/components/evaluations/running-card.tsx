@@ -8,17 +8,21 @@ import { cn } from "@/lib/utils";
 export function Bar({
   over,
   all,
+  running = 0,
   label,
   busy = true,
   className,
 }: {
   over: number;
   all: number;
+  /** How much of the rest goes on right now. It is paler than what is over. */
+  running?: number;
   /** For a screen reader. */
   label: string;
   busy?: boolean;
   className?: string;
 }) {
+  const share = (some: number) => `${all ? (some / all) * 100 : 0}%`;
   return (
     <div
       role="progressbar"
@@ -26,12 +30,18 @@ export function Bar({
       aria-valuemin={0}
       aria-valuenow={over}
       aria-valuemax={all}
-      className={cn("h-1.5 bg-foreground/10", className)}
+      className={cn("flex h-1.5 bg-foreground/10", className)}
     >
       <div
         className={cn("h-full", busy ? "bg-info" : "bg-chart-2")}
-        style={{ width: `${all ? (over / all) * 100 : 0}%` }}
+        style={{ width: share(over) }}
       />
+      {busy && running > 0 && (
+        <div
+          className="h-full animate-breathe bg-info/40 motion-reduce:animate-none"
+          style={{ width: share(running) }}
+        />
+      )}
     </div>
   );
 }
